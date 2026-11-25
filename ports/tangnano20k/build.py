@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, prefill_lanes=4, seed=None,
-          sdram_divider=None, dsp_clock=None, sdram_from_dsp=False):
+          sdram_divider=None, dsp_clock=None, sdram_from_dsp=False, dsp_sdram_divider=3):
     output.mkdir(parents=True, exist_ok=True)
 
     def run(tool, args, log):
@@ -48,22 +48,34 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
     shutil.copyfile(HERE / "schedule.hex", output / "schedule.hex")
     sources = " ".join(f'"{part}"' for part in rtl)
     divider = sdram_divider or (2 if half_sdram_clock else 1)
+    batched_102 = (sdram_from_dsp and hardfloat is not None and clock == 102 and prefill_lanes == 6
+                   and dsp_clock == 54 * dsp_sdram_divider)
+    lut_mapping = "-nowidelut " if batched_102 else ""
     run("yosys", ["-Q", "-T", "-p", f'read_verilog -sv {flags} {sources}; chparam -set CLOCK_HZ {clock*1000000} '
         f'-set SDR_PHASE "{phase:04b}" -set SDRAM_DIVIDER {divider} '
         f'-set PREFILL_LANES {prefill_lanes} -set DSP_CLOCK_HZ {(dsp_clock or 0)*1000000} '
-        f'-set SDRAM_FROM_DSP {int(sdram_from_dsp)} tang_top; '
-        'synth_gowin -family gw2a -top tang_top -json tang.json'], "synth.log")
+        f'-set SDRAM_FROM_DSP {int(sdram_from_dsp)} -set DSP_SDRAM_DIVIDER {dsp_sdram_divider} tang_top; '
+        f'synth_gowin {lut_mapping}-family gw2a -top tang_top -json tang.json'], "synth.log")
     routing = ["--json", "tang.json", "--write", "tang-routed.json", "--device",
         "GW2AR-LV18QN88C8/I7", "--vopt", "family=GW2A-18C", "--vopt", f"cst={HERE / 'tang.cst'}",
         "--freq", str(clock), "--report", "timing.json"]
+    if batched_102:
+        # This placement closes all three clocks with the packed KV path.
+        routing += ["--threads", "2", "--placer-heap-no-ctrl-set",
+                    "--placer-heap-cell-placement-timeout", "500"]
     if seed is None and prefill_lanes == 6:
-        seed = 3 if (clock == 90 or (clock == 102 and divider == 3) or
-                     (clock, divider, dsp_clock) == (102, 2, 162)) else 2
+        if batched_102:
+            seed = 7 if dsp_sdram_divider == 4 else 3
+        else:
+            seed = 3 if (clock == 90 or (clock == 102 and divider == 3) or
+                         (clock, divider, dsp_clock) == (102, 2, 162)) else 2
     if seed is not None:
         routing += ["--seed", str(seed)]
     if dsp_clock:
+        sdram_pll_port = "CLKOUTD" if dsp_sdram_divider == 4 else "CLKOUTD3"
         sdram_constraint = (
-            f'ctx.addClock(ctx.cells["separate_dsp.fast_pll"].ports["CLKOUTD3"].net.name, {dsp_clock/3})\n'
+            f'ctx.addClock(ctx.cells["separate_dsp.fast_pll"].ports["{sdram_pll_port}"].net.name, '
+            f'{dsp_clock / dsp_sdram_divider})\n'
             if sdram_from_dsp else ''
         )
         (output / "clocks.py").write_text(
@@ -90,7 +102,9 @@ def main():
     memory_clock.add_argument("--half-sdram-clock", action="store_true", help="Run SDRAM at half the fabric clock")
     memory_clock.add_argument("--sdram-divider", type=int, choices=(1, 2, 3))
     memory_clock.add_argument("--sdram-from-dsp", action="store_true",
-                              help="Run the batched SDRAM controller at one third of the DSP clock")
+                              help="Run the batched SDRAM controller from the DSP PLL")
+    parser.add_argument("--dsp-sdram-divider", type=int, choices=(3, 4), default=3,
+                        help="SDRAM clock divisor when using --sdram-from-dsp (default: 3)")
     parser.add_argument("--prefill-lanes", type=int, choices=(1, 2, 4, 6), default=4)
     parser.add_argument("--seed", type=int, help="Override the placement seed")
     parser.add_argument("--dsp-clock", type=int, choices=(162, 189, 198, 216, 243, 252, 270))
@@ -98,9 +112,11 @@ def main():
     args = parser.parse_args()
     if args.sdram_from_dsp and not args.dsp_clock:
         parser.error("--sdram-from-dsp requires --dsp-clock")
+    if args.dsp_sdram_divider != 3 and not args.sdram_from_dsp:
+        parser.error("--dsp-sdram-divider requires --sdram-from-dsp")
     build(args.tools.resolve(), args.output.resolve(), args.clock, args.phase,
           args.hardfloat.resolve() if args.hardfloat else None, args.half_sdram_clock, args.prefill_lanes, args.seed,
-          args.sdram_divider, args.dsp_clock, args.sdram_from_dsp)
+          args.sdram_divider, args.dsp_clock, args.sdram_from_dsp, args.dsp_sdram_divider)
 
 
 if __name__ == "__main__":

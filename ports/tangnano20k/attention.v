@@ -43,7 +43,12 @@ module tang_attention (
     localparam FADD=0, FSUB=1, FDIV=3, FEXP=6;
     localparam [31:0] INV_SQRT_32=32'h3e3504f3, NEG_MAX=32'hff7fffff;
 
-    reg [4:0] state, continuation;
+    localparam STATE_COUNT = PASS_START + 1;
+    reg [STATE_COUNT-1:0] state, continuation;
+    function [STATE_COUNT-1:0] state_bit;
+        input [4:0] index;
+        begin state_bit = {{(STATE_COUNT-1){1'b0}},1'b1} << index; end
+    endfunction
     reg [1:0] stream;
     reg [2:0] key;
     reg [4:0] coordinate;
@@ -61,13 +66,27 @@ module tang_attention (
     wire [9:0] last_position = pair ? second_position : first_position;
     wire [9:0] stream_end = stream[1] ? second_position : first_position;
     wire [9:0] tile_position = tile_start | {7'b0,key};
-    wire final_tile = tile_start[9:3] == last_position[9:3];
-    wire position_valid = tile_position <= stream_end;
+    reg final_tile;
+    reg [6:0] before_final_tile;
+    reg [1:0] tile_in_context;
+    reg [2:0] first_key_limit, second_key_limit;
+    wire position_valid = stream[1] ? tile_in_context[1] && key <= second_key_limit :
+                                      tile_in_context[0] && key <= first_key_limit;
+    wire [2:0] tile_last_key = pair ? second_key_limit : first_key_limit;
 
-    wire dot_pass = state == KEY_DOT || state == KEY_DRAIN;
-    wire score_pass = state == SCORE_SCALE || state == SCORE_DRAIN;
-    wire value_pass = state == VALUE_DOT || state == VALUE_PROB_READ ||
-                      state == VALUE_PROB_SAVE || state == VALUE_DRAIN;
+    // The wait state gives us a cycle to prepare the bounds for the next
+    // tile. Only the three-bit key comparison is needed on the issue path.
+    always @(posedge clk) begin
+        tile_in_context[0] <= tile_start[9:3] <= first_position[9:3];
+        tile_in_context[1] <= tile_start[9:3] <= second_position[9:3];
+        first_key_limit <= tile_start[9:3] == first_position[9:3] ? first_position[2:0] : 3'd7;
+        second_key_limit <= tile_start[9:3] == second_position[9:3] ? second_position[2:0] : 3'd7;
+    end
+
+    wire dot_pass = state[KEY_DOT] || state[KEY_DRAIN];
+    wire score_pass = state[SCORE_SCALE] || state[SCORE_DRAIN];
+    wire value_pass = state[VALUE_DOT] || state[VALUE_PROB_READ] ||
+                      state[VALUE_PROB_SAVE] || state[VALUE_DRAIN];
 
     (* ram_style="block" *) reg [31:0] queries [0:127];
     (* ram_style="block" *) reg [31:0] kv_tile [0:511];
@@ -79,14 +98,16 @@ module tang_attention (
     assign memory_burst = loading && load_coordinate[2:0] == 0;
     assign memory_address = {load_row,load_values,key_base[5],load_coordinate};
 
-    wire issue_key = state == KEY_DOT && position_valid;
-    wire issue_scale = state == SCORE_SCALE && position_valid;
-    wire issue_value = state == VALUE_DOT && position_valid;
-    wire issue_product = issue_key || issue_scale || issue_value;
-    wire first_add = issue_key ? coordinate == 0 : tile_position == 0;
+    wire key_operands = state[KEY_DOT];
+    wire scale_operands = state[SCORE_SCALE];
+    wire value_operands = state[VALUE_DOT];
+    wire issue_product = position_valid && (key_operands || scale_operands || value_operands);
+    // RAM can read operands on masked positions as well. Only the DSP
+    // launch needs the causal mask, so keep it off the RAM enable paths.
+    wire first_add = key_operands ? coordinate == 0 : tile_position == 0;
     wire [6:0] dot_index = {2'b0,key,stream};
     wire [6:0] value_index = {stream,coordinate};
-    wire [6:0] issue_index = issue_value ? value_index : dot_index;
+    wire [6:0] issue_index = value_operands ? value_index : dot_index;
     reg [6:0] product_index;
     reg product_first;
     reg [31:0] query_operand, probability_operand;
@@ -98,12 +119,12 @@ module tang_attention (
     reg [6:0] add_index;
     reg add_first;
     wire read_accum = (dot_pass || value_pass) && mul_complete;
-    wire [6:0] read_accum_index = read_accum ? mul_tags[7][6:0] : issue_scale ? dot_index : result_index;
+    wire [6:0] read_accum_index = read_accum ? mul_tags[7][6:0] : scale_operands ? dot_index : result_index;
     wire [11:0] scale_index = {mul_tags[7][1:0],tile_start[9:3],mul_tags[7][4:2]};
     wire [11:0] soft_index = {stream,time_index};
     wire [11:0] value_probability_index = {stream,tile_position};
-    wire score_read = state == SOFT_READ || state == PROB_READ || state == VALUE_PROB_READ;
-    wire [11:0] score_read_index = state == VALUE_PROB_READ ? value_probability_index : soft_index;
+    wire score_read = state[SOFT_READ] || state[PROB_READ] || state[VALUE_PROB_READ];
+    wire [11:0] score_read_index = state[VALUE_PROB_READ] ? value_probability_index : soft_index;
 
     // Convert IEEE-754 magnitude ordering to an unsigned comparison, treating
     // both signs of zero as equal. This is the same comparison as the sequencer.
@@ -119,8 +140,8 @@ module tang_attention (
     reg [31:0] commit_value, commit_key;
     reg [31:0] maximum_key [0:3];
 
-    wire store_exp = state == SOFT_ADD;
-    wire store_prob = state == PROB_STORE;
+    wire store_exp = state[SOFT_ADD];
+    wire store_prob = state[PROB_STORE];
     wire store_score = score_pass && mul_complete;
     wire [11:0] score_write_index = store_score ? scale_index : soft_index;
     assign add_a = add_first ? 32'b0 : accumulated;
@@ -132,7 +153,7 @@ module tang_attention (
         if (store_score || store_exp || store_prob)
             scores[score_write_index] <= store_score ? mul_value : scalar_value;
 
-        if (read_accum || issue_scale || result_read)
+        if (read_accum || scale_operands || result_read)
             accumulated <= accumulators[read_accum_index];
         if ((dot_pass || value_pass) && add_complete)
             accumulators[add_tags[8]] <= add_value;
@@ -142,15 +163,15 @@ module tang_attention (
             product_index <= issue_index;
             product_first <= first_add;
         end
-        if (issue_key)
+        if (key_operands)
             query_operand <= queries[value_index];
-        if (issue_value)
+        if (value_operands)
             probability_operand <= probabilities[stream];
-        if (issue_key || issue_value)
+        if (key_operands || value_operands)
             mul_b <= kv_tile[{read_bank,key,coordinate}];
-        if (issue_scale) mul_b <= INV_SQRT_32;
-        value_operand <= issue_value;
-        scale_operand <= issue_scale;
+        if (scale_operands) mul_b <= INV_SQRT_32;
+        value_operand <= value_operands;
+        scale_operand <= scale_operands;
 
         mul_tags[0] <= {product_first,product_index};
         for (p=1; p<8; p=p+1) mul_tags[p] <= mul_tags[p-1];
@@ -184,7 +205,7 @@ module tang_attention (
             high_greater <= compare_key[31:16] > maximum_key[h][31:16];
             high_equal <= compare_key[31:16] == maximum_key[h][31:16];
             low_greater <= compare_key[15:0] > maximum_key[h][15:0];
-            if (state == IDLE && start) begin
+            if (state[IDLE] && start) begin
                 maxima[h] <= NEG_MAX;
                 maximum_key[h] <= ordered(NEG_MAX);
             end else if (commit_score && commit_stream == h &&
@@ -199,30 +220,29 @@ module tang_attention (
     // Otherwise use the registered Q coordinate or normalized probability.
     assign mul_a = scale_operand ? accumulated : value_operand ? probability_operand : query_operand;
 
-    assign scalar_start = state == SOFT_SUB || state == SOFT_EXP ||
-                          state == SOFT_ADD || state == PROB_DIVIDE;
+    assign scalar_start = state[SOFT_SUB] || state[SOFT_EXP] ||
+                          state[SOFT_ADD] || state[PROB_DIVIDE];
     always @* begin
         scalar_operation = FSUB;
         scalar_a = source_score;
         scalar_b = maxima[stream];
-        case (state)
-            SOFT_EXP: begin scalar_operation = FEXP; scalar_a = scalar_value; scalar_b = 0; end
-            SOFT_ADD: begin scalar_operation = FADD; scalar_a = denominator; scalar_b = scalar_value; end
-            PROB_DIVIDE: begin scalar_operation = FDIV; scalar_b = denominator; end
+        (* parallel_case *) case (1'b1)
+            state[SOFT_EXP]: begin scalar_operation = FEXP; scalar_a = scalar_value; scalar_b = 0; end
+            state[SOFT_ADD]: begin scalar_operation = FADD; scalar_a = denominator; scalar_b = scalar_value; end
+            state[PROB_DIVIDE]: begin scalar_operation = FDIV; scalar_b = denominator; end
             default: begin end
         endcase
     end
 
     task load_tile;
-        input [9:0] first_key;
+        input [2:0] last_key;
         input for_value, bank;
         begin
-            load_row <= key_base[20:7] + {4'b0,first_key};
             load_bank <= bank;
             load_values <= for_value;
             load_key <= 0;
             load_coordinate <= 0;
-            load_last <= first_key[9:3] == last_position[9:3] ? last_position[2:0] : 3'd7;
+            load_last <= last_key;
             loading <= 1;
             tile_ready <= 0;
         end
@@ -231,25 +251,27 @@ module tang_attention (
     task begin_pass;
         input for_value;
         begin
-            load_tile(0,for_value,0);
+            load_row <= key_base[20:7];
+            final_tile <= last_position[9:3] == 0;
+            load_tile(last_position[9:3] == 0 ? last_position[2:0] : 3'd7,for_value,0);
             tile_start <= 0;
             read_bank <= 0;
-            state <= for_value ? VALUE_WAIT : KEY_WAIT;
+            state <= state_bit(for_value ? VALUE_WAIT : KEY_WAIT);
         end
     endtask
 
     task wait_scalar;
         input [4:0] next_state;
         begin
-            continuation <= next_state;
-            state <= SCALAR_WAIT;
+            continuation <= state_bit(next_state);
+            state <= state_bit(SCALAR_WAIT);
         end
     endtask
 
     always @(posedge clk) begin
         done <= 0;
         if (!resetn) begin
-            state <= IDLE;
+            state <= state_bit(IDLE);
             loading <= 0;
             tile_ready <= 0;
         end else begin
@@ -264,127 +286,136 @@ module tang_attention (
                     end
                 end
             end
-            case (state)
-            IDLE: if (start) begin
+            (* parallel_case *) case (1'b1)
+            state[IDLE]: if (start) begin
                 second_position <= first_position + 10'd1;
-                state <= PASS_START;
+                state <= state_bit(PASS_START);
             end
-            PASS_START: begin_pass(0);
-            KEY_WAIT, VALUE_WAIT: if (tile_ready) begin
+            state[PASS_START]: begin
+                before_final_tile <= last_position[9:3] - 1'b1;
+                begin_pass(0);
+            end
+            state[KEY_WAIT], state[VALUE_WAIT]: if (tile_ready) begin
                 key <= 0;
                 coordinate <= 0;
                 stream <= 0;
-                state <= state == KEY_WAIT ? KEY_DOT : VALUE_PROB_READ;
-                if (!final_tile) load_tile(tile_start + 10'd8,state == VALUE_WAIT,!read_bank);
+                state <= state_bit(state[KEY_WAIT] ? KEY_DOT : VALUE_PROB_READ);
+                // A completed full tile has already advanced load_row to
+                // the next tile, so prefetch only needs the new bounds.
+                if (!final_tile)
+                    load_tile(tile_start[9:3] == before_final_tile ? last_position[2:0] : 3'd7,
+                              state[VALUE_WAIT],!read_bank);
             end
-            KEY_DOT: begin
+            state[KEY_DOT]: begin
                 if (stream == final_stream) begin
                     stream <= 0;
                     if (key == 7) begin
                         key <= 0;
                         if (coordinate == 31) begin
                             drain <= 0;
-                            state <= KEY_DRAIN;
+                            state <= state_bit(KEY_DRAIN);
                         end else coordinate <= coordinate + 1'b1;
                     end else key <= key + 1'b1;
                 end else stream <= stream + 1'b1;
             end
-            KEY_DRAIN: begin
+            state[KEY_DRAIN]: begin
                 drain <= drain + 1'b1;
-                if (drain == 20) state <= SCORE_SCALE;
+                if (drain == 20) state <= state_bit(SCORE_SCALE);
             end
-            SCORE_SCALE: begin
+            state[SCORE_SCALE]: begin
                 if (stream == final_stream) begin
                     stream <= 0;
                     if (key == 7) begin
                         drain <= 0;
-                        state <= SCORE_DRAIN;
+                        state <= state_bit(SCORE_DRAIN);
                     end else key <= key + 1'b1;
                 end else stream <= stream + 1'b1;
             end
-            SCORE_DRAIN: begin
+            state[SCORE_DRAIN]: begin
                 drain <= drain + 1'b1;
                 if (drain == 11) begin
                     if (!final_tile) begin
                         tile_start <= tile_start + 10'd8;
+                        final_tile <= tile_start[9:3] == before_final_tile;
                         read_bank <= !read_bank;
-                        state <= KEY_WAIT;
+                        state <= state_bit(KEY_WAIT);
                     end
                     else begin
                         time_index <= 0;
                         denominator <= 0;
-                        state <= SOFT_READ;
+                        state <= state_bit(SOFT_READ);
                     end
                 end
             end
-            SOFT_READ: state <= SOFT_SUB;
-            SOFT_SUB: wait_scalar(SOFT_EXP);
-            SOFT_EXP: wait_scalar(SOFT_ADD);
-            SOFT_ADD: wait_scalar(SOFT_ADVANCE);
-            SOFT_ADVANCE: begin
+            state[SOFT_READ]: state <= state_bit(SOFT_SUB);
+            state[SOFT_SUB]: wait_scalar(SOFT_EXP);
+            state[SOFT_EXP]: wait_scalar(SOFT_ADD);
+            state[SOFT_ADD]: wait_scalar(SOFT_ADVANCE);
+            state[SOFT_ADVANCE]: begin
                 denominator <= scalar_value;
                 if (time_index == stream_end) begin
                     time_index <= 0;
-                    state <= PROB_READ;
+                    state <= state_bit(PROB_READ);
                 end else begin
                     time_index <= time_index + 1'b1;
-                    state <= SOFT_READ;
+                    state <= state_bit(SOFT_READ);
                 end
             end
-            PROB_READ: state <= PROB_DIVIDE;
-            PROB_DIVIDE: wait_scalar(PROB_STORE);
-            PROB_STORE: begin
+            state[PROB_READ]: state <= state_bit(PROB_DIVIDE);
+            state[PROB_DIVIDE]: wait_scalar(PROB_STORE);
+            state[PROB_STORE]: begin
                 if (time_index != stream_end) begin
                     time_index <= time_index + 1'b1;
-                    state <= PROB_READ;
+                    state <= state_bit(PROB_READ);
                 end else if (stream != final_stream) begin
                     stream <= stream + 1'b1;
                     time_index <= 0;
                     denominator <= 0;
-                    state <= SOFT_READ;
+                    state <= state_bit(SOFT_READ);
                 end else begin_pass(1);
             end
-            SCALAR_WAIT: if (scalar_complete) state <= continuation;
-            VALUE_PROB_READ: state <= VALUE_PROB_SAVE;
-            VALUE_PROB_SAVE: begin
+            state[SCALAR_WAIT]: if (scalar_complete) state <= continuation;
+            state[VALUE_PROB_READ]: state <= state_bit(VALUE_PROB_SAVE);
+            state[VALUE_PROB_SAVE]: begin
                 probabilities[stream] <= source_score;
                 if (stream == final_stream) begin
                     stream <= 0;
-                    state <= VALUE_DOT;
+                    state <= state_bit(VALUE_DOT);
                 end else begin
                     stream <= stream + 1'b1;
-                    state <= VALUE_PROB_READ;
+                    state <= state_bit(VALUE_PROB_READ);
                 end
             end
-            VALUE_DOT: begin
+            state[VALUE_DOT]: begin
                 if (stream == final_stream) begin
                     stream <= 0;
                     if (coordinate != 31) coordinate <= coordinate + 1'b1;
-                    else if (key == 7 || tile_position == last_position) begin
+                    else if (key == tile_last_key) begin
                         drain <= 0;
-                        state <= VALUE_DRAIN;
+                        state <= state_bit(VALUE_DRAIN);
                     end else begin
                         coordinate <= 0;
                         key <= key + 1'b1;
-                        state <= VALUE_PROB_READ;
+                        state <= state_bit(VALUE_PROB_READ);
                     end
                 end else stream <= stream + 1'b1;
             end
-            VALUE_DRAIN: begin
+            state[VALUE_DRAIN]: begin
                 drain <= drain + 1'b1;
                 if (drain == 20) begin
                     if (!final_tile) begin
                         tile_start <= tile_start + 10'd8;
+                        final_tile <= tile_start[9:3] == before_final_tile;
                         read_bank <= !read_bank;
-                        state <= VALUE_WAIT;
+                        state <= state_bit(VALUE_WAIT);
                     end
                     else begin
                         done <= 1;
-                        state <= IDLE;
+                        state <= state_bit(IDLE);
                     end
                 end
             end
-            default: state <= IDLE;
+            default: state <= state_bit(IDLE);
             endcase
         end
     end

@@ -5,7 +5,8 @@ module tang_top #(
     parameter SDRAM_DIVIDER = HALF_SDRAM_CLOCK ? 2 : 1,
     parameter PREFILL_LANES = 4,
     parameter DSP_CLOCK_HZ = 0,
-    parameter SDRAM_FROM_DSP = 0
+    parameter SDRAM_FROM_DSP = 0,
+    parameter DSP_SDRAM_DIVIDER = 3
 ) (
     input wire clock27, host_rx,
     output wire host_tx, led_n,
@@ -147,9 +148,11 @@ module tang_top #(
         localparam FEEDBACK = DSP_CLOCK_HZ == 252000000 ? 27 : DSP_CLOCK_HZ == 270000000 ? 9 :
                               DSP_CLOCK_HZ == 216000000 ? 7 : DSP_CLOCK_HZ == 243000000 ? 8 :
                               DSP_CLOCK_HZ == 198000000 ? 21 : DSP_CLOCK_HZ == 162000000 ? 5 : 6;
-        wire fast_clk;
-        rPLL #(.FCLKIN("27"), .IDIV_SEL(INPUT_DIVIDE), .FBDIV_SEL(FEEDBACK), .ODIV_SEL(4), .DEVICE("GW2A-18C")) fast_pll (
-            .CLKIN(clock27), .CLKOUT(fast_clk), .CLKOUTP(), .CLKOUTD3(divided_dsp_clk),
+        wire fast_clk, dsp_clk_div_three, dsp_clk_div_four;
+        assign divided_dsp_clk = DSP_SDRAM_DIVIDER == 4 ? dsp_clk_div_four : dsp_clk_div_three;
+        rPLL #(.FCLKIN("27"), .IDIV_SEL(INPUT_DIVIDE), .FBDIV_SEL(FEEDBACK), .ODIV_SEL(4),
+               .DYN_SDIV_SEL(DSP_SDRAM_DIVIDER == 4 ? 4 : 2), .DEVICE("GW2A-18C")) fast_pll (
+            .CLKIN(clock27), .CLKOUT(fast_clk), .CLKOUTP(), .CLKOUTD(dsp_clk_div_four), .CLKOUTD3(dsp_clk_div_three),
             .LOCK(dsp_locked), .RESET(1'b0),
             .RESET_P(1'b0), .CLKFB(1'b0), .FBDSEL(6'b0), .IDSEL(6'b0), .ODSEL(6'b0), .PSDA(4'b0),
             .DUTYDA(4'b0), .FDLY(4'b0)
@@ -201,7 +204,7 @@ module tang_top #(
             .sdram_address(sdram_address),
             .sdram_data_in(sdram_data_in), .sdram_complete(sdram_complete), .sdram_data_out(sdram_data_out)
         );
-        tang_sdram #(.CLOCK_HZ(DSP_CLOCK_HZ/3), .SEPARATE_CLOCK(1), .KEEP_ROW_OPEN(1)) memory (
+        tang_sdram #(.CLOCK_HZ(DSP_CLOCK_HZ/DSP_SDRAM_DIVIDER), .SEPARATE_CLOCK(1), .KEEP_ROW_OPEN(1)) memory (
             .clk(command_clk), .memory_clk(divided_dsp_clk), .resetn(memory_resetn),
             .request(sdram_request), .write(sdram_write), .read_burst(!sdram_write), .next_read(sdram_next_read),
             .address(sdram_address), .data_in(sdram_data_in), .data_out(sdram_data_out), .complete(sdram_complete),

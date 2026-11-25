@@ -25,7 +25,7 @@ module tang_link_control #(
     output wire [2:0] model_count,
     output wire model_output, model_verify_pair,
     output wire [4:0] model_allowed, model_allowed_second,
-    output wire [10:0] model_seek,
+    output reg [10:0] model_seek,
     input wire model_done,
     input wire [7:0] model_status,
     input wire [15:0] model_first_prediction,
@@ -64,8 +64,8 @@ module tang_link_control #(
     wire schedule_done, schedule_pair;
     reg write_shape, read_shape, range_shape, dot_shape, empty_payload, forward_shape, prefill_shape, seek_shape;
     localparam NO_BYTE_LIMIT = CLOCK_HZ / 10;
-    reg [23:0] no_byte_ticks;
-    reg byte_ready, received_pico;
+    reg [$clog2(NO_BYTE_LIMIT+1)-1:0] no_byte_ticks;
+    reg receive_timed_out, byte_ready, received_pico;
     reg [7:0] byte_in;
 
     wire receiving = state <= CHECKSUM;
@@ -79,6 +79,17 @@ module tang_link_control #(
         if (accept_byte) begin
             byte_in <= use_pico ? pico_input : host_input;
             received_pico <= use_pico;
+        end
+    end
+    // Register expiry before it feeds the parser's state and write enables.
+    // The one-cycle lookahead retains the existing inter-byte deadline.
+    always @(posedge clk) begin
+        if (!resetn || !receiving || state == SEEK || byte_ready) begin
+            no_byte_ticks <= 0;
+            receive_timed_out <= 0;
+        end else begin
+            no_byte_ticks <= no_byte_ticks + 1'b1;
+            receive_timed_out <= no_byte_ticks == NO_BYTE_LIMIT - 1;
         end
     end
     assign host_push = tx_valid && !selected_pico;
@@ -100,7 +111,6 @@ module tang_link_control #(
     assign model_allowed = draft_command ? address[4:0] : command_code == FORWARD ? address[21:17] : 5'd0;
     assign model_allowed_second = draft_command ? address[9:5] : 5'd0;
     wire [31:0] draft_metadata = {15'b0,selected_pair,model_verify_pair ? model_first_prediction : result0[15:0]};
-    assign model_seek = command_code == SEEK_CONTEXT ? address[10:0] : 11'd0;
     wire [31:0] crc_out = ~transmit_crc;
     wire [5:0] reply_size = command_code == PREFILL && status == OK ?
                             6'd9 + {1'b0,model_count,2'b0} : draft_command && status == OK ? 6'd21 : 6'd13;
@@ -157,12 +167,9 @@ module tang_link_control #(
         model_reset <= 0;
         if (!resetn) begin
             state <= SEEK;
-            no_byte_ticks <= 0;
-        end else if (state != SEEK && receiving && !byte_ready && no_byte_ticks == NO_BYTE_LIMIT) begin
+        end else if (state != SEEK && receiving && !byte_ready && receive_timed_out) begin
             state <= SEEK;
         end else begin
-            if (byte_ready || state == SEEK || !receiving) no_byte_ticks <= 0;
-            else no_byte_ticks <= no_byte_ticks + 1'b1;
             case (state)
                 SEEK: if (byte_ready && byte_in == 8'ha5) begin
                     selected_pico <= received_pico;
@@ -223,6 +230,7 @@ module tang_link_control #(
                     prefill_shape <= length >= 2 && length <= PREFILL_LANES*2 &&
                                      !length[0] && address[31:1] == 0;
                     seek_shape <= !length && address <= 1024;
+                    model_seek <= command_code == SEEK_CONTEXT ? address[10:0] : 11'd0;
                     draft_shape <= length == 12 && address[31:10] == 0 && address[4:0] <= 24 &&
                                    address[9:5] <= 24 && payload_first[1][31:8] == 0 &&
                                    payload_first[2][15:0] != 0 && payload_first[2][31:16] != 0;
