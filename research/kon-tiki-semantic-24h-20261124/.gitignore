@@ -1,0 +1,12 @@
+__pycache__/
+*.log
+*.lock
+*.sqlite3*
+course/
+models/
+parts/
+runs/
+teacher-cache/
+panels/
+diagnostic/
+

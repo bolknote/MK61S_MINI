@@ -1,0 +1,1 @@
+{"counts":{"applied":256,"chain":320,"ordinary":192,"role":256},"rejections":[["blind solution disagrees",93],["missing ordinary inputs",73],["blind intent/store",52],["unsupported domain relation",43],["unsupported expression",35],["no candidates",20]],"split":"closed","updated":1795616827.3328943}

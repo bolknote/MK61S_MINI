@@ -1,0 +1,7 @@
+__pycache__/
+author-cache/
+author.log
+mirror.log
+drafts.log
+*.lock
+backup.json

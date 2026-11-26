@@ -1,0 +1,1 @@
+{"smoke-s1-g0":{"device":"NVIDIA B200","loss":0.024636203423142433,"micro":2,"peak_MiB":278,"rep":1},"smoke-s2-g1":{"device":"NVIDIA B200","loss":0.04833431914448738,"micro":2,"peak_MiB":278,"rep":2}}

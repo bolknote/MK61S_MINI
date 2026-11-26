@@ -1,0 +1,149 @@
+mux_client_request_session: read from master failed: Broken pipe
+Connection to ru3.gt.b-m-z.ru closed by remote host.
+client_loop: send disconnect: Broken pipe
+Connection to 172.18.141.231 closed by remote host.
+client_loop: send disconnect: Broken pipe
+Connection to 85.233.64.133 closed by remote host.
+client_loop: send disconnect: Broken pipe
+Connection to 10.224.64.2 closed by remote host.
+client_loop: send disconnect: Broken pipe
+Read from remote host ru3.gt.b-m-z.ru: Connection reset by peer
+client_loop: send disconnect: Broken pipe
+Connection to 172.18.141.21 closed by remote host.
+client_loop: send disconnect: Broken pipe
+ControlSocket /tmp/kt23-eval-sad-10.224.64.2-6000 already exists, disabling multiplexing
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+ControlSocket /tmp/kt23-eval-sad-10.224.64.2-6000 already exists, disabling multiplexing
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Error: remote port forwarding failed for listen port 19576
+Connection to ru3.gt.b-m-z.ru closed by remote host.
+Connection to 172.18.141.231 closed by remote host.
+Connection to 85.233.64.133 closed by remote host.
+Connection to 10.224.64.2 closed by remote host.
+Connection to ru3.gt.b-m-z.ru closed by remote host.
+Connection to 172.18.141.21 closed by remote host.
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Connection refused
+Connection closed by UNKNOWN port 65535
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Connection refused
+Connection closed by UNKNOWN port 65535
+Connection closed by UNKNOWN port 65535
+Connection closed by UNKNOWN port 65535
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Connection refused
+Connection closed by UNKNOWN port 65535
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Connection refused
+Connection closed by UNKNOWN port 65535
+Connection closed by UNKNOWN port 65535
+Connection closed by UNKNOWN port 65535
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Connection refused
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Connection refused
+Connection closed by UNKNOWN port 65535
+Connection closed by UNKNOWN port 65535
+Connection closed by UNKNOWN port 65535
+Connection closed by UNKNOWN port 65535
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+Connection to ru3.gt.b-m-z.ru closed by remote host.
+Connection to 172.18.141.231 closed by remote host.
+Connection to 85.233.64.133 closed by remote host.
+Connection to ru3.gt.b-m-z.ru closed by remote host.
+client_loop: send disconnect: Broken pipe
+Connection to 172.18.141.21 closed by remote host.
+Connection to 10.224.64.2 closed by remote host.
+client_loop: send disconnect: Broken pipe
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Connection refused
+Connection closed by UNKNOWN port 65535
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Connection refused
+Connection closed by UNKNOWN port 65535
+Connection closed by UNKNOWN port 65535
+Connection closed by UNKNOWN port 65535
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Connection refused
+Connection closed by UNKNOWN port 65535
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Connection refused
+Connection closed by UNKNOWN port 65535
+Connection closed by UNKNOWN port 65535
+Connection closed by UNKNOWN port 65535
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Connection refused
+Connection closed by UNKNOWN port 65535
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Connection refused
+Connection closed by UNKNOWN port 65535
+Connection closed by UNKNOWN port 65535
+Connection closed by UNKNOWN port 65535
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Operation timed out
+Connection closed by UNKNOWN port 65535
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Operation timed out
+Connection closed by UNKNOWN port 65535
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Operation timed out
+Connection closed by UNKNOWN port 65535
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Operation timed out
+Connection closed by UNKNOWN port 65535
+Connection timed out during banner exchange
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+Connection to UNKNOWN port 65535 timed out
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Operation timed out
+Connection closed by UNKNOWN port 65535
+Connection timed out during banner exchange
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+Connection to UNKNOWN port 65535 timed out
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Operation timed out
+Connection closed by UNKNOWN port 65535
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Operation timed out
+Connection closed by UNKNOWN port 65535
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+Connection timed out during banner exchange
+Connection to UNKNOWN port 65535 timed out
+ssh: connect to host ru3.gt.b-m-z.ru port 22: Operation timed out
+Connection closed by UNKNOWN port 65535
