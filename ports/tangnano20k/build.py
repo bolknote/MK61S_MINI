@@ -46,25 +46,45 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
             table = [round(Decimal(2) ** (Decimal(i) / 64) * (1 << 55)) for i in range(64)]
         (output / "exp2.hex").write_text("".join(f"{word:015x}\n" for word in table))
     shutil.copyfile(HERE / "schedule.hex", output / "schedule.hex")
-    sources = " ".join(f'"{part}"' for part in rtl)
+    # Yosys uses source names for anonymous cells. Stable relative names
+    # keep the synthesized netlist and placement seed portable.
+    local_rtl = output / "rtl"
+    local_rtl.mkdir(exist_ok=True)
+    inputs = []
+    for part in rtl:
+        if part.parent == HERE:
+            shutil.copyfile(part, local_rtl / part.name)
+            inputs.append(Path("rtl") / part.name)
+        else:
+            inputs.append(Path("hardfloat-source") / part.relative_to(source))
+    sources = " ".join(f'"{part}"' for part in inputs)
     divider = sdram_divider or (2 if half_sdram_clock else 1)
-    batched_102 = (sdram_from_dsp and hardfloat is not None and clock == 102 and prefill_lanes == 6
-                   and dsp_clock == 54 * dsp_sdram_divider)
-    lut_mapping = "-nowidelut " if batched_102 else ""
+    batched_54 = (sdram_from_dsp and hardfloat is not None and clock in (102, 108) and prefill_lanes == 6
+                  and dsp_clock == 54 * dsp_sdram_divider)
+    timing_108 = batched_54 and clock == 108 and dsp_clock == 216
+    lut_mapping = "-nowidelut " if batched_54 else ""
     run("yosys", ["-Q", "-T", "-p", f'read_verilog -sv {flags} {sources}; chparam -set CLOCK_HZ {clock*1000000} '
         f'-set SDR_PHASE "{phase:04b}" -set SDRAM_DIVIDER {divider} '
         f'-set PREFILL_LANES {prefill_lanes} -set DSP_CLOCK_HZ {(dsp_clock or 0)*1000000} '
         f'-set SDRAM_FROM_DSP {int(sdram_from_dsp)} -set DSP_SDRAM_DIVIDER {dsp_sdram_divider} tang_top; '
-        f'synth_gowin {lut_mapping}-family gw2a -top tang_top -json tang.json'], "synth.log")
+        'setattr -mod -set keep_hierarchy 1 tang_exp32 tang_fp_add tang_fp_divsqrt tang_attention tang_link_control tang_model tang_sdram_cdc; '
+        f'synth_gowin {lut_mapping}-family gw2a -top tang_top; '
+        'setattr -mod -unset keep_hierarchy; setattr -unset keep_hierarchy; '
+        'flatten; clean; write_json tang.json'], "synth.log")
+    shutil.copyfile(HERE / "tang.cst", output / "tang.cst")
     routing = ["--json", "tang.json", "--write", "tang-routed.json", "--device",
-        "GW2AR-LV18QN88C8/I7", "--vopt", "family=GW2A-18C", "--vopt", f"cst={HERE / 'tang.cst'}",
-        "--freq", str(clock), "--report", "timing.json"]
-    if batched_102:
-        # This placement closes all three clocks with the packed KV path.
+        "GW2AR-LV18QN88C8/I7", "--vopt", "family=GW2A-18C", "--vopt", "cst=tang.cst",
+        "--freq", str(clock), "--report", "timing.json", "--detailed-timing-report"]
+    if timing_108:
+        routing += ["--threads", "2", "--placer-heap-no-ctrl-set",
+                    "--placer-heap-cell-placement-timeout", "50000", "--placer-heap-timingweight", "22"]
+    elif batched_54:
         routing += ["--threads", "2", "--placer-heap-no-ctrl-set",
                     "--placer-heap-cell-placement-timeout", "500"]
     if seed is None and prefill_lanes == 6:
-        if batched_102:
+        if timing_108:
+            seed = 9
+        elif batched_54:
             seed = 7 if dsp_sdram_divider == 4 else 3
         else:
             seed = 3 if (clock == 90 or (clock == 102 and divider == 3) or
@@ -85,7 +105,7 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
         )
         routing += ["--pre-pack", "clocks.py"]
     run("nextpnr-himbaechel", routing, "route.log")
-    run("gowin_pack", ["-d", "GW2A-18C", "-o", "tang.fs", "tang-routed.json"], "pack.log")
+    run("tabbypy3", [str(HERE / "pack_outregs.py"), "-d", "GW2A-18C", "-o", "tang.fs", "tang-routed.json"], "pack.log")
     for line in (output / "route.log").read_text().splitlines():
         if re.search(r"Max frequency|MULT9X9:|MULT18X18:|MULT36X36:|BSRAM:|LUT4:", line):
             print(line)

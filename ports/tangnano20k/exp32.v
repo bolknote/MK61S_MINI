@@ -21,6 +21,7 @@ module tang_exp32 (
     reg [63:0] magnitude;
     reg signed [14:0] bin;
     reg [14:0] positive_bin;
+    reg signed [14:0] negative_bin;
     reg signed [63:0] remainder, polynomial;
     reg [2:0] term;
     reg signed [63:0] multiplier_a, multiplier_b;
@@ -42,7 +43,9 @@ module tang_exp32 (
     reg [7:0] output_exponent;
     reg round_up, underflow, overflow;
     reg [24:0] rounded_significand;
-    reg [56:0] scale_table [0:63];
+    (* ram_style="block" *) reg [56:0] scale_table [0:63];
+    reg [56:0] bin_scale;
+    reg signed [63:0] term_coefficient;
     initial $readmemh("exp2.hex", scale_table);
     assign complete = stage == RETURN;
 
@@ -61,6 +64,14 @@ module tang_exp32 (
     // |x| < 128, so the rounded bin index fits in 15 bits.
     wire [14:0] rounded_bin = product[50:36] + product[35];
     wire signed [63:0] taylor_product = product >>> 55;
+
+    // REDUCE_OPERANDS already waits one clock before REDUCE_MUL.
+    // Form the negative bin in parallel with loading the product inputs.
+    always @(posedge clk) begin
+        negative_bin <= -$signed(positive_bin);
+        bin_scale <= scale_table[bin[5:0]];
+        term_coefficient <= coefficient(term);
+    end
 
     always @(posedge clk) begin
         if (!resetn) stage <= IDLE;
@@ -94,6 +105,9 @@ module tang_exp32 (
                 stage <= BIN_MUL;
             end
             BIN_MUL, REDUCE_MUL, TERM_MUL, SCALE_MUL: begin
+                // The signed bin is first used after the Taylor polynomial.
+                if (stage == REDUCE_MUL)
+                    bin <= sign ? negative_bin : $signed(positive_bin);
                 product_low <= a_low * b_low;
                 product_high <= a_high * b_high;
                 low_high <= a_low * b_high;
@@ -120,7 +134,6 @@ module tang_exp32 (
                 stage <= REDUCE_OPERANDS;
             end
             REDUCE_OPERANDS: begin
-                bin <= sign ? -$signed(positive_bin) : $signed(positive_bin);
                 multiplier_a <= {49'b0,positive_bin};
                 multiplier_b <= LN2_BY64;
                 stage <= REDUCE_MUL;
@@ -133,12 +146,12 @@ module tang_exp32 (
             end
             TERM_OPERANDS: begin multiplier_a <= remainder; multiplier_b <= polynomial; stage <= TERM_MUL; end
             TERM_ADD: begin
-                polynomial <= taylor_product + coefficient(term);
+                polynomial <= taylor_product + term_coefficient;
                 if (term == 0) stage <= SCALE_OPERANDS;
                 else begin term <= term-1'b1; stage <= TERM_OPERANDS; end
             end
             SCALE_OPERANDS: begin
-                multiplier_a <= {7'b0, scale_table[bin[5:0]]};
+                multiplier_a <= {7'b0,bin_scale};
                 multiplier_b <= polynomial;
                 stage <= SCALE_MUL;
             end

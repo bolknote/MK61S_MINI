@@ -39,11 +39,11 @@ module tang_attention (
     localparam IDLE=0, KEY_WAIT=1, KEY_DOT=2, KEY_DRAIN=3, SCORE_SCALE=4, SCORE_DRAIN=5,
                SOFT_READ=6, SOFT_SUB=7, SOFT_EXP=8, SOFT_ADD=9, SOFT_ADVANCE=10,
                PROB_READ=11, PROB_DIVIDE=12, PROB_STORE=13, SCALAR_WAIT=14,
-               VALUE_WAIT=15, VALUE_PROB_READ=16, VALUE_PROB_SAVE=17, VALUE_DOT=18, VALUE_DRAIN=19, PASS_START=20;
+               VALUE_WAIT=15, VALUE_PROB_READ=16, VALUE_PROB_SAVE=17, VALUE_DOT=18, VALUE_DRAIN=19, PASS_START=20, VALUE_START=21;
     localparam FADD=0, FSUB=1, FDIV=3, FEXP=6;
     localparam [31:0] INV_SQRT_32=32'h3e3504f3, NEG_MAX=32'hff7fffff;
 
-    localparam STATE_COUNT = PASS_START + 1;
+    localparam STATE_COUNT = VALUE_START + 1;
     reg [STATE_COUNT-1:0] state, continuation;
     function [STATE_COUNT-1:0] state_bit;
         input [4:0] index;
@@ -65,6 +65,9 @@ module tang_attention (
     reg [9:0] second_position;
     wire [9:0] last_position = pair ? second_position : first_position;
     wire [9:0] stream_end = stream[1] ? second_position : first_position;
+    reg at_stream_end;
+    // The index and head are stable throughout the scalar softmax operation.
+    always @(posedge clk) at_stream_end <= time_index == stream_end;
     wire [9:0] tile_position = tile_start | {7'b0,key};
     reg final_tile;
     reg [6:0] before_final_tile;
@@ -112,15 +115,15 @@ module tang_attention (
     reg product_first;
     reg [31:0] query_operand, probability_operand;
     reg value_operand, scale_operand;
-    // The shared streaming multiplier has eight stages. The model's adder
+    // The shared streaming multiplier has nine stages. The model's adder
     // has eight stages plus the input register in tang_fp32.
-    reg [7:0] mul_tags [0:7];
+    reg [7:0] mul_tags [0:8];
     reg [6:0] add_tags [0:8];
     reg [6:0] add_index;
     reg add_first;
     wire read_accum = (dot_pass || value_pass) && mul_complete;
-    wire [6:0] read_accum_index = read_accum ? mul_tags[7][6:0] : scale_operands ? dot_index : result_index;
-    wire [11:0] scale_index = {mul_tags[7][1:0],tile_start[9:3],mul_tags[7][4:2]};
+    wire [6:0] read_accum_index = read_accum ? mul_tags[8][6:0] : scale_operands ? dot_index : result_index;
+    wire [11:0] scale_index = {mul_tags[8][1:0],tile_start[9:3],mul_tags[8][4:2]};
     wire [11:0] soft_index = {stream,time_index};
     wire [11:0] value_probability_index = {stream,tile_position};
     wire score_read = state[SOFT_READ] || state[PROB_READ] || state[VALUE_PROB_READ];
@@ -174,11 +177,11 @@ module tang_attention (
         scale_operand <= scale_operands;
 
         mul_tags[0] <= {product_first,product_index};
-        for (p=1; p<8; p=p+1) mul_tags[p] <= mul_tags[p-1];
+        for (p=1; p<9; p=p+1) mul_tags[p] <= mul_tags[p-1];
         add_start <= resetn && read_accum;
         if (read_accum) begin
-            add_first <= mul_tags[7][7];
-            add_index <= mul_tags[7][6:0];
+            add_first <= mul_tags[8][7];
+            add_index <= mul_tags[8][6:0];
             add_b <= mul_value;
         end
         add_tags[0] <= add_index;
@@ -187,7 +190,7 @@ module tang_attention (
 
         compare_score <= resetn && store_score;
         if (store_score) begin
-            compare_stream <= mul_tags[7][1:0];
+            compare_stream <= mul_tags[8][1:0];
             compare_value <= mul_value;
             compare_key <= ordered(mul_value);
         end
@@ -236,10 +239,9 @@ module tang_attention (
 
     task load_tile;
         input [2:0] last_key;
-        input for_value, bank;
+        input bank;
         begin
             load_bank <= bank;
-            load_values <= for_value;
             load_key <= 0;
             load_coordinate <= 0;
             load_last <= last_key;
@@ -253,7 +255,8 @@ module tang_attention (
         begin
             load_row <= key_base[20:7];
             final_tile <= last_position[9:3] == 0;
-            load_tile(last_position[9:3] == 0 ? last_position[2:0] : 3'd7,for_value,0);
+            load_values <= for_value;
+            load_tile(last_position[9:3] == 0 ? last_position[2:0] : 3'd7,0);
             tile_start <= 0;
             read_bank <= 0;
             state <= state_bit(for_value ? VALUE_WAIT : KEY_WAIT);
@@ -303,8 +306,7 @@ module tang_attention (
                 // A completed full tile has already advanced load_row to
                 // the next tile, so prefetch only needs the new bounds.
                 if (!final_tile)
-                    load_tile(tile_start[9:3] == before_final_tile ? last_position[2:0] : 3'd7,
-                              state[VALUE_WAIT],!read_bank);
+                    load_tile(tile_start[9:3] == before_final_tile ? last_position[2:0] : 3'd7,!read_bank);
             end
             state[KEY_DOT]: begin
                 if (stream == final_stream) begin
@@ -353,7 +355,7 @@ module tang_attention (
             state[SOFT_ADD]: wait_scalar(SOFT_ADVANCE);
             state[SOFT_ADVANCE]: begin
                 denominator <= scalar_value;
-                if (time_index == stream_end) begin
+                if (at_stream_end) begin
                     time_index <= 0;
                     state <= state_bit(PROB_READ);
                 end else begin
@@ -364,7 +366,7 @@ module tang_attention (
             state[PROB_READ]: state <= state_bit(PROB_DIVIDE);
             state[PROB_DIVIDE]: wait_scalar(PROB_STORE);
             state[PROB_STORE]: begin
-                if (time_index != stream_end) begin
+                if (!at_stream_end) begin
                     time_index <= time_index + 1'b1;
                     state <= state_bit(PROB_READ);
                 end else if (stream != final_stream) begin
@@ -372,8 +374,9 @@ module tang_attention (
                     time_index <= 0;
                     denominator <= 0;
                     state <= state_bit(SOFT_READ);
-                end else begin_pass(1);
+                end else state <= state_bit(VALUE_START);
             end
+            state[VALUE_START]: begin_pass(1);
             state[SCALAR_WAIT]: if (scalar_complete) state <= continuation;
             state[VALUE_PROB_READ]: state <= state_bit(VALUE_PROB_SAVE);
             state[VALUE_PROB_SAVE]: begin

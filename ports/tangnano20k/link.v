@@ -36,13 +36,16 @@ module tang_link_control #(
         COMMAND = 5, LOAD_WORD = 6, WRITE_WORD = 7, READ_WORD = 8, CHECK_RANGE = 9,
         START_DOT = 10, WAIT_DOT = 11, TURN = 12, SEND = 13, START_MODEL = 14,
         WAIT_MODEL = 15, RESET_MODEL = 16, CHECK_RANGE_HIGH = 17, CHECK_RANGE_DONE = 18,
-        DISPATCH = 19, PREPARE_REPLY = 20, PREPARE_BYTE = 21, WAIT_SEEK = 22, SCHEDULE_START = 23, SCHEDULE_WAIT = 24;
+        DISPATCH = 19, PREPARE_REPLY = 20, PREPARE_BYTE = 21, WAIT_SEEK = 22, SCHEDULE_START = 23, SCHEDULE_WAIT = 24, REPLY_END = 25, REPLY_FETCH = 26, REPLY_SELECT = 27;
     localparam [7:0] OK = 0, BAD_CRC = 1, BAD_RANGE = 2, BAD_COMMAND = 3;
     localparam [7:0] FORWARD = 6, RESET = 7, PREFILL = 8, SEEK_CONTEXT = 9, FEATURES = 10, VERIFY = 11;
-    reg [4:0] state;
+    (* fsm_encoding = "one-hot" *) reg [4:0] state;
     reg selected_pico;
     reg [3:0] header_index;
-    reg [9:0] payload_index;
+    reg [9:0] payload_index, final_payload_index;
+    reg last_payload_byte;
+    // Byte reception always gives the updated index one intervening cycle.
+    always @(posedge clk) last_payload_byte <= payload_index == final_payload_index;
     reg [7:0] command_code, request_id, status;
     reg [31:0] address, receive_crc, transmit_crc, memory_crc;
     reg [15:0] length;
@@ -51,14 +54,26 @@ module tang_link_control #(
     reg [31:0] payload_first [0:2];
     (* ram_style = "block" *) reg [31:0] payload_ram [0:255];
     reg [23:0] assembled_word;
-    reg [7:0] word_index;
+    reg [7:0] word_index, final_word_index;
+    reg final_write_word;
     reg [21:0] range_words;
     reg [15:0] range_high;
     reg [5:0] outgoing_index, reply_bytes, crc_index;
     reg [15:0] turnaround;
     reg [7:0] reply_byte;
-    reg byte_in_crc, last_reply_byte;
+    reg byte_in_crc, last_reply_byte, reply_from_crc, reply_from_draft;
+    reg [4:0] reply_batch_byte;
+    reg [1:0] reply_crc_byte, reply_result_byte;
+    reg [31:0] reply_batch_word;
     reg [31:0] result0, result1, result2;
+    reg reply_ok, dot_complete, capture_reply;
+    reg signed [14:0] last_dot_sum;
+    reg [31:0] last_read_word;
+    always @(posedge clk) begin
+        dot_complete <= resetn && dot_ready;
+        if (dot_ready) last_dot_sum <= dot_result;
+        if (state == READ_WORD && memory_complete) last_read_word <= memory_result;
+    end
     reg [23:0] write_end, range_end;
     reg draft_shape, selected_pair;
     wire schedule_done, schedule_pair;
@@ -68,7 +83,8 @@ module tang_link_control #(
     reg receive_timed_out, byte_ready, received_pico;
     reg [7:0] byte_in;
 
-    wire receiving = state <= CHECKSUM;
+    wire receiving = state == SEEK || state == SYNC || state == HEADER ||
+                     state == PAYLOAD || state == CHECKSUM;
     wire use_pico = state == SEEK ? !host_available && pico_available : selected_pico;
     wire accept_byte = resetn && receiving && !byte_ready && (use_pico ? pico_available : host_available);
     wire tx_valid = state == SEND && !(selected_pico ? pico_tx_busy : host_tx_busy);
@@ -113,7 +129,7 @@ module tang_link_control #(
     wire [31:0] draft_metadata = {15'b0,selected_pair,model_verify_pair ? model_first_prediction : result0[15:0]};
     wire [31:0] crc_out = ~transmit_crc;
     wire [5:0] reply_size = command_code == PREFILL && status == OK ?
-                            6'd9 + {1'b0,model_count,2'b0} : draft_command && status == OK ? 6'd21 : 6'd13;
+                            6'd9 + {1'b0,length[3:1],2'b0} : draft_command && status == OK ? 6'd21 : 6'd13;
     wire [5:0] crc_offset = outgoing_index - crc_index;
     wire [5:0] batch_offset = outgoing_index - 6'd23;
 
@@ -142,6 +158,36 @@ module tang_link_control #(
         end
     endtask
 
+    // The complete header and payload are already available at CHECKSUM.
+    always @(posedge clk) if (state == CHECKSUM) begin
+        write_end <= {1'b0,address[22:0]} + {8'b0,length};
+        range_end <= {1'b0,address[22:0]} + payload_first[0][23:0];
+    end
+
+    // Latch while the wire is turning around. The command decoder then
+    // drives the reply registers separately from the receive state machine.
+    always @(posedge clk) begin
+        capture_reply <= resetn && state == PREPARE_REPLY;
+        if (capture_reply) begin
+            result0 <= 0;
+            result1 <= 0;
+            result2 <= 0;
+            reply_ok <= status == OK;
+            case (command_code)
+                1: result0 <= {16'b0,length};
+                2: result0 <= last_read_word;
+                3: result0 <= ~memory_crc;
+                4: result0 <= {{17{last_dot_sum[14]}},last_dot_sum};
+                5: begin result0 <= BUILD_ID; result1 <= CLOCK_HZ; result2 <= 8388608; end
+                FEATURES: begin result0 <= 32'h314b544d; result1 <= PREFILL_LANES; result2 <= address == 1 && PREFILL_LANES >= 2 ? 32'h118 : 24; end
+                SEEK_CONTEXT: result0 <= {16'b0,model_result[31:16]};
+                FORWARD, PREFILL, VERIFY: begin
+                    result0 <= model_result; result1 <= model_checksum; result2 <= model_cycles;
+                end
+            endcase
+        end
+    end
+
     always @* begin
         case (outgoing_index)
             0: reply_byte = 8'h5a;
@@ -150,13 +196,13 @@ module tang_link_control #(
             3: reply_byte = request_id;
             4: reply_byte = {2'b0,reply_bytes};
             10: reply_byte = status;
-            11,12,13,14: reply_byte = result0[8*(outgoing_index-11) +: 8];
-            15,16,17,18: reply_byte = result1[8*(outgoing_index-15) +: 8];
-            19,20,21,22: reply_byte = result2[8*(outgoing_index-19) +: 8];
+            11,12,13,14: reply_byte = reply_ok ? result0[8*reply_result_byte +: 8] : 8'd0;
+            15,16,17,18: reply_byte = reply_ok ? result1[8*reply_result_byte +: 8] : 8'd0;
+            19,20,21,22: reply_byte = reply_ok ? result2[8*reply_result_byte +: 8] : 8'd0;
             default: begin
-                if (outgoing_index >= crc_index) reply_byte = crc_out[8*crc_offset[1:0] +: 8];
-                else if (draft_command && outgoing_index >= 27) reply_byte = draft_metadata[8*batch_offset[1:0] +: 8];
-                else if (outgoing_index >= 23) reply_byte = model_checksums[8*batch_offset[4:0] +: 8];
+                if (reply_from_crc) reply_byte = crc_out[8*reply_crc_byte +: 8];
+                else if (reply_from_draft) reply_byte = draft_metadata[8*reply_batch_byte[1:0] +: 8];
+                else if (outgoing_index >= 23) reply_byte = reply_batch_word[8*reply_batch_byte[1:0] +: 8];
                 else reply_byte = 0;
             end
         endcase
@@ -195,6 +241,7 @@ module tang_link_control #(
                     if (header_index == 7) begin
                         payload_index <= 0;
                         checksum_index <= 0;
+                        final_payload_index <= length[9:0] - 10'd1;
                         state <= length == 0 ? CHECKSUM : length > 1024 ? SEEK : PAYLOAD;
                     end
                 end
@@ -202,7 +249,7 @@ module tang_link_control #(
                     receive_crc <= crc_byte(receive_crc, byte_in);
                     if (payload_index < 12)
                         payload_first[payload_index[3:2]][8*payload_index[1:0] +: 8] <= byte_in;
-                    if ({6'b0,payload_index} == length - 1'b1) state <= CHECKSUM;
+                    if (last_payload_byte) state <= CHECKSUM;
                     else payload_index <= payload_index + 1'b1;
                 end
                 CHECKSUM: if (byte_ready) begin
@@ -215,14 +262,15 @@ module tang_link_control #(
                     end
                 end
                 COMMAND: begin
+                    memory_crc <= 32'hffffffff;
                     memory_address <= address[22:2];
                     word_index <= 0;
-                    write_end <= {1'b0,address[22:0]} + {8'b0,length};
-                    range_end <= {1'b0,address[22:0]} + payload_first[0][23:0];
-                    write_shape <= length != 0 && !length[1:0] && aligned_address;
+                    // The index fits even for a full 1024-byte payload.
+                    final_word_index <= length[9:2] - 8'd1;
+                    write_shape <= length != 0 && !length[1:0] && aligned_address && write_end <= 24'h800000;
                     read_shape <= !length && aligned_address;
                     range_shape <= length == 4 && payload_first[0] != 0 && !payload_first[0][1:0] &&
-                                   payload_first[0] <= 32'h800000 && aligned_address;
+                                   payload_first[0] <= 32'h800000 && aligned_address && range_end <= 24'h800000;
                     dot_shape <= length == 12;
                     empty_payload <= !length;
                     forward_shape <= !length && address[31:22] == 0 &&
@@ -239,11 +287,10 @@ module tang_link_control #(
                 end
                 DISPATCH: begin
                     case (command_code)
-                        1: if (write_shape && write_end <= 24'h800000) state <= LOAD_WORD;
+                        1: if (write_shape) state <= LOAD_WORD;
                            else respond(BAD_RANGE);
                         2: if (read_shape) state <= READ_WORD; else respond(BAD_RANGE);
-                        3: if (range_shape && range_end <= 24'h800000) begin
-                               memory_crc <= 32'hffffffff;
+                        3: if (range_shape) begin
                                range_words <= payload_first[0][23:2];
                                state <= CHECK_RANGE;
                            end else respond(BAD_RANGE);
@@ -259,9 +306,12 @@ module tang_link_control #(
                         default: respond(BAD_COMMAND);
                     endcase
                 end
-                LOAD_WORD: state <= WRITE_WORD;
+                LOAD_WORD: begin
+                    final_write_word <= word_index == final_word_index;
+                    state <= WRITE_WORD;
+                end
                 WRITE_WORD: if (memory_complete) begin
-                    if ({8'b0,word_index} == (length >> 2) - 1'b1) respond(OK);
+                    if (final_write_word) respond(OK);
                     else begin
                         word_index <= word_index + 1'b1;
                         memory_address <= memory_address + 1'b1;
@@ -285,7 +335,7 @@ module tang_link_control #(
                 end
                 CHECK_RANGE_DONE: respond(OK);
                 START_DOT: state <= WAIT_DOT;
-                WAIT_DOT: if (dot_ready) respond(OK);
+                WAIT_DOT: if (dot_complete) respond(OK);
                 SCHEDULE_START: state <= SCHEDULE_WAIT;
                 SCHEDULE_WAIT: if (schedule_done) begin selected_pair <= schedule_pair; state <= START_MODEL; end
                 START_MODEL: begin model_start <= 1; state <= WAIT_MODEL; end
@@ -293,26 +343,14 @@ module tang_link_control #(
                 RESET_MODEL: begin model_reset <= 1; state <= WAIT_SEEK; end
                 WAIT_SEEK: respond(OK);
                 PREPARE_REPLY: begin
-                    result0 <= 0;
-                    result1 <= 0;
-                    result2 <= 0;
-                    if (status == OK) case (command_code)
-                        1: result0 <= {16'b0,length};
-                        2: result0 <= memory_result;
-                        3: result0 <= ~memory_crc;
-                        4: result0 <= {{17{dot_result[14]}},dot_result};
-                        5: begin result0 <= BUILD_ID; result1 <= CLOCK_HZ; result2 <= 8388608; end
-                        FEATURES: begin result0 <= 32'h314b544d; result1 <= PREFILL_LANES; result2 <= address == 1 && PREFILL_LANES >= 2 ? 32'h118 : 24; end
-                        SEEK_CONTEXT: result0 <= {16'b0,model_result[31:16]};
-                        FORWARD, PREFILL, VERIFY: begin
-                            result0 <= model_result; result1 <= model_checksum; result2 <= model_cycles;
-                        end
-                    endcase
                     reply_bytes <= reply_size;
-                    crc_index <= 6'd10 + reply_size;
                     turnaround <= (CLOCK_HZ / 1000000) * 24;
                     transmit_crc <= 32'hffffffff;
                     outgoing_index <= 0;
+                    state <= REPLY_END;
+                end
+                REPLY_END: begin
+                    crc_index <= 6'd10 + reply_bytes;
                     state <= TURN;
                 end
                 TURN: begin
@@ -320,9 +358,21 @@ module tang_link_control #(
                     if (turnaround == 1) state <= PREPARE_BYTE;
                 end
                 PREPARE_BYTE: begin
-                    serial_output <= reply_byte;
+                    reply_batch_byte <= batch_offset[4:0];
+                    reply_crc_byte <= crc_offset[1:0];
+                    reply_result_byte <= outgoing_index[1:0] + 2'd1;
+                    reply_from_crc <= outgoing_index >= crc_index;
+                    reply_from_draft <= draft_command && outgoing_index >= 27;
                     byte_in_crc <= outgoing_index >= 2 && outgoing_index < crc_index;
                     last_reply_byte <= outgoing_index == crc_index + 6'd3;
+                    state <= REPLY_FETCH;
+                end
+                REPLY_FETCH: begin
+                    reply_batch_word <= model_checksums[32*reply_batch_byte[4:2] +: 32];
+                    state <= REPLY_SELECT;
+                end
+                REPLY_SELECT: begin
+                    serial_output <= reply_byte;
                     state <= SEND;
                 end
                 SEND: if (tx_valid) begin

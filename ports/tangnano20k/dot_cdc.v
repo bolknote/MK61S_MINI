@@ -128,13 +128,13 @@ module tang_dot_cdc #(
     reg [31:0] dot_weights;
     (* keep *) reg [63:0] dot_activations;
     reg dot_start;
-    reg [6:0] last_pipe, test_pipe;
+    reg [8:0] last_pipe, test_pipe;
     always @(posedge fast_clk) begin
         dot_weights <= fetched_weights;
         dot_activations <= fetched;
         dot_start <= fetch_valid;
-        last_pipe <= {last_pipe[5:0],fetch_last};
-        test_pipe <= {test_pipe[5:0],fetch_test};
+        last_pipe <= {last_pipe[7:0],fetch_last};
+        test_pipe <= {test_pipe[7:0],fetch_test};
     end
 
     wire sum_valid;
@@ -147,20 +147,30 @@ module tang_dot_cdc #(
     wire [LANES*15-1:0] collected_sums = LANES == 1 ? sum : {sum,earlier_sums};
 
     wire result_valid, result_test;
+    wire [LANES*15-1:0] received_sums;
     reg result_pending;
     reg [LANES*15:0] result_packet;
     // End the DSP pipeline before the FIFO's address and write enable.
     always @(posedge fast_clk) begin
-        result_pending <= fast_resetn && sum_valid && last_pipe[6];
-        result_packet <= {test_pipe[6],collected_sums};
+        result_pending <= fast_resetn && sum_valid && last_pipe[8];
+        result_packet <= {test_pipe[8],collected_sums};
     end
     tang_dot_fifo #(.WIDTH(LANES*15+1)) results (
         .write_clk(fast_clk), .write_resetn(fast_resetn), .push(result_pending),
         .write_data(result_packet), .read_clk(clk), .read_resetn(resetn),
-        .pop(1'b1), .available(), .valid(result_valid), .read_data({result_test,sums})
+        .pop(1'b1), .available(), .valid(result_valid), .read_data({result_test,received_sums})
     );
-    assign ready = result_valid && !result_test;
-    assign test_ready = result_valid && result_test;
+    // Isolate the BRAM output from the six fabric accumulators.
+    reg host_ready, host_test_ready;
+    reg [LANES*15-1:0] host_sums;
+    always @(posedge clk) begin
+        host_ready <= resetn && result_valid && !result_test;
+        host_test_ready <= resetn && result_valid && result_test;
+        host_sums <= received_sums;
+    end
+    assign sums = host_sums;
+    assign ready = host_ready;
+    assign test_ready = host_test_ready;
     assign test_sum = sums[LANES*15-1 -: 15];
 endmodule
 
@@ -172,19 +182,31 @@ module tang_dot_dsp (
     output reg signed [14:0] dot
 );
     wire signed [11:0] products[0:7];
+    reg signed [11:0] captured_products[0:7];
+    reg [6:0] pair_low[0:3], pair_high[0:3];
     reg signed [12:0] pairs[0:3];
     reg signed [13:0] left, right;
-    reg [5:0] valid;
-    assign ready = valid[5];
+    reg [7:0] valid;
+    assign ready = valid[7];
     always @(posedge clk) begin
-        valid <= resetn ? {valid[4:0],start} : 0;
+        valid <= resetn ? {valid[6:0],start} : 0;
         left <= pairs[0] + pairs[1];
         right <= pairs[2] + pairs[3];
         dot <= left + right;
     end
     genvar i;
     generate for (i=0;i<4;i=i+1) begin: pair
-        always @(posedge clk) pairs[i] <= products[2*i] + products[2*i+1];
+        wire [11:0] a = captured_products[2*i], b = captured_products[2*i+1];
+        wire [6:0] high_with_carry = pair_high[i] + {6'b0,pair_low[i][6]};
+        // Capture the DSP outputs, then add each half before propagating
+        // the carry. This bounds the first carry chain at 216 MHz.
+        always @(posedge clk) begin
+            captured_products[2*i] <= products[2*i];
+            captured_products[2*i+1] <= products[2*i+1];
+            pair_low[i] <= {1'b0,a[5:0]} + {1'b0,b[5:0]};
+            pair_high[i] <= {a[11],a[11:6]} + {b[11],b[11:6]};
+            pairs[i] <= {high_with_carry,pair_low[i][5:0]};
+        end
     end endgenerate
     generate for (i=0;i<8;i=i+1) begin: mul
         wire [3:0] w = weights[4*i +: 4] ^ 4'h8;

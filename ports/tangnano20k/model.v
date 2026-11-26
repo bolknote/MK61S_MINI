@@ -66,9 +66,10 @@ module tang_model #(
     localparam VECTOR_ADDR_BITS = $clog2(PREFILL_LANES*1536);
 
     localparam STATE_COUNT = VERIFY_RESULT + 1;
-    // Decode the continuation when a sub-operation starts. A returning SDRAM
-    // word or FP result can then select its next state without a binary decoder.
-    reg [STATE_COUNT-1:0] state, continuation;
+    // Each pipeline holds its own return state while the operation retires.
+    reg [STATE_COUNT-1:0] state;
+    reg [7:0] sdram_return, vector_return, fp_return;
+    reg [2:0] finish_status;
     function [STATE_COUNT-1:0] state_bit;
         input [7:0] index;
         begin state_bit = {{(STATE_COUNT-1){1'b0}},1'b1} << index; end
@@ -93,7 +94,7 @@ module tang_model #(
     reg [4:0] second_allowed;
     wire [LANE_BITS-1:0] head_lane = check_draft ? LANE_BITS'(second_head) : last_lane;
     reg [4:0] allowed_rows, allowed_index;
-    reg masked_head;
+    reg classifier, masked_head;
     reg [20:0] row_offset;
     reg [11:0] i, group_offset;
     reg [5:0] group_number;
@@ -102,7 +103,10 @@ module tang_model #(
     reg [9:0] tile_first_position;
     reg tile_pair;
     reg [20:0] external_address;
-    reg [2:0] matrix_words, dot_groups;
+    reg matrix_reading, matrix_scale_next, matrix_dots_done;
+    reg [1:0] matrix_dot_count;
+    reg [5:0] matrix_activation_index;
+    reg [31:0] fetched_weight_scale, scale_weight;
     reg [31:0] accumulator, factor, max_value, left_value, right_value, cosine, sine;
     reg [31:0] candidate_key, maximum_key;
     reg candidate_is_larger, magnitude_is_larger;
@@ -127,7 +131,7 @@ module tang_model #(
     wire [11:0] width = descriptor[3][11:0];
     wire [10:0] lane_position = next_position + {{(11-LANE_BITS){1'b0}},lane};
     wire [15:0] input_token = input_tokens[lane*16 +: 16];
-    wire [15:0] allowed_token = allowed_index[0] ? ext_word[31:16] : ext_word[15:0];
+    reg [15:0] allowed_token;
     wire [20:0] rotary_cos = address + {5'b0,position,i[3:0],1'b0};
     wire [4:0] next_coordinate = i[4:0]+1'b1;
     wire [11:0] output_coordinate = destination + {5'b0,head,i[4:0]};
@@ -174,13 +178,17 @@ module tang_model #(
     );
 
     wire matrix_scaling = state[MATRIX_SCALE_START] || state[MATRIX_SCALE_WAIT];
-    wire scale_done, scale_mul, scale_add;
+    wire scale_done, scale_mul, scale_add, matrix_nonfinite;
     wire [31:0] scale_mul_a, scale_mul_b, scale_add_a, scale_add_b, matrix_value;
     wire [LANE_BITS-1:0] scale_activation_lane, scale_previous_lane;
-    // Read ahead at the lane transition. The registered result is ready
-    // when MATRIX_ADVANCE starts, including on a single-lane classifier.
-    wire [LANE_BITS-1:0] scale_result_lane =
-        state[MATRIX_NEXT_LANE] && opcode != 9 && lane != last_lane ? lane + 1'b1 : lane;
+    // Register the sum read address when the group starts. Once a lane's
+    // result is consumed, prime the next address before advancing the lane.
+    reg [LANE_BITS-1:0] scale_result_lane;
+    always @(posedge clk) begin
+        if (state[MATRIX_SCALE_START]) scale_result_lane <= lane;
+        else if (state[MATRIX_ADVANCE] && lane != last_lane)
+            scale_result_lane <= lane + 1'b1;
+    end
     wire [PREFILL_LANES*17-1:0] packed_integer_sums;
     genvar dot_lane;
     generate for (dot_lane=0;dot_lane<PREFILL_LANES;dot_lane=dot_lane+1) begin: pack_sums
@@ -188,11 +196,11 @@ module tang_model #(
     end endgenerate
     tang_matrix_scale #(.LANES(PREFILL_LANES)) scale (
         .clk(clk), .resetn(resetn), .start(state[MATRIX_SCALE_START]),
-        .first_lane(lane), .last_lane(opcode == 9 ? head_lane : last_lane), .integer_sums(packed_integer_sums), .weight_scale(ext_word),
+        .first_lane(lane), .last_lane(classifier ? head_lane : last_lane), .integer_sums(packed_integer_sums), .weight_scale(scale_weight),
         .activation_lane(scale_activation_lane), .previous_lane(scale_previous_lane),
         .activation_scale(act_scale[{scale_activation_lane,group_number[3:0]}]),
         .previous_sum(group_number == 0 ? 32'b0 : matrix_accumulator[scale_previous_lane]),
-        .result_lane(scale_result_lane), .result(matrix_value), .done(scale_done),
+        .result_lane(scale_result_lane), .result(matrix_value), .nonfinite(matrix_nonfinite), .done(scale_done),
         .mul_start(scale_mul), .mul_a(scale_mul_a), .mul_b(scale_mul_b),
         .mul_complete(mul_complete), .mul_value(mul_value),
         .add_start(scale_add), .add_a(scale_add_a), .add_b(scale_add_b),
@@ -213,16 +221,17 @@ module tang_model #(
     assign busy = !state[IDLE];
     assign outcome = {5'b0,next_position,best_token};
     assign checksum = lane_checksums[last_lane];
-    assign memory_request = tile_request || state[READ_EXT] || state[WRITE_EXT] ||
-                            (state[MATRIX_STREAM] && matrix_words < 5);
+    assign memory_request = tile_request || state[READ_EXT] || state[WRITE_EXT] || matrix_reading;
     assign memory_write = state[WRITE_EXT];
     assign memory_address = state[ATT_TILE_WAIT] ? tile_address : external_address;
     assign memory_burst = tile_burst;
     // A head's 32 K/V coordinates are aligned and contiguous. A Q4 group
     // holds four packed words followed by one FP32 scale.
-    assign memory_read_extra = tile_request ? 5'd31 : state[MATRIX_STREAM] ? 5'd4 : 5'd0;
-    wire launch_dot = state[MATRIX_STREAM] && memory_complete && matrix_words < 4;
-    wire hash_start = state[MATRIX_ADVANCE] && last_group && matrix_value[30:23] != 8'hff;
+    assign memory_read_extra = tile_request ? 5'd31 : matrix_reading ? 5'd4 : 5'd0;
+    wire begin_matrix_group = state[MATRIX_WORD] || (state[MATRIX_SCALE_START] && !last_group);
+    wire matrix_read_word = matrix_reading && memory_complete;
+    wire launch_dot = matrix_read_word && !matrix_scale_next;
+    wire hash_start = state[MATRIX_ADVANCE] && last_group && !matrix_nonfinite;
 
     // These flags are consumed after the current element's RAM or FP stage.
     always @(posedge clk) begin
@@ -243,13 +252,38 @@ module tang_model #(
     wire [7:0] quant_value = quant_negative ? -quant_magnitude : quant_magnitude;
     wire [63:0] pack_next = {quant_value,pack[63:8]};
 
-    // Read one weight word from SDRAM and broadcast it to every DSP lane.
-    // The quantized activations read in parallel with the weight register.
+    // The reader stays one group ahead of FP32 within a row. Once all four
+    // DSP replies and the scale are in, hold them until FP32 takes the group.
+    // At that edge the reader can start the next group with cleared sums.
+    always @(posedge clk) begin
+        if (!resetn) begin
+            matrix_reading <= 0;
+            matrix_dots_done <= 0;
+        end else if (begin_matrix_group) begin
+            matrix_reading <= 1;
+            matrix_scale_next <= 0;
+            matrix_dots_done <= 0;
+            matrix_dot_count <= 0;
+        end else begin
+            if (matrix_read_word && matrix_scale_next) matrix_reading <= 0;
+            if (launch_dot && matrix_activation_index[1:0] == 2'd3) matrix_scale_next <= 1;
+            if (dot_ready) begin
+                matrix_dot_count <= matrix_dot_count + 1'b1;
+                if (matrix_dot_count == 2'd3) matrix_dots_done <= 1;
+            end
+        end
+        if (matrix_read_word && matrix_scale_next) fetched_weight_scale <= memory_result;
+        if (state[MATRIX_SCALE_START]) scale_weight <= fetched_weight_scale;
+        if (state[MATRIX_WORD]) matrix_activation_index <= 0;
+        else if (launch_dot) matrix_activation_index <= matrix_activation_index + 1'b1;
+    end
+
+    // Read the quantized activations in parallel with the weight register.
     always @(posedge clk) begin
         dot_valid <= resetn && launch_dot;
         if (launch_dot) begin
             dot_weights <= memory_result;
-            dot_activation_index <= {group_number[3:0],matrix_words[1:0]};
+            dot_activation_index <= matrix_activation_index;
         end
     end
     assign activation_write = state[QUANT_STORE] && i[2:0] == 7;
@@ -259,61 +293,61 @@ module tang_model #(
     generate for (p=0; p<PREFILL_LANES; p=p+1) begin: prefill_lane
         (* ram_style="block" *) reg [63:0] quantized [0:47];
         reg [63:0] activation_chunk;
-        reg signed [16:0] dot_total;
+        reg signed [16:0] dot_total, scale_sum;
         wire signed [14:0] dot_result = dot_results[p*15 +: 15];
         assign dot_activations[p*64 +: 64] = activation_chunk;
-        assign integer_sum[p] = dot_total;
+        assign integer_sum[p] = scale_sum;
         assign position_checksums[p*32 +: 32] = lane_checksums[p];
         always @(posedge clk) begin
             if (state[QUANT_STORE] && i[2:0] == 7 && lane == p)
                 quantized[{group_number[3:0],i[4:3]}] <= pack_next;
             if (launch_dot)
-                activation_chunk <= quantized[{group_number[3:0],matrix_words[1:0]}];
-            if (state[MATRIX_WORD]) dot_total <= 0;
-            else if (state[MATRIX_STREAM] && dot_ready)
-                dot_total <= dot_total + {{2{dot_result[14]}},dot_result};
+                activation_chunk <= quantized[matrix_activation_index];
+            if (state[MATRIX_SCALE_START]) scale_sum <= dot_total;
+            if (begin_matrix_group) dot_total <= 0;
+            else if (dot_ready) dot_total <= dot_total + {{2{dot_result[14]}},dot_result};
         end
     end endgenerate
 
     task read_ext;
         input [20:0] word_address;
         input [7:0] next_state;
-        begin external_address <= word_address; continuation <= state_bit(next_state); state <= state_bit(READ_EXT); end
+        begin external_address <= word_address; sdram_return <= next_state; state <= state_bit(READ_EXT); end
     endtask
     task write_ext;
         input [20:0] word_address;
         input [31:0] word_value;
         input [7:0] next_state;
         begin external_address <= word_address; memory_data <= word_value;
-              continuation <= state_bit(next_state); state <= state_bit(WRITE_EXT); end
+              sdram_return <= next_state; state <= state_bit(WRITE_EXT); end
     endtask
     task read_ram;
         input [11:0] word_address;
         input [7:0] next_state;
-        begin ram_address <= word_address; continuation <= state_bit(next_state); state <= state_bit(READ_RAM); end
+        begin ram_address <= word_address; vector_return <= next_state; state <= state_bit(READ_RAM); end
     endtask
     task read_pair;
         input [11:0] first, second;
         input [7:0] next_state;
         begin
-            ram_address <= first; pair_address <= second; continuation <= state_bit(next_state); state <= state_bit(READ_PAIR_FIRST);
+            ram_address <= first; pair_address <= second; vector_return <= next_state; state <= state_bit(READ_PAIR_FIRST);
         end
     endtask
     task put_ram;
         input [11:0] dest;
         input [31:0] value;
         input [7:0] next_state;
-        begin ram_address <= dest; write_value <= value; continuation <= state_bit(next_state); state <= state_bit(WRITE_RAM); end
+        begin ram_address <= dest; write_value <= value; vector_return <= next_state; state <= state_bit(WRITE_RAM); end
     endtask
     task calculate;
         input [2:0] operation;
         input [31:0] a, b;
         input [7:0] next_state;
-        begin fp_operation <= operation; fp_a <= a; fp_b <= b; continuation <= state_bit(next_state); state <= state_bit(FP_START); end
+        begin fp_operation <= operation; fp_a <= a; fp_b <= b; fp_return <= next_state; state <= state_bit(FP_START); end
     endtask
     task finish;
-        input [7:0] code;
-        begin status <= code; state <= state_bit(FINISH); end
+        input [2:0] code;
+        begin finish_status <= code; state <= state_bit(FINISH); end
     endtask
 
     integer k;
@@ -326,6 +360,7 @@ module tang_model #(
             hash_valid <= 0;
         end else begin
             if (busy) cycles <= cycles + 1'b1;
+            if (matrix_read_word) external_address <= external_address + 1'b1;
             // Update each checksum while the sequencer writes the row and
             // starts the next one. The DSP sees only registered operands.
             hash_valid <= {hash_valid[0],hash_start};
@@ -349,7 +384,7 @@ module tang_model #(
                         check_draft <= verify_pair;
                         second_head <= 0;
                         first_prediction <= 0;
-                        last_lane <= token_count-1'b1; lane <= 0;
+                        lane <= 0;
                         field <= 0; cycles <= 0; best_token <= 0;
                         for (k=0; k<PREFILL_LANES; k=k+1) lane_checksums[k] <= 2166136261;
                         state <= state_bit(HEADER);
@@ -361,6 +396,7 @@ module tang_model #(
                     state <= field == 5 ? state_bit(CHECK_HEADER) : state_bit(HEADER);
                 end
                 state[CHECK_HEADER]: begin
+                    last_lane <= LANE_BITS'(batch_count-1'b1);
                     layout_valid <= configuration[0] == 32'h32474e54 && configuration[2] == 1024 &&
                                     configuration[1] != 0 && configuration[1] <= 65535 &&
                                     configuration[4] < 21'h88000 && configuration[5] != 0 &&
@@ -390,6 +426,7 @@ module tang_model #(
                        else read_ext(pc+{18'b0,field}, INSTRUCTION_WORD);
                 state[INSTRUCTION_WORD]: begin
                     descriptor[field[1:0]] <= ext_word;
+                    if (field == 0) classifier <= ext_word[7:0] == 8'd9;
                     // Decode loop limits once, keeping incrementers off the
                     // path from an inner-loop counter to the next state.
                     if (field == 3) begin
@@ -401,15 +438,20 @@ module tang_model #(
                     field <= field+1'b1;
                     state <= field == 3 ? state_bit(EXECUTE) : state_bit(FETCH);
                 end
-                state[READ_EXT], state[WRITE_EXT]: if (memory_complete) begin ext_word <= memory_result; state <= continuation; end
+                state[READ_EXT], state[WRITE_EXT]: if (memory_complete) begin
+                    ext_word <= memory_result;
+                    if (sdram_return == ALLOWED_TOKEN)
+                        allowed_token <= allowed_index[0] ? memory_result[31:16] : memory_result[15:0];
+                    state <= state_bit(sdram_return);
+                end
                 state[READ_RAM]: state <= state_bit(READ_RAM_RESULT);
-                state[READ_RAM_RESULT], state[WRITE_RAM]: state <= continuation;
+                state[READ_RAM_RESULT], state[WRITE_RAM]: state <= state_bit(vector_return);
                 state[READ_PAIR_FIRST]: begin ram_address <= pair_address; state <= state_bit(READ_PAIR_SECOND); end
                 state[READ_PAIR_SECOND]: state <= state_bit(READ_PAIR_RESULT);
-                state[READ_PAIR_RESULT]: begin first_operand <= vector_word; state <= continuation; end
+                state[READ_PAIR_RESULT]: begin first_operand <= vector_word; state <= state_bit(vector_return); end
                 state[FP_START]: state <= state_bit(FP_WAIT);
-                state[FP_WAIT]: if (fp_complete) state <= continuation;
-                state[FINISH]: begin done <= 1; state <= state_bit(IDLE); end
+                state[FP_WAIT]: if (fp_complete) state <= state_bit(fp_return);
+                state[FINISH]: begin status <= {5'b0,finish_status}; done <= 1; state <= state_bit(IDLE); end
                 state[ADVANCE_POSITION]: begin
                     if (lane == last_lane) state <= state_bit(ADVANCE_INSTRUCTION);
                     else begin lane <= lane+1'b1; state <= state_bit(EXECUTE); end
@@ -422,12 +464,12 @@ module tang_model #(
 
                 state[EXECUTE]: begin
                     i <= 0; group_offset <= 0; group_number <= 0; row <= 0; head <= 0;
-                    masked_head <= opcode == 9 && allowed_rows != 0;
-                    accumulator <= 0; cursor <= address; max_value <= 0;
+                    masked_head <= classifier && allowed_rows != 0;
+                    accumulator <= 0; cursor <= address;
                     position <= lane_position;
                     if (descriptor[0][8] && !want_logits) state <= state_bit(ADVANCE_INSTRUCTION);
                     else if (descriptor[0][8] && !check_draft && lane != last_lane) lane <= last_lane;
-                    else if (opcode == 9 && lane != head_lane) lane <= head_lane;
+                    else if (classifier && lane != head_lane) lane <= head_lane;
                     else case (opcode)
                         1: begin embedding_offset <= embedding_offsets[lane]; state <= state_bit(EMBED_ADDRESS); end
                         2: state <= state_bit(NORM_READ);
@@ -478,7 +520,8 @@ module tang_model #(
 
                 state[QUANT_MAX_READ]: read_ram(source+group_offset+i,QUANT_MAX_UPDATE);
                 state[QUANT_MAX_UPDATE]: begin
-                    magnitude_is_larger <= magnitude > max_value;
+                    // The first element seeds the maximum of each group.
+                    magnitude_is_larger <= i[4:0] == 0 || magnitude > max_value;
                     state <= state_bit(QUANT_MAX_COMMIT);
                 end
                 state[QUANT_MAX_COMMIT]: if (i == 31) calculate(FDIV,group_max,32'h42fe0000,QUANT_SCALE);
@@ -510,14 +553,14 @@ module tang_model #(
                     if (i != 31) begin i <= i+1'b1; state <= state_bit(QUANT_READ); end
                     else if (!last_quant_group) begin
                         group_offset <= group_offset+12'd32; group_number <= group_number+1'b1;
-                        i <= 0; max_value <= 0; state <= state_bit(QUANT_MAX_READ);
-                    end else if (opcode != 9 && lane != last_lane) begin
+                        i <= 0; state <= state_bit(QUANT_MAX_READ);
+                    end else if (!classifier && lane != last_lane) begin
                         lane <= lane+1'b1; i <= 0; group_number <= 0; group_offset <= 0;
-                        max_value <= 0; state <= state_bit(QUANT_MAX_READ);
+                        state <= state_bit(QUANT_MAX_READ);
                     end else begin
-                        lane <= opcode == 9 ? head_lane : 0;
+                        lane <= classifier ? head_lane : 0;
                         group_number <= 0;
-                        if (opcode == 9) maximum_key <= ordered(NEG_MAX);
+                        if (classifier) maximum_key <= ordered(NEG_MAX);
                         allowed_index <= 0;
                         state <= masked_head ? state_bit(ALLOWED_READ) : state_bit(MATRIX_WORD);
                     end
@@ -531,45 +574,33 @@ module tang_model #(
                 state[ALLOWED_ROW]: begin cursor <= address+row_offset; group_number <= 0; state <= state_bit(MATRIX_WORD); end
                 state[MATRIX_WORD]: begin
                     external_address <= cursor;
-                    matrix_words <= 0;
-                    dot_groups <= 0;
                     state <= state_bit(MATRIX_STREAM);
                 end
-                state[MATRIX_STREAM]: begin
-                    // Launch the next read as the previous word enters the DSP
-                    // pipeline. The fifth word is the FP32 weight scale.
-                    if (memory_complete) begin
-                        external_address <= external_address + 1'b1;
-                        matrix_words <= matrix_words + 1'b1;
-                        if (matrix_words == 4) ext_word <= memory_result;
-                    end
-                    if (dot_ready) dot_groups <= dot_groups + 1'b1;
-                    if (matrix_words == 5 && dot_groups == 4) state <= state_bit(MATRIX_SCALE_START);
-                end
+                state[MATRIX_STREAM]: if (!matrix_reading && matrix_dots_done) state <= state_bit(MATRIX_SCALE_START);
                 state[MATRIX_SCALE_START]: state <= state_bit(MATRIX_SCALE_WAIT);
                 state[MATRIX_SCALE_WAIT]: if (scale_done) state <= state_bit(MATRIX_ADVANCE);
                 state[MATRIX_ADVANCE]: begin
                     if (!last_group) begin
                         matrix_accumulator[lane] <= matrix_value;
                         state <= state_bit(MATRIX_NEXT_LANE);
-                    end else if (matrix_value[30:23] == 255) finish(6);
+                    end else if (matrix_nonfinite) finish(6);
                     else begin
-                        if (opcode == 9) begin
+                        if (classifier) begin
                             candidate_key <= ordered(matrix_value);
                             state <= state_bit(BEST_COMPARE);
                         end else put_ram(destination+row[11:0],matrix_value,MATRIX_NEXT_LANE);
                     end
                 end
                 state[MATRIX_NEXT_LANE]: begin
-                    if (opcode == 9 || lane == last_lane) begin
-                        lane <= opcode == 9 ? head_lane : 0;
+                    if (classifier || lane == last_lane) begin
+                        lane <= classifier ? head_lane : 0;
                         cursor <= cursor+21'd5;
                         if (last_group) state <= state_bit(MATRIX_NEXT_ROW);
-                        else begin group_number <= group_number+1'b1; state <= state_bit(MATRIX_WORD); end
+                        else begin group_number <= group_number+1'b1; state <= state_bit(MATRIX_STREAM); end
                     end else begin lane <= lane+1'b1; state <= state_bit(MATRIX_ADVANCE); end
                 end
                 state[MATRIX_NEXT_ROW]: if (masked_head ? allowed_index+5'd1 == allowed_rows : last_row)
-                        state <= state_bit(check_draft && !second_head && opcode == 9 ?
+                        state <= state_bit(check_draft && !second_head && classifier ?
                                            VERIFY_RESULT : ADVANCE_INSTRUCTION);
                     else if (masked_head) begin
                         allowed_index <= allowed_index+1'b1;

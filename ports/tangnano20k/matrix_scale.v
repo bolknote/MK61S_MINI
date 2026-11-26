@@ -13,7 +13,7 @@ module tang_matrix_scale #(
     input wire [31:0] activation_scale, previous_sum,
     input wire [LANE_BITS-1:0] result_lane,
     output reg [31:0] result,
-    output reg done,
+    output reg nonfinite, done,
     output wire mul_start,
     output wire [31:0] mul_a, mul_b,
     input wire mul_complete,
@@ -36,10 +36,10 @@ module tang_matrix_scale #(
     reg [31:0] weight_operand;
     countLeadingZeros #(17,5) scan_integer(magnitude, leading);
 
-    reg [LANE_BITS:0] multiply_tags [0:7];
+    reg [LANE_BITS:0] multiply_tags [0:8];
     reg [LANE_BITS-1:0] add_tags [0:8];
-    wire activation_return = multiply_tags[7][LANE_BITS];
-    assign activation_lane = multiply_tags[7][LANE_BITS-1:0];
+    wire activation_return = multiply_tags[8][LANE_BITS];
+    assign activation_lane = multiply_tags[8][LANE_BITS-1:0];
     assign previous_lane = activation_lane;
     reg activation_valid;
     reg [31:0] scaled_weight, activation_operand;
@@ -48,10 +48,12 @@ module tang_matrix_scale #(
     assign mul_a = activation_valid ? scaled_weight : weight_operand;
     assign mul_b = activation_valid ? activation_operand : weight_scale;
     reg [31:0] sums [0:LANES-1];
+    wire [31:0] lane_sum = sums[result_lane];
 
     integer i;
     always @(posedge clk) begin
-        result <= sums[result_lane];
+        result <= lane_sum;
+        nonfinite <= &lane_sum[30:23];
         absolute_valid <= resetn && issuing;
         shift_valid <= resetn && absolute_valid;
         weight_valid <= resetn && shift_valid;
@@ -71,7 +73,7 @@ module tang_matrix_scale #(
                 {negative[1],8'd143-{3'b0,shift},normalized[15:0],7'b0};
         end
         multiply_tags[0] <= {activation_valid, activation_valid ? activation_input_lane : weight_lane};
-        for (i=1; i<8; i=i+1) multiply_tags[i] <= multiply_tags[i-1];
+        for (i=1; i<9; i=i+1) multiply_tags[i] <= multiply_tags[i-1];
         activation_valid <= resetn && active && mul_complete && !activation_return;
         if (active && mul_complete && !activation_return) begin
             activation_input_lane <= activation_lane;

@@ -20,8 +20,8 @@ module tang_fp32 (
     localparam ADD=0, SUB=1, MUL=2, DIV=3, SQRT=4, INTEGER=5, EXP=6;
     localparam IDLE=0, CONVERT=1, CALCULATE=2, WAIT_DIV=3, ROUND_PACK=4, RETURN=5, WAIT_EXP=6,
         ROUND_PREPARE=7, WAIT_ADD=8, INTEGER_SCAN=9, INTEGER_PACK=10, ROUND_SHIFT=11, ROUND_SUBNORMAL=12,
-        CONVERT_SUBNORMAL=13, START_EXP=14;
-    reg [3:0] step;
+        CONVERT_SUBNORMAL=13, START_EXP=14, ROUND_CLASSIFY=15, INTEGER_ABSOLUTE=16, WAIT_PRODUCT=17;
+    reg [4:0] step;
     reg [2:0] op;
     reg [31:0] raw_a, raw_b;
     reg [32:0] rec_a, rec_b;
@@ -32,6 +32,8 @@ module tang_fp32 (
     wire [32:0] decoded_a, decoded_b;
     wire stream_decoded;
     wire [32:0] stream_a, stream_b;
+    wire [32:0] operand_a = stream_decoded ? stream_a : decoded_a;
+    wire [32:0] operand_b = stream_decoded ? stream_b : decoded_b;
     wire [41:0] raw_mul;
     wire [40:0] raw_div;
     reg [41:0] unrounded;
@@ -39,14 +41,20 @@ module tang_fp32 (
     wire exp_complete, div_complete;
     // The raw significand has two integer bits and a guard and sticky bit.
     // Normalize before rounding; the common normal case needs no barrel shift.
-    wire normalize = unrounded[26];
-    wire signed [10:0] biased = $signed({unrounded[36],unrounded[36:27]}) +
-                                $signed({10'b0,normalize}) - 11'sd129;
-    wire [25:0] significand = normalize ? {unrounded[26:2],|unrounded[1:0]} : unrounded[25:0];
+    wire [41:0] scalar_raw = op == MUL ? raw_mul : unrounded;
+    wire normalize = scalar_raw[26];
+    wire rounds_to_zero, overflows, stays_normal;
+    wire [7:0] biased_byte;
+    wire [4:0] subnormal_shift;
+    tang_fp_pack_exponent pack_exponent(scalar_raw[36:27], normalize, rounds_to_zero,
+        overflows, stays_normal, biased_byte, subnormal_shift);
+    wire [25:0] significand = unrounded[26] ? {unrounded[26:2],|unrounded[1:0]} : unrounded[25:0];
     reg [25:0] denorm_sig, denorm_aligned, discard_mask;
     reg [4:0] denorm_shift;
     reg [30:0] rounded_bits;
     reg round_up;
+    reg round_nan, round_infinite, round_zero, round_normal;
+    reg [7:0] packed_exponent;
     // The integer input is a Q4 code or the sum of 32 Q4×INT8 products.
     // Seventeen signed bits cover the entire range, exactly in binary32.
     reg [16:0] int_magnitude;
@@ -76,8 +84,7 @@ module tang_fp32 (
     // stream before starting another scalar operation.
     tang_fp_mul_stream stream(clk, resetn, mul_start, mul_a, mul_b,
         stream_decoded, stream_a, stream_b, raw_mul, mul_complete, mul_value);
-    mulRecFNToRaw #(8,24) multiplier(1'b1, rec_a, rec_b,
-        raw_mul[41], raw_mul[40], raw_mul[39], raw_mul[38], raw_mul[37], raw_mul[36:27], raw_mul[26:0]);
+    tang_fp_raw_multiply multiplier(clk, rec_a, rec_b, raw_mul);
     tang_fp_divsqrt divider(
         .clk(clk), .resetn(resetn), .start(step == CALCULATE && (op == DIV || op == SQRT)),
         .sqrt(op == SQRT), .a(rec_a), .b(rec_b), .complete(div_complete), .raw(raw_div)
@@ -90,8 +97,8 @@ module tang_fp32 (
                           (step == CONVERT && !subnormal_a && !subnormal_b);
     always @(posedge clk) begin
         if (stream_decoded || scalar_decoded) begin
-            rec_a <= stream_decoded ? stream_a : decoded_a;
-            rec_b <= stream_decoded ? stream_b : decoded_b;
+            rec_a <= operand_a;
+            rec_b <= operand_b;
         end
     end
 
@@ -102,10 +109,12 @@ module tang_fp32 (
                 raw_a <= a;
                 raw_b <= b;
                 op <= operation;
-                if (operation == INTEGER) begin
-                    int_magnitude <= a[16] ? -a[16:0] : a[16:0];
-                    step <= INTEGER_SCAN;
-                end else step <= operation == EXP ? START_EXP : operation <= SUB ? WAIT_ADD : CONVERT;
+                if (operation == INTEGER) step <= INTEGER_ABSOLUTE;
+                else step <= operation == EXP ? START_EXP : operation <= SUB ? WAIT_ADD : CONVERT;
+            end
+            INTEGER_ABSOLUTE: begin
+                int_magnitude <= raw_a[16] ? -raw_a[16:0] : raw_a[16:0];
+                step <= INTEGER_SCAN;
             end
             INTEGER_SCAN: begin int_shift <= leading; step <= INTEGER_PACK; end
             INTEGER_PACK: begin
@@ -122,27 +131,35 @@ module tang_fp32 (
             end
             CALCULATE: begin
                 if (op == DIV || op == SQRT) step <= WAIT_DIV;
-                else begin unrounded <= raw_mul; step <= ROUND_PREPARE; end
+                else step <= WAIT_PRODUCT;
             end
+            WAIT_PRODUCT: step <= ROUND_CLASSIFY;
             WAIT_DIV: if (div_complete) begin
-                unrounded <= {1'b0,raw_div}; step <= ROUND_PREPARE;
+                unrounded <= {1'b0,raw_div}; step <= ROUND_CLASSIFY;
+            end
+            ROUND_CLASSIFY: begin
+                if (op == MUL) unrounded <= raw_mul;
+                round_nan <= scalar_raw[41] || scalar_raw[40];
+                round_infinite <= scalar_raw[39] || overflows;
+                round_zero <= !scalar_raw[39] && (scalar_raw[38] || rounds_to_zero);
+                round_normal <= stays_normal;
+                packed_exponent <= biased_byte;
+                denorm_shift <= subnormal_shift;
+                step <= ROUND_PREPARE;
             end
             ROUND_PREPARE: begin
-                if (unrounded[41] || unrounded[40]) begin
+                if (round_nan) begin
                     result <= 32'h7fc00000; step <= RETURN;
-                end else if (unrounded[39]) begin
-                    result <= {unrounded[37],31'h7f800000}; step <= RETURN;
-                end else if (unrounded[38] || biased < -11'sd23) begin
+                end else if (round_zero) begin
                     result <= {unrounded[37],31'b0}; step <= RETURN;
-                end else if (biased >= 11'sd255) begin
+                end else if (round_infinite) begin
                     result <= {unrounded[37],31'h7f800000}; step <= RETURN;
-                end else if (biased > 0) begin
-                    rounded_bits <= {biased[7:0],significand[24:2]};
+                end else if (round_normal) begin
+                    rounded_bits <= {packed_exponent,significand[24:2]};
                     round_up <= significand[1] && (significand[0] || significand[2]);
                     step <= ROUND_PACK;
                 end else begin
                     denorm_sig <= significand;
-                    denorm_shift <= 5'd1 - biased[4:0];
                     step <= ROUND_SHIFT;
                 end
             end
@@ -170,6 +187,56 @@ module tang_fp32 (
             default: step <= IDLE;
         endcase
     end
+endmodule
+
+// Latch the recoded operands before the DSP input. The DSP captures the
+// two mantissas and their product in consecutive cycles. Pipeline their
+// sign, exponent and special-case flags alongside the product.
+module tang_fp_raw_multiply (
+    input wire clk,
+    input wire [32:0] registered_a, registered_b,
+    output wire [41:0] raw_product
+);
+    wire [23:0] significand_a = {|registered_a[31:29],registered_a[22:0]};
+    wire [23:0] significand_b = {|registered_b[31:29],registered_b[22:0]};
+    wire [47:0] product;
+`ifdef TANG_SIM
+    reg [23:0] a, b;
+    reg [47:0] multiplied;
+    always @(posedge clk) begin
+        a <= significand_a;
+        b <= significand_b;
+        multiplied <= a * b;
+    end
+    assign product = multiplied;
+`else
+    wire [71:0] full_product;
+    MULT36X36 #(.AREG(1'b1), .BREG(1'b1), .OUT0_REG(1'b1), .OUT1_REG(1'b1)) mantissas (
+        .A({12'b0,significand_a}), .B({12'b0,significand_b}),
+        .ASIGN(1'b0), .BSIGN(1'b0), .CE(1'b1), .CLK(clk), .RESET(1'b0), .DOUT(full_product)
+    );
+    assign product = full_product[47:0];
+`endif
+    wire a_nan = registered_a[31:29] == 3'b111;
+    wire b_nan = registered_b[31:29] == 3'b111;
+    wire a_infinite = registered_a[31:29] == 3'b110;
+    wire b_infinite = registered_b[31:29] == 3'b110;
+    wire a_zero = registered_a[31:29] == 0;
+    wire b_zero = registered_b[31:29] == 0;
+    reg invalid, nan, infinite, zero, negative;
+    reg [9:0] exponent;
+    reg [14:0] product_metadata;
+    always @(posedge clk) begin
+        invalid <= (a_nan && !registered_a[22]) || (b_nan && !registered_b[22]) ||
+                   (a_infinite && b_zero) || (b_infinite && a_zero);
+        nan <= a_nan || b_nan;
+        infinite <= a_infinite || b_infinite;
+        zero <= a_zero || b_zero;
+        negative <= registered_a[32] ^ registered_b[32];
+        exponent <= {1'b0,registered_a[31:23]} + {1'b0,registered_b[31:23]} - 10'd256;
+        product_metadata <= {invalid,nan,infinite,zero,negative,exponent};
+    end
+    assign raw_product = {product_metadata,product[47:22],|product[21:0]};
 endmodule
 
 module tang_fp_recode (
@@ -203,16 +270,16 @@ module tang_fp_mul_stream (
     input wire [31:0] a, b,
     output wire operands_ready,
     output wire [32:0] decoded_a, decoded_b,
-    // The shared multiplier latches these operands on operands_ready.
-    input wire [41:0] raw_product,
+    // The shared multiplier latches these operands on operands_ready and
+    // registers the raw product two clock edges later.
+    input wire [41:0] unrounded,
     output wire complete,
     output reg [31:0] result
 );
-    reg [7:0] valid;
+    reg [8:0] valid;
     reg [31:0] captured_a, captured_b, raw_a, raw_b;
     wire [4:0] zeros_a, zeros_b;
     reg [4:0] normalize_a, normalize_b;
-    reg [41:0] unrounded;
     countLeadingZeros #(23,5) scan_a(captured_a[22:0],zeros_a);
     countLeadingZeros #(23,5) scan_b(captured_b[22:0],zeros_b);
     tang_fp_recode recode_a(raw_a, normalize_a, decoded_a);
@@ -220,8 +287,11 @@ module tang_fp_mul_stream (
     assign operands_ready = valid[1];
 
     wire normalize = unrounded[26];
-    wire signed [10:0] biased = $signed({unrounded[36],unrounded[36:27]}) +
-                                $signed({10'b0,normalize}) - 11'sd129;
+    wire rounds_to_zero, overflows, stays_normal;
+    wire [7:0] biased_byte;
+    wire [4:0] subnormal_shift;
+    tang_fp_pack_exponent pack_exponent(unrounded[36:27], normalize, rounds_to_zero,
+        overflows, stays_normal, biased_byte, subnormal_shift);
     reg [25:0] significand, aligned;
     reg [4:0] shift;
     reg discarded;
@@ -229,39 +299,54 @@ module tang_fp_mul_stream (
     reg [2:0] negative, nan, infinite, zero;
     reg [30:0] rounded_bits;
     reg round_up;
-    assign complete = valid[7];
+    assign complete = valid[8];
 
     always @(posedge clk) begin
-        valid <= resetn ? {valid[6:0],start} : 0;
+        valid <= resetn ? {valid[7:0],start} : 0;
         if (start) begin captured_a <= a; captured_b <= b; end
         if (valid[0]) begin
             raw_a <= captured_a; raw_b <= captured_b;
             normalize_a <= zeros_a; normalize_b <= zeros_b;
         end
-        if (valid[2]) unrounded <= raw_product;
-        if (valid[3]) begin
+        if (valid[4]) begin
             significand <= normalize ? {unrounded[26:2],|unrounded[1:0]} : unrounded[25:0];
-            exponent <= biased > 0 ? biased[7:0] : 8'b0;
-            shift <= biased > 0 ? 5'b0 : 5'd1 - biased[4:0];
+            exponent <= stays_normal ? biased_byte : 8'b0;
+            shift <= stays_normal ? 5'b0 : subnormal_shift;
         end
         negative <= {negative[1:0],unrounded[37]};
         nan <= {nan[1:0],unrounded[41] || unrounded[40]};
-        infinite <= {infinite[1:0],unrounded[39] || biased >= 11'sd255};
-        zero <= {zero[1:0],!unrounded[39] && (unrounded[38] || biased < -11'sd23)};
-        if (valid[4]) begin
+        infinite <= {infinite[1:0],unrounded[39] || overflows};
+        zero <= {zero[1:0],!unrounded[39] && (unrounded[38] || rounds_to_zero)};
+        if (valid[5]) begin
             aligned <= significand >> shift;
             discarded <= |(significand & ~(26'h3ffffff << shift));
             aligned_exponent <= exponent;
         end
-        if (valid[5]) begin
+        if (valid[6]) begin
             rounded_bits <= {aligned_exponent,aligned[24:2]};
             round_up <= aligned[1] && (aligned[2] || aligned[0] || discarded);
         end
-        if (valid[6]) begin
+        if (valid[7]) begin
             if (nan[2]) result <= 32'h7fc00000;
             else if (zero[2]) result <= {negative[2],31'b0};
             else if (infinite[2]) result <= {negative[2],31'h7f800000};
             else result <= {negative[2],rounded_bits + {30'b0,round_up}};
         end
     end
+endmodule
+
+// Compare the recoded exponent to the packing boundaries directly. Only a
+// value on the boundary needs the extra normalization bit for the decision.
+module tang_fp_pack_exponent(
+    input wire signed [9:0] exponent,
+    input wire normalize,
+    output wire rounds_to_zero, overflows, stays_normal,
+    output wire [7:0] biased_byte,
+    output wire [4:0] subnormal_shift
+);
+    assign rounds_to_zero = exponent < 10'sd105 || (exponent == 10'sd105 && !normalize);
+    assign overflows = exponent >= 10'sd384 || (exponent == 10'sd383 && normalize);
+    assign stays_normal = exponent >= 10'sd130 || (exponent == 10'sd129 && normalize);
+    assign biased_byte = exponent[7:0] + (normalize ? 8'd128 : 8'd127);
+    assign subnormal_shift = (normalize ? 5'd1 : 5'd2) - exponent[4:0];
 endmodule

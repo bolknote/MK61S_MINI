@@ -35,9 +35,14 @@ module tang_top #(
         .IDSEL(6'b0), .ODSEL(6'b0), .PSDA(4'b0), .DUTYDA(4'b0), .FDLY(4'b0)
     );
     wire dsp_locked;
-    reg [7:0] reset_pipe = 0;
-    always @(posedge clk) reset_pipe <= locked && dsp_locked ? {reset_pipe[6:0], 1'b1} : 0;
-    wire resetn = reset_pipe[7];
+    reg [10:0] reset_pipe = 0;
+    always @(posedge clk) reset_pipe <= locked && dsp_locked ? {reset_pipe[9:0], 1'b1} : 0;
+    // Release the datapath and bridges before enabling incoming commands.
+    wire core_memory_resetn = reset_pipe[6];
+    wire model_resetn = reset_pipe[7];
+    wire link_resetn = reset_pipe[8];
+    wire uart_resetn = reset_pipe[9];
+    wire resetn = reset_pipe[10];
 
     wire [7:0] host_byte, pico_byte, outgoing;
     wire host_ready, pico_ready, host_busy, pico_busy, host_pop, pico_pop, host_push, pico_push;
@@ -45,12 +50,12 @@ module tang_top #(
     assign pico_link = resetn && pico_busy ? pico_tx : 1'bz;
     assign led_n = ~resetn;
     tang_uart #(.BIT_CLOCKS(CLOCK_HZ / 1000000)) host_uart (
-        .clk(clk), .resetn(resetn), .rx(host_rx), .rx_enable(1'b1), .pop(host_pop),
+        .clk(clk), .resetn(uart_resetn), .rx(host_rx), .rx_enable(1'b1), .pop(host_pop),
         .tx_data(outgoing), .push(host_push), .rx_data(host_byte), .rx_ready(host_ready),
         .tx(host_tx), .tx_busy(host_busy)
     );
     tang_uart #(.BIT_CLOCKS(CLOCK_HZ / 1000000)) pico_uart (
-        .clk(clk), .resetn(resetn), .rx(pico_link), .rx_enable(!pico_busy), .pop(pico_pop),
+        .clk(clk), .resetn(uart_resetn), .rx(pico_link), .rx_enable(!pico_busy), .pop(pico_pop),
         .tx_data(outgoing), .push(pico_push), .rx_data(pico_byte), .rx_ready(pico_ready),
         .tx(pico_tx), .tx_busy(pico_busy)
     );
@@ -87,7 +92,7 @@ module tang_top #(
     localparam MODEL_ENABLED = 0;
 `endif
     tang_link_control #(.CLOCK_HZ(CLOCK_HZ), .MODEL_ENABLED(MODEL_ENABLED), .PREFILL_LANES(PREFILL_LANES)) transport (
-        .clk(clk), .resetn(resetn), .host_input(host_byte), .pico_input(pico_byte),
+        .clk(clk), .resetn(link_resetn), .host_input(host_byte), .pico_input(pico_byte),
         .host_available(host_ready), .pico_available(pico_ready), .host_tx_busy(host_busy), .pico_tx_busy(pico_busy),
         .host_pop(host_pop), .pico_pop(pico_pop), .host_push(host_push), .pico_push(pico_push),
         .serial_output(outgoing), .memory_request(link_req), .memory_write(link_wr),
@@ -103,7 +108,7 @@ module tang_top #(
     );
 `ifdef TANG_MODEL
     tang_model #(.PREFILL_LANES(PREFILL_LANES)) model (
-        .clk(clk), .resetn(resetn), .start(model_start), .rewind(model_reset),
+        .clk(clk), .resetn(model_resetn), .start(model_start), .rewind(model_reset),
         .tokens(model_tokens), .token_count(model_count), .output_logits(model_output), .verify_pair(model_verify_pair), .busy(model_busy), .done(model_done),
         .allowed_count(model_allowed), .allowed_second(model_allowed_second), .seek_position(model_seek),
         .status(model_status), .outcome(model_result), .checksum(model_checksum), .cycles(model_cycles),
@@ -161,7 +166,7 @@ module tang_top #(
         always @(posedge fast_clk) fast_reset_pipe <= locked && dsp_locked ? {fast_reset_pipe[6:0], 1'b1} : 0;
         if (PREFILL_LANES > 1) assign dot_ready[PREFILL_LANES-1:1] = 0;
         tang_dot_cdc #(.LANES(PREFILL_LANES)) dot (
-            .clk(clk), .resetn(resetn), .fast_clk(fast_clk), .fast_resetn(fast_reset_pipe[7]),
+            .clk(clk), .resetn(core_memory_resetn), .fast_clk(fast_clk), .fast_resetn(fast_reset_pipe[7]),
             .write_activation(quantized_write), .write_address(quantized_address), .write_data(quantized_data),
             .request(model_dot), .test(test_dot_valid && !model_busy), .weights(dot_weights),
             .read_address(dot_activation_index), .test_activations(test_dot_activations),
@@ -176,7 +181,7 @@ module tang_top #(
             wire valid = p == 0 && !model_busy ? test_dot_valid : model_dot;
             wire [63:0] activation = p == 0 && !model_busy ? test_dot_activations : model_activations[p*64 +: 64];
             tang_q4_dot dot (
-                .clk(clk), .resetn(resetn), .valid(valid), .weights(dot_weights), .activations(activation),
+                .clk(clk), .resetn(core_memory_resetn), .valid(valid), .weights(dot_weights), .activations(activation),
                 .ready(dot_ready[p]), .sum(dot_results[p*15 +: 15])
             );
         end
@@ -196,7 +201,7 @@ module tang_top #(
         wire [20:0] sdram_address;
         wire [31:0] sdram_data_in, sdram_data_out;
         tang_sdram_cdc bridge (
-            .clk(clk), .resetn(resetn), .sdram_clk(divided_dsp_clk), .sdram_resetn(memory_resetn),
+            .clk(clk), .resetn(core_memory_resetn), .sdram_clk(divided_dsp_clk), .sdram_resetn(memory_resetn),
             .request(memory_request), .write(memory_write), .address(memory_address),
             .read_extra(model_busy ? model_read_extra : 5'd0),
             .data_in(memory_data), .complete(complete), .data_out(data_out),
@@ -214,7 +219,7 @@ module tang_top #(
         );
     end else begin: shared_memory
         tang_sdram #(.CLOCK_HZ(CLOCK_HZ), .CLOCK_DIVIDE(SDRAM_DIVIDER)) memory (
-            .clk(clk), .memory_clk(memory_clk), .resetn(resetn),
+            .clk(clk), .memory_clk(memory_clk), .resetn(core_memory_resetn),
             .request(memory_request), .write(memory_write), .read_burst(model_busy && model_burst), .next_read(1'b0),
             .address(memory_address), .data_in(memory_data), .data_out(data_out), .complete(complete),
             .sd_clk(O_sdram_clk), .sd_cke(O_sdram_cke), .sd_cs_n(O_sdram_cs_n),

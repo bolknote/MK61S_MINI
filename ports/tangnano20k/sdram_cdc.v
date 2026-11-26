@@ -22,7 +22,7 @@ module tang_sdram_cdc (
     reg [1:0] line_distance;
     reg [5:0] words_left;
     reg [2:0] cache_offset, fill_offset, skip_words;
-    reg [17:0] cached_line, fill_line;
+    reg [17:0] cached_line, cached_next_line, fill_line;
     reg cache_valid;
     reg [31:0] line [0:7];
 
@@ -40,8 +40,11 @@ module tang_sdram_cdc (
     wire [31:0] fetched;
     wire fetched_valid;
     wire [5:0] last_offset = {3'b0,address[2:0]} + {1'b0,read_extra};
-    wire use_cache = cache_valid && cached_line == first_address[20:3];
-    wire [17:0] fetch_line = first_address[20:3] + {17'b0,use_cache};
+    reg use_cache;
+    // A hit already establishes that the cached line matches first_address.
+    // Save its successor when filling it so the tag comparison only drives a mux.
+    wire [17:0] fetch_line = use_cache ? cached_next_line : first_address[20:3];
+    wire [17:0] next_fill_line = fill_line + 1'b1;
     wire [1:0] further_lines = line_distance - {1'b0,use_cache};
     wire fetch_needed = !use_cache || line_distance != 0;
     assign sdram_next_read = sdram_request && !sdram_write && following_lines != 0;
@@ -103,6 +106,7 @@ module tang_sdram_cdc (
                     state <= WRITE;
                 end else begin
                     first_address <= address;
+                    use_cache <= cache_valid && cached_line == address[20:3];
                     line_distance <= last_offset[4:3];
                     words_left <= {1'b0,read_extra} + 1'b1;
                     state <= PLAN;
@@ -133,7 +137,7 @@ module tang_sdram_cdc (
             FILL: if (fetched_valid) begin
                 line[fill_offset] <= fetched;
                 fill_offset <= fill_offset + 1'b1;
-                if (fill_offset == 7) fill_line <= fill_line + 1'b1;
+                if (fill_offset == 7) fill_line <= next_fill_line;
                 fill_left <= fill_left - 1'b1;
                 if (skip_words != 0) skip_words <= skip_words - 1'b1;
                 else if (words_left != 0) begin
@@ -143,6 +147,7 @@ module tang_sdram_cdc (
                 end
                 if (fill_left == 1) begin
                     cached_line <= fill_line;
+                    cached_next_line <= next_fill_line;
                     cache_valid <= 1;
                     state <= IDLE;
                 end
