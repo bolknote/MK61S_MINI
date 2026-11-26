@@ -6,6 +6,7 @@
 #include "lcd_scroll.hpp"
 #include "lcd_shell_update.hpp"
 #include "diagnostics.hpp"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstring>
@@ -47,13 +48,14 @@ void injected_crc_work();
 bool inject_crc_work=false,mask_crc_irq=false;
 audio_stream::DutyRing::Result injected_pwm_result=audio_stream::DutyRing::EARLY;
 struct Controller {
-    std::array<u16,lcd::WIDTH*480> colors{};
+    static constexpr unsigned GRAM_ROWS=480;
+    std::array<u16,lcd::WIDTH*GRAM_ROWS> colors{};
     std::vector<Command> commands;
-    lcd::Region region{0,lcd::HEIGHT};
+    lcd::Region region{0,GRAM_ROWS};
     unsigned origin=0,x0=0,x1=319,y0=0,y1=319,cursor=0;
     unsigned spi_mode=0,mode3_windows=0;
     bool cs_high=true;
-    bool pending=false,fail_completion=false,inverted=false,gram_480=false,partial=false,display_on=true;
+    bool pending=false,fail_completion=false,inverted=false,partial=false,display_on=true;
     bool ignore_scroll_while_blank=false;
     unsigned partial_first=0,partial_last=479;
     void* context=nullptr;
@@ -68,8 +70,8 @@ struct Controller {
         if(op==0x33) {
             require(count==6,"VSCRDEF length");
             region={(u16)word(data),(u16)word(data+2)};
-            gram_480=region.top==0 && region.height==480 && word(data+4)==0;
-            require(gram_480 || (region.valid() && region.top+region.height+word(data+4)==lcd::HEIGHT),"VSCRDEF geometry");
+            require(region.height && region.top+region.height+word(data+4)==GRAM_ROWS,
+                    "VSCRDEF must cover all 480 GRAM rows");
         } else if(op==0x37) {
             require(count==2,"VSCSAD length");
             if(!ignore_scroll_while_blank || display_on) origin=word(data);
@@ -101,12 +103,12 @@ struct Controller {
         }
     }
     const u16* visible_row(unsigned y) const {
-        const unsigned physical=gram_480?(origin+y)%480:y<region.top || y>=region.top+region.height?y:
+        const unsigned physical=y<region.top || y>=region.top+region.height?y:
             region.top+(y-region.top+origin-region.top)%region.height;
         return colors.data()+physical*lcd::WIDTH;
     }
     bool visible(const Screen& expected) const {
-        if(gram_480 ? origin>=480 : origin<region.top || origin>=region.top+region.height) return false;
+        if(origin<region.top || origin>=region.top+region.height) return false;
         const auto& theme=expected.color_theme();
         std::array<u16,lcd::WIDTH> background;
         for(unsigned y=0;y<lcd::HEIGHT;++y) {
@@ -428,6 +430,55 @@ void color_session(bool chain) {
     require(controller.visible(mono),"complete mono snapshot restored after color");
     std::printf("Panel color session chain=%u: copy/busy, scrolling, palette/border, dirty retry, drain and mono restoration PASS\n",chain);
 }
+void color_chat_scroll_session(bool chain) {
+    controller=Controller{};Panel panel;
+    if(chain) { panel.dma_tx_=0;panel.dma_rx_=1;panel.dma_control_=2; }
+    constexpr unsigned top=22,height=250,bottom=top+height,step=18;
+    std::fill(controller.colors.begin()+lcd::HEIGHT*lcd::WIDTH,controller.colors.end(),0xdead);
+    std::array<u8,8*lcd::WIDTH/2> packed;
+    mk61_service_color_frame frame{};
+    frame.pixels=packed.data();
+    frame.width=lcd::WIDTH;
+    frame.format=MK61_COLOR_INDEX4|MK61_COLOR_PRESERVE_OUTSIDE;
+    for(unsigned i=0;i<16;++i) frame.palette[i]=u16(i*0x1111U);
+    const auto draw=[&](unsigned first,unsigned last,int shift) {
+        for(unsigned y=first;y<last;y+=8) {
+            const unsigned rows=std::min(8U,last-y);
+            for(unsigned row=0;row<rows;++row) {
+                const unsigned ink=(int(y+row)+shift)&15U;
+                std::memset(packed.data()+row*lcd::WIDTH/2,ink*0x11U,lcd::WIDTH/2);
+            }
+            frame.y=y;frame.height=rows;frame.pixel_bytes=rows*lcd::WIDTH/2;
+            require(panel.color(MK61_COLOR_PRESENT,&frame)==1,"chat stripe accepted");
+            controller.run();
+        }
+    };
+    const auto commit=[&](unsigned offset,int shift) {
+        require(panel.color(MK61_COLOR_SCROLL_END)==1,"chat scroll commits after the exposed stripes");
+        controller.run();
+        require(controller.region==lcd::Region{top,height} && controller.origin==top+offset,
+                "chat scan origin wraps inside its viewport");
+        for(unsigned y=0;y<lcd::HEIGHT;++y) {
+            const unsigned ink=(int(y)+(y>=top && y<bottom?shift:0))&15U;
+            const u16* row=controller.visible_row(y);
+            require(std::all_of(row,row+lcd::WIDTH,[&](u16 pixel) { return pixel==frame.palette[ink]; }),
+                    "all visible rows, including header and editor, match after chat scroll");
+        }
+    };
+    mk61_service_color_scroll scroll{top,height,0,0};
+    require(panel.color(MK61_COLOR_SCROLL_BEGIN,&scroll)==3,"begin the initial chat viewport");
+    draw(0,lcd::HEIGHT,0);
+    commit(0,0);
+    scroll.offset=height-step;
+    require(panel.color(MK61_COLOR_SCROLL_BEGIN,&scroll)==1,"up key reuses the displayed chat");
+    draw(top,top+step,-int(step));
+    commit(height-step,-int(step));
+    scroll.previous=scroll.offset;scroll.offset=0;
+    require(panel.color(MK61_COLOR_SCROLL_BEGIN,&scroll)==1,"down key reuses the displayed chat");
+    draw(bottom-step,bottom,0);
+    commit(0,0);
+    std::printf("Panel chat scroll chain=%u: Up/Down, exact wrapped pixels and fixed areas PASS\n",chain);
+}
 void color_queue_session(bool chain) {
     controller=Controller{};Panel panel;Panel::ColorHistory history;
     if(chain) {panel.dma_tx_=0;panel.dma_rx_=1;panel.dma_control_=2;}
@@ -644,7 +695,7 @@ void color_pages_session() {
         }
     };
     auto visible=[&](unsigned page,u16 color) {
-        require(controller.gram_480 && controller.partial && controller.inverted && controller.display_on,
+        require(controller.region==lcd::Region{0,480} && controller.partial && controller.inverted && controller.display_on,
                 "page scan, partial mode and compensated polarity are active");
         for(unsigned y=0;y<320;++y) {
             // The optical capture shows PTLAR gating physical rows, before
@@ -781,6 +832,7 @@ int main() {
         try { shell_theme_session(chain); }
         catch(const std::exception& error) { ++failed;std::fprintf(stderr,"Panel shell palette FAIL: %s\n",error.what()); }
         try { color_session(chain); } catch(const std::exception& error) { ++failed;std::fprintf(stderr,"Panel color FAIL: %s\n",error.what()); }
+        try { color_chat_scroll_session(chain); } catch(const std::exception& error) { ++failed;std::fprintf(stderr,"Panel chat scroll FAIL: %s\n",error.what()); }
         try { color_queue_session(chain); } catch(const std::exception& error) { ++failed;std::fprintf(stderr,"Panel queue FAIL: %s\n",error.what()); }
     }
     try { color_clock_session(); } catch(const std::exception& error) { ++failed;std::fprintf(stderr,"Panel clock FAIL: %s\n",error.what()); }

@@ -769,7 +769,8 @@ void Panel::transfer() {
     const unsigned start_row=physical.top+(scroll_.region.valid()?scroll_.offset:0);
     const bool redefine=manage_scroll && (!scroll_configured_ || configured_region_!=physical);
     if(redefine) {
-        const unsigned bottom=lcd::HEIGHT-physical.top-physical.height;
+        // VSCRDEF includes the hidden rows below the 320-line panel.
+        const unsigned bottom=GRAM_ROWS-physical.top-physical.height;
         const u8 definition[]={(u8)(physical.top>>8),(u8)physical.top,(u8)(physical.height>>8),(u8)physical.height,(u8)(bottom>>8),(u8)bottom};
         command(0x33,definition,sizeof(definition));
         // A failed transfer may retry after the UI changes the scroll region.
@@ -986,7 +987,7 @@ void Panel::transfer_color_scroll() {
     const auto region=scroll_.region;
     const unsigned start=region.top+scroll_.offset;
     if(!scroll_configured_ || configured_region_!=region) {
-        const unsigned bottom=lcd::HEIGHT-region.top-region.height;
+        const unsigned bottom=GRAM_ROWS-region.top-region.height;
         const u8 definition[]={(u8)(region.top>>8),(u8)region.top,(u8)(region.height>>8),(u8)region.height,(u8)(bottom>>8),(u8)bottom};
         command(0x33,definition,sizeof(definition));
         scroll_configured_=true;configured_region_=region;configured_start_=lcd::HEIGHT;
