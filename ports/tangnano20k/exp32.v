@@ -24,13 +24,31 @@ module tang_exp32 (
     reg signed [14:0] negative_bin;
     reg signed [63:0] remainder, polynomial;
     reg [2:0] term;
-    reg signed [63:0] multiplier_a, multiplier_b;
-    wire signed [32:0] a_low = {1'b0, multiplier_a[31:0]};
-    wire signed [32:0] b_low = {1'b0, multiplier_b[31:0]};
-    wire signed [31:0] a_high = multiplier_a[63:32];
-    wire signed [31:0] b_high = multiplier_b[63:32];
-    reg [63:0] product_low;
-    reg signed [63:0] product_high, low_high, high_low;
+    reg [63:0] multiplier_a, multiplier_b;
+    wire capture_operands = stage == BIN_OPERANDS || stage == REDUCE_OPERANDS ||
+                            stage == TERM_OPERANDS || stage == SCALE_OPERANDS;
+    wire capture_products = stage == BIN_MUL || stage == REDUCE_MUL ||
+                            stage == TERM_MUL || stage == SCALE_MUL;
+    wire multiply_enable = resetn && (capture_operands || capture_products);
+    wire [63:0] product_low;
+    wire signed [63:0] product_high, low_high, high_low;
+
+    // Use the operand and product registers of each DSP for the two
+    // existing multiplication cycles. Hold the partial products until
+    // the cross terms and carries have been collected.
+    always @* begin
+        case (stage)
+            BIN_OPERANDS: begin multiplier_a = magnitude >> 35; multiplier_b = 64'd6051102; end
+            REDUCE_OPERANDS: begin multiplier_a = {49'b0,positive_bin}; multiplier_b = LN2_BY64; end
+            TERM_OPERANDS: begin multiplier_a = remainder; multiplier_b = polynomial; end
+            SCALE_OPERANDS: begin multiplier_a = {7'b0,bin_scale}; multiplier_b = polynomial; end
+            default: begin multiplier_a = 0; multiplier_b = 0; end
+        endcase
+    end
+    tang_exp_partial_product #(0,0) ll(clk,multiply_enable,multiplier_a[31:0],multiplier_b[31:0],product_low);
+    tang_exp_partial_product #(1,1) hh(clk,multiply_enable,multiplier_a[63:32],multiplier_b[63:32],product_high);
+    tang_exp_partial_product #(0,1) lh(clk,multiply_enable,multiplier_a[31:0],multiplier_b[63:32],low_high);
+    tang_exp_partial_product #(1,0) hl(clk,multiply_enable,multiplier_a[63:32],multiplier_b[31:0],high_low);
     reg signed [64:0] cross_product;
     reg [32:0] middle;
     reg [63:0] high_without_carry;
@@ -99,19 +117,11 @@ module tang_exp32 (
                              {40'b0,input_significand} << input_shift;
                 stage <= BIN_OPERANDS;
             end
-            BIN_OPERANDS: begin
-                multiplier_a <= magnitude >> 35;
-                multiplier_b <= 64'd6051102;
-                stage <= BIN_MUL;
-            end
+            BIN_OPERANDS: stage <= BIN_MUL;
             BIN_MUL, REDUCE_MUL, TERM_MUL, SCALE_MUL: begin
                 // The signed bin is first used after the Taylor polynomial.
                 if (stage == REDUCE_MUL)
                     bin <= sign ? negative_bin : $signed(positive_bin);
-                product_low <= a_low * b_low;
-                product_high <= a_high * b_high;
-                low_high <= a_low * b_high;
-                high_low <= a_high * b_low;
                 after_multiply <= stage == BIN_MUL ? BIN_ROUND : stage + 1'b1;
                 stage <= MUL_CROSS;
             end
@@ -133,28 +143,20 @@ module tang_exp32 (
                 positive_bin <= rounded_bin;
                 stage <= REDUCE_OPERANDS;
             end
-            REDUCE_OPERANDS: begin
-                multiplier_a <= {49'b0,positive_bin};
-                multiplier_b <= LN2_BY64;
-                stage <= REDUCE_MUL;
-            end
+            REDUCE_OPERANDS: stage <= REDUCE_MUL;
             REDUCED: begin
                 remainder <= sign ? product[63:0] - magnitude : magnitude - product[63:0];
                 polynomial <= coefficient(6);
                 term <= 5;
                 stage <= TERM_OPERANDS;
             end
-            TERM_OPERANDS: begin multiplier_a <= remainder; multiplier_b <= polynomial; stage <= TERM_MUL; end
+            TERM_OPERANDS: stage <= TERM_MUL;
             TERM_ADD: begin
                 polynomial <= taylor_product + term_coefficient;
                 if (term == 0) stage <= SCALE_OPERANDS;
                 else begin term <= term-1'b1; stage <= TERM_OPERANDS; end
             end
-            SCALE_OPERANDS: begin
-                multiplier_a <= {7'b0,bin_scale};
-                multiplier_b <= polynomial;
-                stage <= SCALE_MUL;
-            end
+            SCALE_OPERANDS: stage <= SCALE_MUL;
             NORMALIZE: begin
                 normalized <= taylor_product < ONE ? taylor_product << 1 : taylor_product;
                 power <= (bin >>> 6) - (taylor_product < ONE ? 1 : 0);
@@ -189,4 +191,32 @@ module tang_exp32 (
             default: stage <= IDLE;
         endcase
     end
+endmodule
+
+module tang_exp_partial_product #(
+    parameter SIGN_A = 1'b0, SIGN_B = 1'b0
+) (
+    input wire clk, enable,
+    input wire [31:0] a, b,
+    output wire [63:0] result
+);
+    wire [35:0] operand_a = {{4{SIGN_A && a[31]}},a};
+    wire [35:0] operand_b = {{4{SIGN_B && b[31]}},b};
+`ifdef TANG_SIM
+    reg signed [35:0] registered_a, registered_b;
+    reg [63:0] product;
+    always @(posedge clk) if (enable) begin
+        registered_a <= operand_a;
+        registered_b <= operand_b;
+        product <= registered_a * registered_b;
+    end
+    assign result = product;
+`else
+    wire [71:0] product;
+    MULT36X36 #(.AREG(1'b1), .BREG(1'b1), .OUT0_REG(1'b1), .OUT1_REG(1'b1)) multiply (
+        .A(operand_a), .B(operand_b), .ASIGN(SIGN_A), .BSIGN(SIGN_B),
+        .CE(enable), .CLK(clk), .RESET(1'b0), .DOUT(product)
+    );
+    assign result = product[63:0];
+`endif
 endmodule

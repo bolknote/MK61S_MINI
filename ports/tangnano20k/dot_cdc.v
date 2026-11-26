@@ -97,9 +97,12 @@ module tang_dot_cdc #(
     // FIFO's BRAM output without delaying the next weight word.
     wire pop = have_command && !command_valid && !command_pending &&
                (!active || issue_last || issue_penultimate);
+    // Encode the diagnostic address before the CDC. In the DSP domain
+    // the captured address only needs an enable, with no bit-set logic.
+    wire [5:0] command_address = test ? TEST_ADDRESS[5:0] : read_address;
     tang_dot_fifo #(.WIDTH(39)) commands (
         .write_clk(clk), .write_resetn(resetn), .push(test || request),
-        .write_data({test,weights,read_address}), .read_clk(fast_clk),
+        .write_data({test,weights,command_address}), .read_clk(fast_clk),
         .read_resetn(fast_resetn), .pop(pop), .available(have_command),
         .valid(command_valid), .read_data(command)
     );
@@ -112,7 +115,7 @@ module tang_dot_cdc #(
             testing <= staged_command[38];
             active_weights <= staged_command[37:6];
             issue_lane <= staged_command[38] ? TEST_ADDRESS[LANE_BITS+5:6] : 0;
-            vector_address <= staged_command[38] ? TEST_ADDRESS[5:0] : staged_command[5:0];
+            vector_address <= staged_command[5:0];
         end else if (active) begin
             if (issue_last) active <= 0;
             else issue_lane <= issue_lane + 1'b1;

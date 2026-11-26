@@ -18,8 +18,10 @@ module tang_matrix_scale #(
     output wire [31:0] mul_a, mul_b,
     input wire mul_complete,
     input wire [31:0] mul_value,
-    output reg add_start,
-    output reg [31:0] add_a, add_b,
+    output wire add_start,
+    output wire [31:0] add_a, add_b,
+    output wire accumulated,
+    output wire [LANE_BITS-1:0] accumulated_lane,
     input wire add_complete,
     input wire [31:0] add_value
 );
@@ -41,12 +43,17 @@ module tang_matrix_scale #(
     wire activation_return = multiply_tags[8][LANE_BITS];
     assign activation_lane = multiply_tags[8][LANE_BITS-1:0];
     assign previous_lane = activation_lane;
-    reg activation_valid;
-    reg [31:0] scaled_weight, activation_operand;
-    reg [LANE_BITS-1:0] activation_input_lane, add_input_lane;
-    assign mul_start = weight_valid || activation_valid;
-    assign mul_a = activation_valid ? scaled_weight : weight_operand;
-    assign mul_b = activation_valid ? activation_operand : weight_scale;
+    // Weight products finish after all integer lanes have issued. The FP
+    // units capture these handoffs, so a second input register is redundant.
+    wire activation_start = resetn && active && mul_complete && !activation_return;
+    assign mul_start = weight_valid || activation_start;
+    assign mul_a = activation_start ? mul_value : weight_operand;
+    assign mul_b = activation_start ? activation_scale : weight_scale;
+    assign add_start = resetn && active && mul_complete && activation_return;
+    assign add_a = previous_sum;
+    assign add_b = mul_value;
+    assign accumulated = resetn && active && add_complete;
+    assign accumulated_lane = add_tags[8];
     reg [31:0] sums [0:LANES-1];
     wire [31:0] lane_sum = sums[result_lane];
 
@@ -72,22 +79,9 @@ module tang_matrix_scale #(
             weight_operand <= magnitude_to_shift == 0 ? 32'b0 :
                 {negative[1],8'd143-{3'b0,shift},normalized[15:0],7'b0};
         end
-        multiply_tags[0] <= {activation_valid, activation_valid ? activation_input_lane : weight_lane};
+        multiply_tags[0] <= {activation_start, activation_start ? activation_lane : weight_lane};
         for (i=1; i<9; i=i+1) multiply_tags[i] <= multiply_tags[i-1];
-        activation_valid <= resetn && active && mul_complete && !activation_return;
-        if (active && mul_complete && !activation_return) begin
-            activation_input_lane <= activation_lane;
-            scaled_weight <= mul_value;
-            activation_operand <= activation_scale;
-        end
-
-        add_start <= resetn && active && mul_complete && activation_return;
-        if (active && mul_complete && activation_return) begin
-            add_input_lane <= activation_lane;
-            add_a <= previous_sum;
-            add_b <= mul_value;
-        end
-        add_tags[0] <= add_input_lane;
+        add_tags[0] <= activation_lane;
         for (i=1; i<9; i=i+1) add_tags[i] <= add_tags[i-1];
 
         done <= 0;
@@ -103,9 +97,9 @@ module tang_matrix_scale #(
                 if (issue_lane == last_lane) issuing <= 0;
                 else issue_lane <= issue_lane + 1'b1;
             end
-            if (active && add_complete) begin
-                sums[add_tags[8]] <= add_value;
-                if (add_tags[8] == last_lane) begin
+            if (accumulated) begin
+                sums[accumulated_lane] <= add_value;
+                if (accumulated_lane == last_lane) begin
                     active <= 0;
                     done <= 1;
                 end

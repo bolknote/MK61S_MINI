@@ -115,6 +115,10 @@ module tang_link_control #(
     assign dot_activations = {payload_first[2], payload_first[1]};
     assign memory_request = state == WRITE_WORD || state == READ_WORD || state == CHECK_RANGE;
     assign memory_write = state == WRITE_WORD;
+    // The header remains stable through command dispatch and RESET_MODEL.
+    // The model samples this value only with model_reset.
+    always @(posedge clk)
+        model_seek <= command_code == SEEK_CONTEXT ? address[10:0] : 11'd0;
     wire draft_command = command_code == VERIFY;
     tang_schedule scheduler (.clk(clk), .resetn(resetn), .start(state == SCHEDULE_START),
         .single_cost(payload_first[2][15:0]), .pair_cost(payload_first[2][31:16]),
@@ -278,7 +282,6 @@ module tang_link_control #(
                     prefill_shape <= length >= 2 && length <= PREFILL_LANES*2 &&
                                      !length[0] && address[31:1] == 0;
                     seek_shape <= !length && address <= 1024;
-                    model_seek <= command_code == SEEK_CONTEXT ? address[10:0] : 11'd0;
                     draft_shape <= length == 12 && address[31:10] == 0 && address[4:0] <= 24 &&
                                    address[9:5] <= 24 && payload_first[1][31:8] == 0 &&
                                    payload_first[2][15:0] != 0 && payload_first[2][31:16] != 0;

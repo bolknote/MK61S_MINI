@@ -77,7 +77,7 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
         "--freq", str(clock), "--report", "timing.json", "--detailed-timing-report"]
     if timing_108:
         routing += ["--threads", "2", "--placer-heap-no-ctrl-set",
-                    "--placer-heap-cell-placement-timeout", "50000", "--placer-heap-timingweight", "22"]
+                    "--placer-heap-cell-placement-timeout", "18000", "--placer-heap-beta", "0.84", "--placer-heap-timingweight", "24"]
     elif batched_54:
         routing += ["--threads", "2", "--placer-heap-no-ctrl-set",
                     "--placer-heap-cell-placement-timeout", "500"]
@@ -104,6 +104,12 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
             + sdram_constraint
         )
         routing += ["--pre-pack", "clocks.py"]
+    if timing_108:
+        (output / "pll_sites.py").write_text(
+            'ctx.cells["pll"].setAttr("BEL", "X55Y45/PLL")\n'
+            'ctx.cells["separate_dsp.fast_pll"].setAttr("BEL", "X0Y45/PLL")\n'
+        )
+        routing += ["--pre-place", "pll_sites.py"]
     run("nextpnr-himbaechel", routing, "route.log")
     run("tabbypy3", [str(HERE / "pack_outregs.py"), "-d", "GW2A-18C", "-o", "tang.fs", "tang-routed.json"], "pack.log")
     for line in (output / "route.log").read_text().splitlines():
