@@ -41,7 +41,7 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
             "HardFloat_primitives.v", "HardFloat_rawFN.v", "RISCV/HardFloat_specialize.v",
             "isSigNaNRecFN.v", "mulRecFN.v")]
         rtl += [HERE / file for file in ("fp_add.v", "fp_divsqrt.v", "fp32.v", "exp32.v", "softmax.v",
-                                         "attention.v", "matrix_scale.v", "model.v")]
+                                         "attention.v", "matrix_scale.v", "silu.v", "model.v")]
         with localcontext() as context:
             context.prec = 90
             table = [round(Decimal(2) ** (Decimal(i) / 64) * (1 << 55)) for i in range(64)]

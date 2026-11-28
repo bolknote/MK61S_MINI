@@ -50,7 +50,7 @@ module tang_model #(
         ROPE_RS=54, ROPE_LEFT=55, ROPE_RC=56, ROPE_LS=57, ROPE_RIGHT=58, ROPE_STORE=59, ROPE_NEXT=60,
         KV_READ=61, KV_WORD=62, KV_NEXT=63,
         ADD_READ=86, ADD_RESULT=87, ADD_WRITE=88, ADD_NEXT=89,
-        SILU_READ=90, SILU_EXP=91, SILU_ADD=92, SILU_DIVIDE=93, SILU_PRODUCT=94, SILU_STORE=95,
+        SILU_START=90, SILU_RUN=91,
         CHECK_TOKENS=96, MATRIX_NEXT_LANE=97, READ_PAIR_FIRST=98, READ_PAIR_SECOND=99,
         READ_RAM_RESULT=100, READ_PAIR_RESULT=101,
         EMBED_ADDRESS=104, KV_ADDRESS=105, CHECK_LAYOUT=106, BEST_COMPARE=107, BEST_COMMIT=108,
@@ -59,7 +59,7 @@ module tang_model #(
         ALLOWED_OFFSET=116, ALLOWED_ROW=117,
         ATT_TILE_BEGIN=120, ATT_TILE_READ=121, ATT_TILE_COPY=122, ATT_TILE_START=123, ATT_TILE_WAIT=124,
         ATT_OUT_READ=125, ATT_OUT_WRITE=126, ATT_OUT_NEXT=127, VERIFY_RESULT=128;
-    localparam [2:0] FADD=0, FSUB=1, FMUL=2, FDIV=3, FSQRT=4, I2F=5, FEXP=6;
+    localparam [2:0] FADD=0, FSUB=1, FMUL=2, FDIV=3, FSQRT=4, I2F=5;
     localparam [31:0] ONE=32'h3f800000, NEG_MAX=32'hff7fffff;
     // Last 64 bytes of SDRAM, beyond all supported model and KV allocations.
     localparam [20:0] ALLOWED_ADDRESS=21'h1ffff0;
@@ -145,11 +145,16 @@ module tang_model #(
     (* ram_style="block" *) reg [31:0] scratch [0:PREFILL_LANES*1536-1];
     reg [11:0] ram_address, pair_address;
     reg [31:0] vector_read, vector_word, first_operand, write_value;
+    wire silu_active = state[SILU_RUN];
+    wire silu_read, silu_write;
+    wire [11:0] silu_address;
+    wire [31:0] fp_value;
+    reg silu_write_pending, silu_scalar_pending;
     wire [LANE_BITS+1:0] lane_segment = {1'b0,lane,1'b0} + {{2{1'b0}},lane};
     wire [LANE_BITS+1:0] segment = lane_segment + {{LANE_BITS{1'b0}},ram_address[10:9]};
     wire [VECTOR_ADDR_BITS-1:0] vector_address = {segment,ram_address[8:0]};
     always @(posedge clk) begin
-        if (state[WRITE_RAM]) scratch[vector_address] <= write_value;
+        if (state[WRITE_RAM] || silu_write_pending) scratch[vector_address] <= write_value;
         else vector_read <= scratch[vector_address];
         vector_word <= vector_read;
     end
@@ -157,7 +162,7 @@ module tang_model #(
     reg [31:0] fp_a, fp_b;
     reg [2:0] fp_operation;
     wire fp_complete, tile_done, tile_request, tile_burst;
-    wire [31:0] fp_value, tile_result;
+    wire [31:0] tile_result;
     wire [20:0] tile_address;
     wire tile_scalar, tile_mul, tile_add, mul_complete, add_complete;
     wire tile_subtract, tile_exp, exp_complete, tile_softmax, tile_wait_memory;
@@ -166,6 +171,19 @@ module tang_model #(
     wire [31:0] tile_a, tile_b, mul_a, mul_b, add_a, add_b, mul_value, add_value;
     wire [32:0] mul_registered_b;
     wire [6:0] tile_index = {lane != tile_first_lane,head[0],i[4:0]};
+
+    wire silu_done, silu_exp, silu_scalar;
+    wire [2:0] silu_operation;
+    wire [31:0] silu_a, silu_b, silu_exp_input;
+    tang_silu silu (
+        .clk(clk), .resetn(resetn), .start(state[SILU_START]),
+        .source(source), .destination(destination), .last_index(final_element),
+        .scratch_address(silu_address), .scratch_data(vector_word), .scratch_read(silu_read),
+        .scratch_write(silu_write), .done(silu_done),
+        .exp_start(silu_exp), .exp_input(silu_exp_input), .exp_complete(exp_complete), .exp_value(exp_value),
+        .scalar_start(silu_scalar), .scalar_operation(silu_operation), .scalar_a(silu_a), .scalar_b(silu_b),
+        .scalar_complete(fp_complete), .scalar_value(fp_value)
+    );
 
     tang_attention attention (
         .clk(clk), .resetn(resetn), .start(state[ATT_TILE_START]),
@@ -219,7 +237,7 @@ module tang_model #(
         .add_complete(add_complete), .add_value(add_value)
     );
 
-    tang_fp32 fp(.clk(clk), .resetn(resetn), .start(state[FP_START] || tile_scalar),
+    tang_fp32 #(.SCALAR_EXP(0)) fp(.clk(clk), .resetn(resetn), .start(state[FP_START] || tile_scalar || silu_scalar_pending),
                  .operation(tile_scalar ? tile_operation : fp_operation),
                  .a(tile_scalar ? tile_a : fp_a), .b(tile_scalar ? tile_b : fp_b),
                  .complete(fp_complete), .result(fp_value),
@@ -231,7 +249,8 @@ module tang_model #(
                  .mul_b(matrix_scaling ? scale_mul_b : mul_b),
                  .mul_complete(mul_complete), .mul_value(mul_value),
                  .mul_registered_b(mul_registered_b),
-                 .exp_start(tile_exp), .exp_input(exp_input), .exp_complete(exp_complete), .exp_value(exp_value));
+                 .exp_start(tile_exp || silu_exp), .exp_input(silu_active ? silu_exp_input : exp_input),
+                 .exp_complete(exp_complete), .exp_value(exp_value));
 
     assign busy = !state[IDLE];
     assign outcome = {5'b0,next_position,best_token};
@@ -391,12 +410,21 @@ module tang_model #(
     integer k;
     always @(posedge clk) begin
         done <= 0;
+        silu_write_pending <= resetn && silu_write;
+        silu_scalar_pending <= resetn && silu_scalar;
         if (!resetn) begin
             state <= state_bit(IDLE);
             next_position <= 0;
             cycles <= 0;
             hash_valid <= 0;
         end else begin
+            if (silu_read || silu_write) ram_address <= silu_address;
+            if (silu_write) write_value <= fp_value;
+            if (silu_scalar) begin
+                fp_operation <= silu_operation;
+                fp_a <= silu_a;
+                fp_b <= silu_b;
+            end
             if (busy) cycles <= cycles + 1'b1;
             if (matrix_read_word) external_address <= external_address + 1'b1;
             // The rounded result is ready as each lane retires. Only the
@@ -520,7 +548,7 @@ module tang_model #(
                         5: state <= state_bit(KV_ADDRESS);
                         6: state <= state_bit(ATT_TILE_BEGIN);
                         7: state <= state_bit(ADD_READ);
-                        8: state <= state_bit(SILU_READ);
+                        8: state <= state_bit(SILU_START);
                         10: begin next_position <= next_position+{8'b0,batch_count}; finish(0); end
                         default: finish(4);
                     endcase
@@ -760,13 +788,9 @@ module tang_model #(
                 state[ADD_RESULT]: calculate(FADD,first_operand,vector_word,ADD_WRITE);
                 state[ADD_WRITE]: put_ram(destination+i,fp_value,ADD_NEXT);
                 state[ADD_NEXT]: if (last_element) state <= state_bit(ADVANCE_POSITION);
-                    else begin i <= i+1'b1; state <= opcode == 7 ? state_bit(ADD_READ) : state_bit(SILU_READ); end
-                state[SILU_READ]: read_pair(destination+i,source+i,SILU_EXP);
-                state[SILU_EXP]: calculate(FEXP,first_operand ^ 32'h80000000,0,SILU_ADD);
-                state[SILU_ADD]: calculate(FADD,ONE,fp_value,SILU_DIVIDE);
-                state[SILU_DIVIDE]: calculate(FDIV,first_operand,fp_value,SILU_PRODUCT);
-                state[SILU_PRODUCT]: calculate(FMUL,fp_value,vector_word,SILU_STORE);
-                state[SILU_STORE]: put_ram(destination+i,fp_value,ADD_NEXT);
+                    else begin i <= i+1'b1; state <= state_bit(ADD_READ); end
+                state[SILU_START]: state <= state_bit(SILU_RUN);
+                state[SILU_RUN]: if (silu_done) state <= state_bit(ADVANCE_POSITION);
                 default: finish(4);
             endcase
         end

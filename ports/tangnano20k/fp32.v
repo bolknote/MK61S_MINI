@@ -1,6 +1,6 @@
 // The board's floating point path preserves the order and rounding of the
 // PicoCalc implementation. Multiply and add are separate operations.
-module tang_fp32 (
+module tang_fp32 #(parameter SCALAR_EXP=1) (
     input wire clk, resetn, start,
     input wire [2:0] operation,
     input wire [31:0] a, b,
@@ -92,7 +92,7 @@ module tang_fp32 (
         .sqrt(op == SQRT), .a(rec_a), .b(rec_b), .complete(div_complete), .raw(raw_div)
     );
     // Softmax can run EXP concurrently with scalar normalization by division.
-    wire scalar_exp = step == START_EXP;
+    wire scalar_exp = SCALAR_EXP && step == START_EXP;
     tang_exp32 exponential(clk, resetn, scalar_exp || exp_start,
                            scalar_exp ? raw_a : exp_input, exp_complete, exp_value);
 
@@ -106,7 +106,8 @@ module tang_fp32 (
                 raw_b <= b;
                 op <= operation;
                 if (operation == INTEGER) step <= INTEGER_ABSOLUTE;
-                else step <= operation == EXP ? START_EXP : operation <= SUB ? WAIT_ADD : CONVERT;
+                else step <= SCALAR_EXP && operation == EXP ? START_EXP :
+                             operation <= SUB ? WAIT_ADD : CONVERT;
             end
             INTEGER_ABSOLUTE: begin
                 int_magnitude <= raw_a[16] ? -raw_a[16:0] : raw_a[16:0];
