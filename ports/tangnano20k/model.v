@@ -58,7 +58,8 @@ module tang_model #(
         CHECK_TOKEN_RANGE=113, ALLOWED_READ=114, ALLOWED_TOKEN=115,
         ALLOWED_OFFSET=116, ALLOWED_ROW=117,
         ATT_TILE_BEGIN=120, ATT_TILE_READ=121, ATT_TILE_COPY=122, ATT_TILE_START=123, ATT_TILE_WAIT=124,
-        ATT_OUT_READ=125, ATT_OUT_WRITE=126, ATT_OUT_NEXT=127, VERIFY_RESULT=128;
+        ATT_OUT_READ=125, ATT_OUT_WRITE=126, ATT_OUT_NEXT=127, VERIFY_RESULT=128,
+        CHECK_TOKEN_ACCEPT=129, ALLOWED_ACCEPT=130;
     localparam [2:0] FADD=0, FSUB=1, FMUL=2, FDIV=3, FSQRT=4, I2F=5;
     localparam [31:0] ONE=32'h3f800000, NEG_MAX=32'hff7fffff;
     // Last 64 bytes of SDRAM, beyond all supported model and KV allocations.
@@ -66,7 +67,7 @@ module tang_model #(
     localparam LANE_BITS = PREFILL_LANES <= 2 ? 1 : $clog2(PREFILL_LANES);
     localparam VECTOR_ADDR_BITS = $clog2(PREFILL_LANES*1536);
 
-    localparam STATE_COUNT = VERIFY_RESULT + 1;
+    localparam STATE_COUNT = ALLOWED_ACCEPT + 1;
     // Each pipeline holds its own return state while the operation retires.
     reg [STATE_COUNT-1:0] state;
     reg [7:0] sdram_return, vector_return, fp_return;
@@ -91,6 +92,7 @@ module tang_model #(
     reg [11:0] final_element, final_quant_offset;
     reg [6:0] final_group;
     reg last_element, last_group, last_quant_group, last_row, last_row_group;
+    reg last_coordinate;
     reg want_logits, check_draft, second_head;
     reg [4:0] second_allowed;
     wire [LANE_BITS-1:0] head_lane = check_draft ? LANE_BITS'(second_head) : last_lane;
@@ -133,8 +135,21 @@ module tang_model #(
     wire [10:0] lane_position = next_position + {{(11-LANE_BITS){1'b0}},lane};
     wire [15:0] input_token = input_tokens[lane*16 +: 16];
     reg [15:0] allowed_token;
+    reg token_in_range;
+    reg draft_matches;
+    always @(posedge clk) draft_matches <= best_token == input_tokens[31:16];
+    always @(posedge clk) if (resetn) begin
+        if ((state[IDLE] && start && !rewind) || (state[VERIFY_RESULT] && draft_matches))
+            best_token <= 0;
+        else if (state[BEST_COMMIT] && candidate_is_larger) best_token <= row;
+    end
+
     wire [20:0] rotary_cos = address + {5'b0,position,i[3:0],1'b0};
     wire [4:0] next_coordinate = i[4:0]+1'b1;
+    // The two short increments keep the element counter off a 12-bit carry path.
+    wire [5:0] next_i_low = i[5:0] + 6'd1;
+    wire [5:0] next_i_high = i[11:6] + {5'b0,(&i[5:0])};
+    wire [11:0] next_i = {next_i_high,next_i_low};
     wire [11:0] output_coordinate = destination + {5'b0,head,i[4:0]};
     wire [3:0] embed_code = ext_word[4*i[2:0] +: 4] ^ 4'h8;
     wire [31:0] magnitude = {1'b0,vector_word[30:0]};
@@ -293,6 +308,7 @@ module tang_model #(
     // These flags are consumed after the current element's RAM or FP stage.
     always @(posedge clk) begin
         last_element <= i == final_element;
+        last_coordinate <= i == 12'd31;
         last_group <= {1'b0,group_number} == final_group;
         last_quant_group <= group_offset == final_quant_offset;
         last_row <= row == final_row;
@@ -455,7 +471,7 @@ module tang_model #(
                         second_head <= 0;
                         first_prediction <= 0;
                         lane <= 0;
-                        field <= 0; cycles <= 0; best_token <= 0;
+                        field <= 0; cycles <= 0;
                         for (k=0; k<PREFILL_LANES; k=k+1) lane_checksums[k] <= 2166136261;
                         state <= state_bit(HEADER);
                     end
@@ -482,7 +498,11 @@ module tang_model #(
                 end
                 state[CHECK_TOKENS]: begin checked_token <= input_token; state <= state_bit(CHECK_TOKEN_RANGE); end
                 state[CHECK_TOKEN_RANGE]: begin
-                    if (checked_token >= configuration[1][15:0]) finish(5);
+                    token_in_range <= checked_token < configuration[1][15:0];
+                    state <= state_bit(CHECK_TOKEN_ACCEPT);
+                end
+                state[CHECK_TOKEN_ACCEPT]: begin
+                    if (!token_in_range) finish(5);
                     else begin
                         embedding_offsets[lane] <= checked_token*21'd20;
                         if (lane != last_lane) begin lane <= lane+1'b1; state <= state_bit(CHECK_TOKENS); end
@@ -562,7 +582,7 @@ module tang_model #(
                 state[EMBED_STORE]: put_ram(destination+i,fp_value,EMBED_ADVANCE);
                 state[EMBED_ADVANCE]: if (last_element) state <= state_bit(ADVANCE_POSITION);
                     else begin
-                        i <= i+1'b1;
+                        i <= next_i;
                         if (i[4:0] == 31) begin cursor <= cursor+5; state <= state_bit(EMBED_SCALE); end
                         else read_ext(cursor+{19'b0,next_coordinate[4:3]},EMBED_CONVERT);
                     end
@@ -571,7 +591,7 @@ module tang_model #(
                 state[NORM_SQUARE]: calculate(FMUL,vector_word,vector_word,NORM_ACCUMULATE);
                 state[NORM_ACCUMULATE]: calculate(FADD,accumulator,fp_value,NORM_NEXT);
                 state[NORM_NEXT]: if (last_element) calculate(FDIV,fp_value,width == 32 ? 32'h42000000 : 32'h43000000,NORM_EPSILON);
-                    else begin accumulator <= fp_value; i <= i+1'b1; state <= state_bit(NORM_READ); end
+                    else begin accumulator <= fp_value; i <= next_i; state <= state_bit(NORM_READ); end
                 state[NORM_EPSILON]: calculate(FADD,fp_value,configuration[3],NORM_SQRT);
                 state[NORM_SQRT]: calculate(FSQRT,fp_value,0,NORM_INVERSE);
                 state[NORM_INVERSE]: calculate(FDIV,ONE,fp_value,NORM_FACTOR);
@@ -581,7 +601,7 @@ module tang_model #(
                 state[NORM_PRODUCT]: calculate(FMUL,vector_word,factor,NORM_SCALE);
                 state[NORM_SCALE]: calculate(FMUL,fp_value,ext_word,NORM_STORE);
                 state[NORM_STORE]: put_ram(destination+group_offset+i,fp_value,NORM_ADVANCE);
-                state[NORM_ADVANCE]: if (!last_element) begin i <= i+1'b1; state <= state_bit(NORM_WEIGHT); end
+                state[NORM_ADVANCE]: if (!last_element) begin i <= next_i; state <= state_bit(NORM_WEIGHT); end
                     else if (last_row_group) state <= state_bit(ADVANCE_POSITION);
                     else begin
                         group_number <= group_number+1'b1; group_offset <= group_offset+width;
@@ -594,8 +614,8 @@ module tang_model #(
                     magnitude_is_larger <= i[4:0] == 0 || magnitude > max_value;
                     state <= state_bit(QUANT_MAX_COMMIT);
                 end
-                state[QUANT_MAX_COMMIT]: if (i == 31) calculate(FDIV,group_max,32'h42fe0000,QUANT_SCALE);
-                    else begin max_value <= group_max; i <= i+1'b1; state <= state_bit(QUANT_MAX_READ); end
+                state[QUANT_MAX_COMMIT]: if (last_coordinate) calculate(FDIV,group_max,32'h42fe0000,QUANT_SCALE);
+                    else begin max_value <= group_max; i <= next_i; state <= state_bit(QUANT_MAX_READ); end
                 state[QUANT_SCALE]: begin
                     factor <= fp_value;
                     act_scale[{lane,group_number[3:0]}] <= fp_value;
@@ -620,7 +640,7 @@ module tang_model #(
                 end
                 state[QUANT_STORE]: begin
                     pack <= pack_next;
-                    if (i != 31) begin i <= i+1'b1; state <= state_bit(QUANT_READ); end
+                    if (!last_coordinate) begin i <= next_i; state <= state_bit(QUANT_READ); end
                     else if (!last_quant_group) begin
                         group_offset <= group_offset+12'd32; group_number <= group_number+1'b1;
                         i <= 0; state <= state_bit(QUANT_MAX_READ);
@@ -637,7 +657,11 @@ module tang_model #(
                 end
                 state[ALLOWED_READ]: read_ext((second_head ? 21'h1ffc00 : ALLOWED_ADDRESS)+{17'b0,allowed_index[4:1]},ALLOWED_TOKEN);
                 state[ALLOWED_TOKEN]: begin
-                    if (allowed_token >= configuration[1][15:0]) finish(5);
+                    token_in_range <= allowed_token < configuration[1][15:0];
+                    state <= state_bit(ALLOWED_ACCEPT);
+                end
+                state[ALLOWED_ACCEPT]: begin
+                    if (!token_in_range) finish(5);
                     else begin row <= allowed_token; state <= state_bit(ALLOWED_OFFSET); end
                 end
                 state[ALLOWED_OFFSET]: begin row_offset <= row*21'd20; state <= state_bit(ALLOWED_ROW); end
@@ -680,10 +704,9 @@ module tang_model #(
 
                 state[VERIFY_RESULT]: begin
                     first_prediction <= best_token;
-                    if (best_token == input_tokens[31:16]) begin
+                    if (draft_matches) begin
                         second_head <= 1;
                         allowed_rows <= second_allowed;
-                        best_token <= 0;
                         lane <= 1;
                         state <= state_bit(EXECUTE);
                     end else begin
@@ -708,7 +731,7 @@ module tang_model #(
                 state[ROPE_LS]: begin accumulator <= fp_value; calculate(FMUL,left_value,sine,ROPE_RIGHT); end
                 state[ROPE_RIGHT]: calculate(FADD,accumulator,fp_value,ROPE_STORE);
                 state[ROPE_STORE]: put_ram(destination+group_offset+i+12'd16,fp_value,ROPE_NEXT);
-                state[ROPE_NEXT]: if (i != 15) begin i <= i+1'b1; state <= state_bit(ROPE_READ); end
+                state[ROPE_NEXT]: if (i != 15) begin i <= next_i; state <= state_bit(ROPE_READ); end
                     else if (last_row_group) state <= state_bit(ADVANCE_POSITION);
                     else begin group_number <= group_number+1'b1; group_offset <= group_offset+12'd32;
                                i <= 0; state <= state_bit(ROPE_READ); end
@@ -717,14 +740,14 @@ module tang_model #(
                 state[KV_READ]: read_ram(source+i,KV_WORD);
                 state[KV_WORD]: write_ext(cursor+{9'b0,i},vector_word,KV_NEXT);
                 state[KV_NEXT]: if (last_element) state <= state_bit(ADVANCE_POSITION);
-                    else begin i <= i+1'b1; state <= state_bit(KV_READ); end
+                    else begin i <= next_i; state <= state_bit(KV_READ); end
 
                 state[BEST_COMPARE]: begin
                     candidate_is_larger <= candidate_key > maximum_key;
                     state <= state_bit(BEST_COMMIT);
                 end
                 state[BEST_COMMIT]: begin
-                    if (candidate_is_larger) begin maximum_key <= candidate_key; best_token <= row; end
+                    if (candidate_is_larger) maximum_key <= candidate_key;
                     state <= state_bit(MATRIX_NEXT_LANE);
                 end
 
@@ -736,8 +759,8 @@ module tang_model #(
                 end
                 state[ATT_TILE_READ]: read_ram(source+{5'b0,head,i[4:0]},ATT_TILE_COPY);
                 state[ATT_TILE_COPY]: begin
-                    if (i != 31) begin
-                        i <= i+1'b1;
+                    if (!last_coordinate) begin
+                        i <= next_i;
                         state <= state_bit(ATT_TILE_READ);
                     end else begin
                         i <= 0;
@@ -760,8 +783,8 @@ module tang_model #(
                 state[ATT_OUT_READ]: state <= state_bit(ATT_OUT_WRITE);
                 state[ATT_OUT_WRITE]: put_ram(output_coordinate,tile_result,ATT_OUT_NEXT);
                 state[ATT_OUT_NEXT]: begin
-                    if (i != 31) begin
-                        i <= i+1'b1;
+                    if (!last_coordinate) begin
+                        i <= next_i;
                         state <= state_bit(ATT_OUT_READ);
                     end else begin
                         i <= 0;
@@ -788,7 +811,7 @@ module tang_model #(
                 state[ADD_RESULT]: calculate(FADD,first_operand,vector_word,ADD_WRITE);
                 state[ADD_WRITE]: put_ram(destination+i,fp_value,ADD_NEXT);
                 state[ADD_NEXT]: if (last_element) state <= state_bit(ADVANCE_POSITION);
-                    else begin i <= i+1'b1; state <= state_bit(ADD_READ); end
+                    else begin i <= next_i; state <= state_bit(ADD_READ); end
                 state[SILU_START]: state <= state_bit(SILU_RUN);
                 state[SILU_RUN]: if (silu_done) state <= state_bit(ADVANCE_POSITION);
                 default: finish(4);

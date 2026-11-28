@@ -23,11 +23,26 @@ module tang_fp_add (
     reg [4:0] negative, opposite;
     reg [27:0] summed, sum_for_norm;
     reg [4:0] bounded_shift;
+    reg [4:0] max_shift;
+    reg clamp_needed;
     reg [26:0] normalized;
     reg [8:0] normalized_exponent;
     reg result_sign;
-    wire [4:0] zero_count;
-    countLeadingZeros #(27,5) scan(summed[26:0], zero_count);
+    // The sentinel gives a count of 27 for a zero significand.
+    wire [31:0] scan_bits = {summed[26:0], 1'b1, 4'b0};
+    wire [7:0] nonzero_group, first_group;
+    wire [7:0] count_high_bit, count_low_bit;
+    for (genvar g = 0; g < 8; g = g + 1) begin : scan
+        wire [3:0] nibble = scan_bits[31-4*g -: 4];
+        assign nonzero_group[g] = |nibble;
+        if (g == 0) assign first_group[g] = nonzero_group[g];
+        else assign first_group[g] = nonzero_group[g] && !(|nonzero_group[g-1:0]);
+        assign count_high_bit[g] = first_group[g] && !(|nibble[3:2]);
+        assign count_low_bit[g] = first_group[g] && !nibble[3] &&
+                                   (nibble[2] || !nibble[1]);
+    end
+    wire [4:0] zero_count = {|(first_group & 8'hf0), |(first_group & 8'hcc),
+                            |(first_group & 8'haa), |count_high_bit, |count_low_bit};
     wire [7:0] final_exponent = normalized[26] ? normalized_exponent[7:0] : 8'b0;
     wire round_up = normalized[2] && (normalized[1] || normalized[0] || normalized[3]);
     assign complete = valid[7];
@@ -88,7 +103,9 @@ module tang_fp_add (
         sum_for_norm <= summed;
         // Clamp during the leading-zero scan, before the normalization
         // shifter. exponent[3] is aligned with the freshly summed value.
-        bounded_shift <= {3'b0,zero_count} >= exponent[3] ? exponent[3][4:0]-5'd1 : zero_count;
+        max_shift <= exponent[2][4:0] - 5'd1;
+        clamp_needed <= exponent[2][7:5] == 0;
+        bounded_shift <= clamp_needed && zero_count > max_shift ? max_shift : zero_count;
         normalized <= sum_for_norm[27] ? {sum_for_norm[27:2],|sum_for_norm[1:0]} :
                                          sum_for_norm[26:0] << bounded_shift;
         normalized_exponent <= sum_for_norm[27] ? {1'b0,exponent[4]}+1'b1 :
