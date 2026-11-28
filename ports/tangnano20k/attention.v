@@ -13,6 +13,7 @@ module tang_attention (
     input wire [6:0] result_index,
     output wire [31:0] result,
     output reg done,
+    output wire profile_softmax, profile_wait_memory,
 
     output wire memory_request, memory_burst,
     output wire [20:0] memory_address,
@@ -20,31 +21,31 @@ module tang_attention (
     input wire [31:0] memory_data,
 
     output wire scalar_start,
-    output reg [2:0] scalar_operation,
-    output reg [31:0] scalar_a, scalar_b,
+    output wire [2:0] scalar_operation,
+    output wire [31:0] scalar_a, scalar_b,
     input wire scalar_complete,
     input wire [31:0] scalar_value,
+    output wire exp_start,
+    output wire [31:0] exp_input,
+    input wire exp_complete,
+    input wire [31:0] exp_value,
 
     output reg mul_start,
     output wire [31:0] mul_a,
     output reg [31:0] mul_b,
     input wire mul_complete,
     input wire [31:0] mul_value,
-    output reg add_start,
-    output wire [31:0] add_a,
-    output reg [31:0] add_b,
+    output wire add_start, add_subtract,
+    output wire [31:0] add_a, add_b,
     input wire add_complete,
     input wire [31:0] add_value
 );
-    localparam IDLE=0, KEY_WAIT=1, KEY_DOT=2, KEY_DRAIN=3, SCORE_SCALE=4, SCORE_DRAIN=5,
-               SOFT_READ=6, SOFT_SUB=7, SOFT_EXP=8, SOFT_ADD=9, SOFT_ADVANCE=10,
-               PROB_READ=11, PROB_DIVIDE=12, PROB_STORE=13, SCALAR_WAIT=14,
+    localparam IDLE=0, KEY_WAIT=1, KEY_DOT=2, KEY_DRAIN=3, SCORE_SCALE=4, SCORE_DRAIN=5, SOFTMAX=6,
                VALUE_WAIT=15, VALUE_PROB_READ=16, VALUE_PROB_SAVE=17, VALUE_DOT=18, VALUE_DRAIN=19, PASS_START=20, VALUE_START=21;
-    localparam FADD=0, FSUB=1, FDIV=3, FEXP=6;
     localparam [31:0] INV_SQRT_32=32'h3e3504f3, NEG_MAX=32'hff7fffff;
 
     localparam STATE_COUNT = VALUE_START + 1;
-    reg [STATE_COUNT-1:0] state, continuation;
+    reg [STATE_COUNT-1:0] state;
     function [STATE_COUNT-1:0] state_bit;
         input [4:0] index;
         begin state_bit = {{(STATE_COUNT-1){1'b0}},1'b1} << index; end
@@ -52,7 +53,7 @@ module tang_attention (
     reg [1:0] stream;
     reg [2:0] key;
     reg [4:0] coordinate;
-    reg [9:0] tile_start, time_index;
+    reg [9:0] tile_start;
     reg [4:0] drain;
     reg read_bank, load_bank, loading, tile_ready, load_values;
     reg [13:0] load_row;
@@ -60,14 +61,9 @@ module tang_attention (
     reg [4:0] load_coordinate;
     reg [31:0] maxima [0:3];
     reg [31:0] probabilities [0:3];
-    reg [31:0] denominator;
     wire [1:0] final_stream = pair ? 2'd3 : 2'd1;
     reg [9:0] second_position;
     wire [9:0] last_position = pair ? second_position : first_position;
-    wire [9:0] stream_end = stream[1] ? second_position : first_position;
-    reg at_stream_end;
-    // The index and head are stable throughout the scalar softmax operation.
-    always @(posedge clk) at_stream_end <= time_index == stream_end;
     wire [9:0] tile_position = tile_start | {7'b0,key};
     reg final_tile;
     reg [6:0] before_final_tile;
@@ -97,6 +93,8 @@ module tang_attention (
     (* ram_style="block" *) reg [31:0] accumulators [0:127];
     reg [31:0] source_score, accumulated;
     assign result = accumulated;
+    assign profile_softmax = state[SOFTMAX];
+    assign profile_wait_memory = (state[KEY_WAIT] || state[VALUE_WAIT]) && !tile_ready;
     assign memory_request = loading;
     assign memory_burst = loading && load_coordinate[2:0] == 0;
     assign memory_address = {load_row,load_values,key_base[5],load_coordinate};
@@ -120,14 +118,18 @@ module tang_attention (
     reg [7:0] mul_tags [0:8];
     reg [6:0] add_tags [0:8];
     reg [6:0] add_index;
-    reg add_first;
+    reg add_first, mac_add_start;
+    reg [31:0] mac_add_b;
     wire read_accum = (dot_pass || value_pass) && mul_complete;
     wire [6:0] read_accum_index = read_accum ? mul_tags[8][6:0] : scale_operands ? dot_index : result_index;
     wire [11:0] scale_index = {mul_tags[8][1:0],tile_start[9:3],mul_tags[8][4:2]};
-    wire [11:0] soft_index = {stream,time_index};
     wire [11:0] value_probability_index = {stream,tile_position};
-    wire score_read = state[SOFT_READ] || state[PROB_READ] || state[VALUE_PROB_READ];
-    wire [11:0] score_read_index = state[VALUE_PROB_READ] ? value_probability_index : soft_index;
+    wire soft_read, soft_write, soft_done, soft_add;
+    wire [11:0] soft_read_index, soft_write_index;
+    wire [31:0] soft_score, soft_add_a, soft_add_b;
+    wire [1:0] maximum_head;
+    wire score_read = soft_read || state[VALUE_PROB_READ];
+    wire [11:0] score_read_index = soft_read ? soft_read_index : value_probability_index;
 
     // Convert IEEE-754 magnitude ordering to an unsigned comparison, treating
     // both signs of zero as equal. This is the same comparison as the sequencer.
@@ -143,18 +145,33 @@ module tang_attention (
     reg [31:0] commit_value, commit_key;
     reg [31:0] maximum_key [0:3];
 
-    wire store_exp = state[SOFT_ADD];
-    wire store_prob = state[PROB_STORE];
     wire store_score = score_pass && mul_complete;
-    wire [11:0] score_write_index = store_score ? scale_index : soft_index;
-    assign add_a = add_first ? 32'b0 : accumulated;
+    wire [11:0] score_write_index = store_score ? scale_index : soft_write_index;
+    assign add_start = mac_add_start || soft_add;
+    assign add_a = soft_add ? soft_add_a : add_first ? 32'b0 : accumulated;
+    assign add_b = soft_add ? soft_add_b : mac_add_b;
+    assign scalar_operation = 3'd3; // FP32 divide
+    assign scalar_a = source_score;
+
+    tang_softmax softmax (
+        .clk(clk), .resetn(resetn), .start(state[SCORE_DRAIN] && drain == 11 && final_tile),
+        .first_position(first_position), .second_position(second_position), .last_head(final_stream),
+        .done(soft_done), .maximum_head(maximum_head), .maximum(maxima[maximum_head]),
+        .read_score(soft_read), .read_index(soft_read_index), .score(source_score),
+        .write_score(soft_write), .write_index(soft_write_index), .written_score(soft_score),
+        .add_start(soft_add), .add_subtract(add_subtract), .add_a(soft_add_a), .add_b(soft_add_b),
+        .add_complete(add_complete), .add_value(add_value),
+        .exp_start(exp_start), .exp_input(exp_input), .exp_complete(exp_complete), .exp_value(exp_value),
+        .div_start(scalar_start), .div_denominator(scalar_b), .div_complete(scalar_complete), .div_value(scalar_value)
+    );
+
     integer p;
     always @(posedge clk) begin
         if (query_write) queries[query_index] <= query_data;
         if (loading && memory_complete) kv_tile[{load_bank,load_key,load_coordinate}] <= memory_data;
         if (score_read) source_score <= scores[score_read_index];
-        if (store_score || store_exp || store_prob)
-            scores[score_write_index] <= store_score ? mul_value : scalar_value;
+        if (store_score || soft_write)
+            scores[score_write_index] <= store_score ? mul_value : soft_score;
 
         if (read_accum || scale_operands || result_read)
             accumulated <= accumulators[read_accum_index];
@@ -178,14 +195,14 @@ module tang_attention (
 
         mul_tags[0] <= {product_first,product_index};
         for (p=1; p<9; p=p+1) mul_tags[p] <= mul_tags[p-1];
-        add_start <= resetn && read_accum;
+        mac_add_start <= resetn && read_accum;
         if (read_accum) begin
             add_first <= mul_tags[8][7];
             add_index <= mul_tags[8][6:0];
-            add_b <= mul_value;
+            mac_add_b <= mul_value;
         end
         add_tags[0] <= add_index;
-        // add_start and add_b are the registered product. Carry the same tag.
+        // The MAC launch and operand are registered. Carry the same tag.
         for (p=1; p<9; p=p+1) add_tags[p] <= add_tags[p-1];
 
         compare_score <= resetn && store_score;
@@ -223,20 +240,6 @@ module tang_attention (
     // Otherwise use the registered Q coordinate or normalized probability.
     assign mul_a = scale_operand ? accumulated : value_operand ? probability_operand : query_operand;
 
-    assign scalar_start = state[SOFT_SUB] || state[SOFT_EXP] ||
-                          state[SOFT_ADD] || state[PROB_DIVIDE];
-    always @* begin
-        scalar_operation = FSUB;
-        scalar_a = source_score;
-        scalar_b = maxima[stream];
-        (* parallel_case *) case (1'b1)
-            state[SOFT_EXP]: begin scalar_operation = FEXP; scalar_a = scalar_value; scalar_b = 0; end
-            state[SOFT_ADD]: begin scalar_operation = FADD; scalar_a = denominator; scalar_b = scalar_value; end
-            state[PROB_DIVIDE]: begin scalar_operation = FDIV; scalar_b = denominator; end
-            default: begin end
-        endcase
-    end
-
     task load_tile;
         input [2:0] last_key;
         input bank;
@@ -260,14 +263,6 @@ module tang_attention (
             tile_start <= 0;
             read_bank <= 0;
             state <= state_bit(for_value ? VALUE_WAIT : KEY_WAIT);
-        end
-    endtask
-
-    task wait_scalar;
-        input [4:0] next_state;
-        begin
-            continuation <= state_bit(next_state);
-            state <= state_bit(SCALAR_WAIT);
         end
     endtask
 
@@ -342,42 +337,11 @@ module tang_attention (
                         read_bank <= !read_bank;
                         state <= state_bit(KEY_WAIT);
                     end
-                    else begin
-                        time_index <= 0;
-                        denominator <= 0;
-                        state <= state_bit(SOFT_READ);
-                    end
+                    else state <= state_bit(SOFTMAX);
                 end
             end
-            state[SOFT_READ]: state <= state_bit(SOFT_SUB);
-            state[SOFT_SUB]: wait_scalar(SOFT_EXP);
-            state[SOFT_EXP]: wait_scalar(SOFT_ADD);
-            state[SOFT_ADD]: wait_scalar(SOFT_ADVANCE);
-            state[SOFT_ADVANCE]: begin
-                denominator <= scalar_value;
-                if (at_stream_end) begin
-                    time_index <= 0;
-                    state <= state_bit(PROB_READ);
-                end else begin
-                    time_index <= time_index + 1'b1;
-                    state <= state_bit(SOFT_READ);
-                end
-            end
-            state[PROB_READ]: state <= state_bit(PROB_DIVIDE);
-            state[PROB_DIVIDE]: wait_scalar(PROB_STORE);
-            state[PROB_STORE]: begin
-                if (!at_stream_end) begin
-                    time_index <= time_index + 1'b1;
-                    state <= state_bit(PROB_READ);
-                end else if (stream != final_stream) begin
-                    stream <= stream + 1'b1;
-                    time_index <= 0;
-                    denominator <= 0;
-                    state <= state_bit(SOFT_READ);
-                end else state <= state_bit(VALUE_START);
-            end
+            state[SOFTMAX]: if (soft_done) state <= state_bit(VALUE_START);
             state[VALUE_START]: begin_pass(1);
-            state[SCALAR_WAIT]: if (scalar_complete) state <= continuation;
             state[VALUE_PROB_READ]: state <= state_bit(VALUE_PROB_SAVE);
             state[VALUE_PROB_SAVE]: begin
                 probabilities[stream] <= source_score;

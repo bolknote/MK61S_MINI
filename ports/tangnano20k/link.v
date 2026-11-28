@@ -30,6 +30,7 @@ module tang_link_control #(
     input wire [7:0] model_status,
     input wire [15:0] model_first_prediction,
     input wire [31:0] model_result, model_checksum, model_cycles,
+    input wire [127:0] model_profile,
     input wire [PREFILL_LANES*32-1:0] model_checksums
 );
     localparam SEEK = 0, SYNC = 1, HEADER = 2, PAYLOAD = 3, CHECKSUM = 4,
@@ -38,7 +39,8 @@ module tang_link_control #(
         WAIT_MODEL = 15, RESET_MODEL = 16, CHECK_RANGE_HIGH = 17, CHECK_RANGE_DONE = 18,
         DISPATCH = 19, PREPARE_REPLY = 20, PREPARE_BYTE = 21, WAIT_SEEK = 22, SCHEDULE_START = 23, SCHEDULE_WAIT = 24, REPLY_END = 25, REPLY_FETCH = 26, REPLY_SELECT = 27;
     localparam [7:0] OK = 0, BAD_CRC = 1, BAD_RANGE = 2, BAD_COMMAND = 3;
-    localparam [7:0] FORWARD = 6, RESET = 7, PREFILL = 8, SEEK_CONTEXT = 9, FEATURES = 10, VERIFY = 11;
+    localparam [7:0] FORWARD = 6, RESET = 7, PREFILL = 8, SEEK_CONTEXT = 9, FEATURES = 10, VERIFY = 11,
+        PROFILE = 12;
     (* fsm_encoding = "one-hot" *) reg [4:0] state;
     reg selected_pico;
     reg [3:0] header_index;
@@ -76,6 +78,7 @@ module tang_link_control #(
     end
     reg [23:0] write_end, range_end;
     reg draft_shape, selected_pair;
+    reg profile_shape;
     wire schedule_done, schedule_pair;
     reg write_shape, read_shape, range_shape, dot_shape, empty_payload, forward_shape, prefill_shape, seek_shape;
     localparam NO_BYTE_LIMIT = CLOCK_HZ / 10;
@@ -185,6 +188,11 @@ module tang_link_control #(
                 5: begin result0 <= BUILD_ID; result1 <= CLOCK_HZ; result2 <= 8388608; end
                 FEATURES: begin result0 <= 32'h314b544d; result1 <= PREFILL_LANES; result2 <= address == 1 && PREFILL_LANES >= 2 ? 32'h118 : 24; end
                 SEEK_CONTEXT: result0 <= {16'b0,model_result[31:16]};
+                PROFILE: begin
+                    result0 <= address[0] ? model_profile[127:96] : model_profile[31:0];
+                    result1 <= address[0] ? model_cycles : model_profile[63:32];
+                    result2 <= address[0] ? 32'b0 : model_profile[95:64];
+                end
                 FORWARD, PREFILL, VERIFY: begin
                     result0 <= model_result; result1 <= model_checksum; result2 <= model_cycles;
                 end
@@ -282,6 +290,7 @@ module tang_link_control #(
                     prefill_shape <= length >= 2 && length <= PREFILL_LANES*2 &&
                                      !length[0] && address[31:1] == 0;
                     seek_shape <= !length && address <= 1024;
+                    profile_shape <= !length && address[31:1] == 0;
                     draft_shape <= length == 12 && address[31:10] == 0 && address[4:0] <= 24 &&
                                    address[9:5] <= 24 && payload_first[1][31:8] == 0 &&
                                    payload_first[2][15:0] != 0 && payload_first[2][31:16] != 0;
@@ -306,6 +315,8 @@ module tang_link_control #(
                             state <= SCHEDULE_START; else respond(BAD_RANGE);
                         SEEK_CONTEXT: if (seek_shape) state <= RESET_MODEL; else respond(BAD_RANGE);
                         FEATURES: if (empty_payload && MODEL_ENABLED) respond(OK); else respond(BAD_COMMAND);
+                        PROFILE: if (MODEL_ENABLED) respond(profile_shape ? OK : BAD_RANGE);
+                                 else respond(BAD_COMMAND);
                         default: respond(BAD_COMMAND);
                     endcase
                 end

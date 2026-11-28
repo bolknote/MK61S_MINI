@@ -70,6 +70,7 @@ module tang_top #(
     wire [14:0] diagnostic_result;
     wire model_start, model_reset, model_output, model_busy, model_done, model_req, model_wr, model_burst, model_dot;
     wire [31:0] model_result, model_checksum, model_cycles, model_data, model_weights;
+    wire [127:0] model_profile;
     wire [PREFILL_LANES*64-1:0] model_activations;
     wire [PREFILL_LANES*32-1:0] model_checksums;
     wire [20:0] model_addr;
@@ -104,7 +105,8 @@ module tang_top #(
         .model_allowed(model_allowed), .model_allowed_second(model_allowed_second),
         .model_verify_pair(model_verify_pair), .model_first_prediction(model_first_prediction), .model_seek(model_seek),
         .model_done(model_done), .model_status(model_status), .model_result(model_result),
-        .model_checksum(model_checksum), .model_checksums(model_checksums), .model_cycles(model_cycles)
+        .model_checksum(model_checksum), .model_checksums(model_checksums), .model_cycles(model_cycles),
+        .model_profile(model_profile)
     );
 `ifdef TANG_MODEL
     tang_model #(.PREFILL_LANES(PREFILL_LANES)) model (
@@ -112,6 +114,7 @@ module tang_top #(
         .tokens(model_tokens), .token_count(model_count), .output_logits(model_output), .verify_pair(model_verify_pair), .busy(model_busy), .done(model_done),
         .allowed_count(model_allowed), .allowed_second(model_allowed_second), .seek_position(model_seek),
         .status(model_status), .outcome(model_result), .checksum(model_checksum), .cycles(model_cycles),
+        .profile(model_profile),
         .position_checksums(model_checksums), .first_prediction(model_first_prediction),
         .memory_request(model_req), .memory_write(model_wr), .memory_burst(model_burst),
         .memory_read_extra(model_read_extra),
@@ -131,6 +134,7 @@ module tang_top #(
     assign model_checksum = 0;
     assign model_checksums = 0;
     assign model_cycles = 0;
+    assign model_profile = 0;
     assign model_req = 0;
     assign model_wr = 0;
     assign model_burst = 0;

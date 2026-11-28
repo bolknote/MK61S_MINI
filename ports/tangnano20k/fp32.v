@@ -8,14 +8,18 @@ module tang_fp32 (
     output reg [31:0] result,
     // The attention sequencer can use the adder while the scalar unit
     // multiplies the next pair. It drains these additions before using ADD.
-    input wire add_start,
+    input wire add_start, add_subtract,
     input wire [31:0] add_a, add_b,
     output wire add_complete,
     output wire [31:0] add_value,
     input wire mul_start,
     input wire [31:0] mul_a, mul_b,
     output wire mul_complete,
-    output wire [31:0] mul_value
+    output wire [31:0] mul_value,
+    input wire exp_start,
+    input wire [31:0] exp_input,
+    output wire exp_complete,
+    output wire [31:0] exp_value
 );
     localparam ADD=0, SUB=1, MUL=2, DIV=3, SQRT=4, INTEGER=5, EXP=6;
     localparam IDLE=0, CONVERT=1, CALCULATE=2, WAIT_DIV=3, ROUND_PACK=4, RETURN=5, WAIT_EXP=6,
@@ -37,8 +41,7 @@ module tang_fp32 (
     wire [41:0] raw_mul;
     wire [40:0] raw_div;
     reg [41:0] unrounded;
-    wire [31:0] exp_value;
-    wire exp_complete, div_complete;
+    wire div_complete;
     // The raw significand has two integer bits and a guard and sticky bit.
     // Normalize before rounding; the common normal case needs no barrel shift.
     wire [41:0] scalar_raw = op == MUL ? raw_mul : unrounded;
@@ -74,7 +77,7 @@ module tang_fp32 (
     // Separate the sequencer's operand mux from the FP32 magnitude comparison.
     always @(posedge clk) begin
         adder_start <= resetn && (add_start || scalar_add);
-        adder_subtract <= scalar_add && operation == SUB;
+        adder_subtract <= add_start ? add_subtract : scalar_add && operation == SUB;
         adder_a <= add_start ? add_a : a;
         adder_b <= add_start ? add_b : b;
     end
@@ -89,9 +92,10 @@ module tang_fp32 (
         .clk(clk), .resetn(resetn), .start(step == CALCULATE && (op == DIV || op == SQRT)),
         .sqrt(op == SQRT), .a(rec_a), .b(rec_b), .complete(div_complete), .raw(raw_div)
     );
-    // Use the captured scalar operand before the exponential's range test.
-    // Attention scores can arrive from BRAM through the shared operand mux.
-    tang_exp32 exponential(clk, resetn, step == START_EXP, raw_a, exp_complete, exp_value);
+    // Softmax can run EXP concurrently with scalar normalization by division.
+    wire scalar_exp = step == START_EXP;
+    tang_exp32 exponential(clk, resetn, scalar_exp || exp_start,
+                           scalar_exp ? raw_a : exp_input, exp_complete, exp_value);
 
     wire scalar_decoded = step == CONVERT_SUBNORMAL ||
                           (step == CONVERT && !subnormal_a && !subnormal_b);

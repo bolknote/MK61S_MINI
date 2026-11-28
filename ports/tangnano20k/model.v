@@ -17,6 +17,7 @@ module tang_model #(
     output wire [PREFILL_LANES*32-1:0] position_checksums,
     output reg [15:0] first_prediction,
     output reg [31:0] cycles,
+    output wire [127:0] profile,
     output wire memory_request, memory_write,
     output wire memory_burst,
     output wire [4:0] memory_read_extra,
@@ -159,6 +160,8 @@ module tang_model #(
     wire [31:0] fp_value, tile_result;
     wire [20:0] tile_address;
     wire tile_scalar, tile_mul, tile_add, mul_complete, add_complete;
+    wire tile_subtract, tile_exp, exp_complete, tile_softmax, tile_wait_memory;
+    wire [31:0] exp_input, exp_value;
     wire [2:0] tile_operation;
     wire [31:0] tile_a, tile_b, mul_a, mul_b, add_a, add_b, mul_value, add_value;
     wire [6:0] tile_index = {lane != tile_first_lane,head[0],i[4:0]};
@@ -169,12 +172,15 @@ module tang_model #(
         .first_position(tile_first_position), .pair(tile_pair),
         .query_write(state[ATT_TILE_COPY]), .query_index(tile_index), .query_data(vector_word),
         .result_read(state[ATT_OUT_READ]), .result_index(tile_index), .result(tile_result), .done(tile_done),
+        .profile_softmax(tile_softmax), .profile_wait_memory(tile_wait_memory),
         .memory_request(tile_request), .memory_burst(tile_burst), .memory_address(tile_address),
         .memory_complete(memory_complete), .memory_data(memory_result),
         .scalar_start(tile_scalar), .scalar_operation(tile_operation), .scalar_a(tile_a), .scalar_b(tile_b),
         .scalar_complete(fp_complete), .scalar_value(fp_value),
+        .exp_start(tile_exp), .exp_input(exp_input), .exp_complete(exp_complete), .exp_value(exp_value),
         .mul_start(tile_mul), .mul_a(mul_a), .mul_b(mul_b), .mul_complete(mul_complete), .mul_value(mul_value),
-        .add_start(tile_add), .add_a(add_a), .add_b(add_b), .add_complete(add_complete), .add_value(add_value)
+        .add_start(tile_add), .add_subtract(tile_subtract), .add_a(add_a), .add_b(add_b),
+        .add_complete(add_complete), .add_value(add_value)
     );
 
     wire begin_matrix_scale = state[MATRIX_STREAM] && !matrix_reading && matrix_dots_done;
@@ -215,12 +221,14 @@ module tang_model #(
                  .operation(tile_scalar ? tile_operation : fp_operation),
                  .a(tile_scalar ? tile_a : fp_a), .b(tile_scalar ? tile_b : fp_b),
                  .complete(fp_complete), .result(fp_value),
-                 .add_start(tile_add || scale_add), .add_a(matrix_scaling ? scale_add_a : add_a),
+                 .add_start(tile_add || scale_add), .add_subtract(tile_subtract),
+                 .add_a(matrix_scaling ? scale_add_a : add_a),
                  .add_b(matrix_scaling ? scale_add_b : add_b),
                  .add_complete(add_complete), .add_value(add_value),
                  .mul_start(tile_mul || scale_mul), .mul_a(matrix_scaling ? scale_mul_a : mul_a),
                  .mul_b(matrix_scaling ? scale_mul_b : mul_b),
-                 .mul_complete(mul_complete), .mul_value(mul_value));
+                 .mul_complete(mul_complete), .mul_value(mul_value),
+                 .exp_start(tile_exp), .exp_input(exp_input), .exp_complete(exp_complete), .exp_value(exp_value));
 
     assign busy = !state[IDLE];
     assign outcome = {5'b0,next_position,best_token};
@@ -239,6 +247,26 @@ module tang_model #(
     wire matrix_read_word = matrix_reading && memory_complete;
     wire launch_dot = matrix_read_word && !matrix_scale_next;
     wire hash_start = state[MATRIX_ADVANCE] && last_group && !matrix_nonfinite;
+
+    // Count complete matrix/attention instructions, including their setup.
+    // Softmax and SDRAM stalls are subsets of the instruction counters.
+    wire clear_profile = !resetn || (state[IDLE] && start && !rewind);
+    reg in_matrix, in_attention;
+    always @(posedge clk) begin
+        if (clear_profile || state[ADVANCE_INSTRUCTION] || state[FINISH]) begin
+            in_matrix <= 0;
+            in_attention <= 0;
+        end else if (state[EXECUTE]) begin
+            in_matrix <= opcode == 3 || opcode == 9;
+            in_attention <= opcode == 6;
+        end
+    end
+    wire memory_stall = (!memory_complete && (state[READ_EXT] || state[WRITE_EXT] ||
+                          (state[MATRIX_STREAM] && matrix_reading))) || tile_wait_memory;
+    tang_cycle_counter matrix_cycles(clk, clear_profile, in_matrix, profile[31:0]);
+    tang_cycle_counter attention_cycles(clk, clear_profile, in_attention, profile[63:32]);
+    tang_cycle_counter softmax_cycles(clk, clear_profile, tile_softmax, profile[95:64]);
+    tang_cycle_counter sdram_cycles(clk, clear_profile, memory_stall, profile[127:96]);
 
     // These flags are consumed after the current element's RAM or FP stage.
     always @(posedge clk) begin
@@ -738,6 +766,28 @@ module tang_model #(
                 state[SILU_STORE]: put_ram(destination+i,fp_value,ADD_NEXT);
                 default: finish(4);
             endcase
+        end
+    end
+endmodule
+
+// Retire the high half one clock after a carry. PROFILE is read only after
+// the inference reply, by which point both halves have settled.
+module tang_cycle_counter (
+    input wire clk, clear, count,
+    output wire [31:0] cycles
+);
+    reg [15:0] low, high;
+    reg carry;
+    assign cycles = {high,low};
+    always @(posedge clk) begin
+        if (clear) begin
+            low <= 0;
+            high <= 0;
+            carry <= 0;
+        end else begin
+            if (count) low <= low + 1'b1;
+            if (carry) high <= high + 1'b1;
+            carry <= count && (&low);
         end
     end
 endmodule

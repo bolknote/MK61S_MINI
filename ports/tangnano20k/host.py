@@ -20,6 +20,7 @@ SDRAM_BYTES = 8 * 1024 * 1024
 CONTEXT = 1024
 MAX_PREFILL_LANES = 6
 PUT, GET, CRC, DOT, ID, FORWARD, RESET, PREFILL = range(1, 9)
+PROFILE = 12
 HEADER = struct.Struct("<BBHI")
 
 
@@ -89,6 +90,15 @@ class Link:
         outcome, last_checksum, cycles, *prefix_checksums = self.call(
             PREFILL, int(output_logits), struct.pack(f"<{count}H", *tokens), timeout=10, reply_words=count+2)
         return outcome, (*prefix_checksums, last_checksum), cycles
+
+    def profile(self):
+        """Read fabric-clock counters for the most recent inference command."""
+        matrix, attention, softmax = self.call(PROFILE)
+        sdram_wait, total, _ = self.call(PROFILE, 1)
+        if softmax > attention or matrix + attention > total or sdram_wait > total:
+            raise ValueError("Inconsistent Tang cycle counters")
+        return dict(total=total, matrix=matrix, attention=attention,
+                    softmax=softmax, sdram_wait=sdram_wait)
 
     def write(self, addr, contents):
         if addr & 3 or len(contents) & 3 or addr + len(contents) > SDRAM_BYTES:
@@ -192,6 +202,7 @@ def main():
     parser.add_argument("--port", required=True)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("self-test")
+    commands.add_parser("profile", help="Read cycle counters from the last inference")
     upload = commands.add_parser("load")
     upload.add_argument("image", type=Path)
     inference = commands.add_parser("run", help="Decode from a sequence of token IDs")
@@ -205,6 +216,8 @@ def main():
     with connect(args.port) as link:
         if args.command == "self-test":
             print(json.dumps(smoke_test(link), indent=2))
+        elif args.command == "profile":
+            print(json.dumps(link.profile(), indent=2))
         elif args.command == "load":
             contents = args.image.read_bytes()
             start = time.perf_counter()

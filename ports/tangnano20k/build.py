@@ -40,7 +40,8 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
         rtl += [source / file for file in (
             "HardFloat_primitives.v", "HardFloat_rawFN.v", "RISCV/HardFloat_specialize.v",
             "isSigNaNRecFN.v", "mulRecFN.v")]
-        rtl += [HERE / file for file in ("fp_add.v", "fp_divsqrt.v", "fp32.v", "exp32.v", "attention.v", "matrix_scale.v", "model.v")]
+        rtl += [HERE / file for file in ("fp_add.v", "fp_divsqrt.v", "fp32.v", "exp32.v", "softmax.v",
+                                         "attention.v", "matrix_scale.v", "model.v")]
         with localcontext() as context:
             context.prec = 90
             table = [round(Decimal(2) ** (Decimal(i) / 64) * (1 << 55)) for i in range(64)]
@@ -77,13 +78,13 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
         "--freq", str(clock), "--report", "timing.json", "--detailed-timing-report"]
     if timing_108:
         routing += ["--threads", "2", "--placer-heap-no-ctrl-set",
-                    "--placer-heap-cell-placement-timeout", "18000", "--placer-heap-beta", "0.84", "--placer-heap-timingweight", "24"]
+                    "--placer-heap-cell-placement-timeout", "40000", "--placer-heap-beta", "0.84", "--placer-heap-timingweight", "24"]
     elif batched_54:
         routing += ["--threads", "2", "--placer-heap-no-ctrl-set",
                     "--placer-heap-cell-placement-timeout", "500"]
     if seed is None and prefill_lanes == 6:
         if timing_108:
-            seed = 9
+            seed = 3
         elif batched_54:
             seed = 7 if dsp_sdram_divider == 4 else 3
         else:
