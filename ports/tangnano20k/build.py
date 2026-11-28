@@ -64,12 +64,20 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
                   and dsp_clock == 54 * dsp_sdram_divider)
     timing_108 = batched_54 and clock == 108 and dsp_clock == 216
     lut_mapping = "-nowidelut " if batched_54 else ""
+    synthesis = f'synth_gowin {lut_mapping}-family gw2a -top tang_top'
+    if hardfloat is not None and prefill_lanes == 6:
+        # Short carry chains consume too many packing sites with two FP32
+        # lanes. Keep the hard carries in the fast Q4 DSP clock domain.
+        synthesis = (f'{synthesis} -run begin:map_gates; '
+                     'select -set small_alu t:$alu r:Y_WIDTH<=10 %i a:src=*dot_cdc.v* %d; '
+                     'techmap -map +/techmap.v @small_alu; '
+                     f'{synthesis} -run map_gates:')
     run("yosys", ["-Q", "-T", "-p", f'read_verilog -sv {flags} {sources}; chparam -set CLOCK_HZ {clock*1000000} '
         f'-set SDR_PHASE "{phase:04b}" -set SDRAM_DIVIDER {divider} '
         f'-set PREFILL_LANES {prefill_lanes} -set DSP_CLOCK_HZ {(dsp_clock or 0)*1000000} '
         f'-set SDRAM_FROM_DSP {int(sdram_from_dsp)} -set DSP_SDRAM_DIVIDER {dsp_sdram_divider} tang_top; '
         'setattr -mod -set keep_hierarchy 1 tang_exp32 tang_fp_add tang_fp_divsqrt tang_attention tang_link_control tang_model tang_sdram_cdc; '
-        f'synth_gowin {lut_mapping}-family gw2a -top tang_top; '
+        f'{synthesis}; '
         'setattr -mod -unset keep_hierarchy; setattr -unset keep_hierarchy; '
         'flatten; clean; write_json tang.json'], "synth.log")
     shutil.copyfile(HERE / "tang.cst", output / "tang.cst")
@@ -77,14 +85,14 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
         "GW2AR-LV18QN88C8/I7", "--vopt", "family=GW2A-18C", "--vopt", "cst=tang.cst",
         "--freq", str(clock), "--report", "timing.json", "--detailed-timing-report"]
     if timing_108:
-        routing += ["--threads", "2", "--placer-heap-no-ctrl-set",
-                    "--placer-heap-cell-placement-timeout", "40000", "--placer-heap-beta", "0.84", "--placer-heap-timingweight", "24"]
+        routing += ["--threads", "2", "--placer-heap-cell-placement-timeout", "40000",
+                    "--placer-heap-beta", "0.83", "--placer-heap-timingweight", "32"]
     elif batched_54:
         routing += ["--threads", "2", "--placer-heap-no-ctrl-set",
                     "--placer-heap-cell-placement-timeout", "500"]
     if seed is None and prefill_lanes == 6:
         if timing_108:
-            seed = 3
+            seed = 5
         elif batched_54:
             seed = 7 if dsp_sdram_divider == 4 else 3
         else:

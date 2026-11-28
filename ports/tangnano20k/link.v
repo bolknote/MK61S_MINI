@@ -153,6 +153,13 @@ module tang_link_control #(
         end
     endfunction
 
+    // A rejected sync byte abandons the packet. CRC initialization can
+    // therefore use the sync state directly, off the parser's error path.
+    always @(posedge clk) if (byte_ready) begin
+        if (state == SYNC) receive_crc <= 32'hffffffff;
+        else if (state == HEADER || state == PAYLOAD) receive_crc <= crc_byte(receive_crc, byte_in);
+    end
+
     wire [15:0] crc_halfword = state == CHECK_RANGE_HIGH ? range_high : memory_result[15:0];
     wire [31:0] range_crc = crc_byte(crc_byte(memory_crc, crc_halfword[7:0]), crc_halfword[15:8]);
     wire aligned_address = !address[1:0] && address < 32'h800000;
@@ -237,11 +244,9 @@ module tang_link_control #(
                     if (byte_in == 8'h5a) begin
                         state <= HEADER;
                         header_index <= 0;
-                        receive_crc <= 32'hffffffff;
                     end else if (byte_in != 8'ha5) state <= SEEK;
                 end
                 HEADER: if (byte_ready) begin
-                    receive_crc <= crc_byte(receive_crc, byte_in);
                     header_index <= header_index + 1'b1;
                     case (header_index)
                         0: command_code <= byte_in;
@@ -258,7 +263,6 @@ module tang_link_control #(
                     end
                 end
                 PAYLOAD: if (byte_ready) begin
-                    receive_crc <= crc_byte(receive_crc, byte_in);
                     if (payload_index < 12)
                         payload_first[payload_index[3:2]][8*payload_index[1:0] +: 8] <= byte_in;
                     if (last_payload_byte) state <= CHECKSUM;

@@ -35,7 +35,7 @@ module tang_softmax_self_test;
         .a(score), .b(div_denominator), .complete(div_complete), .result(div_value),
         .add_start(add_start), .add_subtract(subtract), .add_a(add_a), .add_b(add_b),
         .add_complete(add_complete), .add_value(add_value),
-        .mul_start(1'b0), .mul_a(32'b0), .mul_b(32'b0), .mul_complete(), .mul_value(),
+        .mul_start(1'b0), .mul_a(32'b0), .mul_b(32'b0), .mul_complete(), .mul_value(), .mul_registered_b(),
         .exp_start(exp_start), .exp_input(exp_input), .exp_complete(exp_complete), .exp_value(exp_value)
     );
 
@@ -49,7 +49,7 @@ module tang_softmax_self_test;
         .a(ref_a), .b(ref_b), .complete(ref_complete), .result(ref_result),
         .add_start(1'b0), .add_subtract(1'b0), .add_a(32'b0), .add_b(32'b0),
         .add_complete(), .add_value(),
-        .mul_start(1'b0), .mul_a(32'b0), .mul_b(32'b0), .mul_complete(), .mul_value(),
+        .mul_start(1'b0), .mul_a(32'b0), .mul_b(32'b0), .mul_complete(), .mul_value(), .mul_registered_b(),
         .exp_start(1'b0), .exp_input(32'b0), .exp_complete(), .exp_value()
     );
     task scalar;

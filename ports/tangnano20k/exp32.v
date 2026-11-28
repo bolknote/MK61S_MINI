@@ -17,7 +17,7 @@ module tang_exp32 (
     reg sign;
     reg [23:0] input_significand;
     reg [5:0] input_shift;
-    reg shift_right, tiny_input;
+    reg tiny_input;
     reg [63:0] magnitude;
     reg signed [14:0] bin;
     reg [14:0] positive_bin;
@@ -56,8 +56,11 @@ module tang_exp32 (
     reg signed [9:0] power;
     reg [63:0] normalized;
     wire signed [10:0] biased = power + 11'sd127;
-    reg [63:0] shifted, discarded_mask;
-    reg [5:0] rounding_shift;
+    reg [33:0] rounding_input;
+    reg [25:0] shifted;
+    reg [4:0] rounding_shift;
+    wire [33:0] rounding_aligned;
+    tang_fp_shift_sticky #(.WIDTH(34)) round_shift(rounding_input, rounding_shift, rounding_aligned);
     reg [7:0] output_exponent;
     reg round_up, underflow, overflow;
     reg [24:0] rounded_significand;
@@ -101,20 +104,16 @@ module tang_exp32 (
                     stage <= RETURN;
                 end else begin
                     input_significand <= {1'b1,value[22:0]};
-                    // The magnitude is a 24-bit significand shifted by
-                    // exponent - 95. Inputs below that range truncate to zero.
-                    shift_right <= value[30:23] < 8'd95;
+                    // Place the significand at its highest possible exponent
+                    // (133) and shift down to the actual exponent.
                     tiny_input <= value[30:23] < 8'd72;
-                    input_shift <= value[30:23] < 8'd95 ?
-                                   6'd31 - value[28:23] : value[28:23] - 6'd31;
+                    input_shift <= 6'd5 - value[28:23]; // 133 - exponent, modulo 64
                     sign <= value[31];
                     stage <= INPUT_SHIFT;
                 end
             end
             INPUT_SHIFT: begin
-                magnitude <= tiny_input ? 64'b0 :
-                             shift_right ? {40'b0,input_significand >> input_shift} :
-                             {40'b0,input_significand} << input_shift;
+                magnitude <= tiny_input ? 64'b0 : {2'b0,input_significand,38'b0} >> input_shift;
                 stage <= BIN_OPERANDS;
             end
             BIN_OPERANDS: stage <= BIN_MUL;
@@ -163,23 +162,25 @@ module tang_exp32 (
                 stage <= PACK_PREPARE;
             end
             PACK_PREPARE: begin
-                rounding_shift <= biased <= 0 ? 6'd32 - biased[5:0] : 6'd31;
+                // Every result shifts by at least 31 bits. Keep their OR
+                // as a sticky bit before shifting subnormals any further.
+                rounding_input <= {normalized[63:31],|normalized[30:0]};
+                rounding_shift <= biased <= 0 ? 5'd1 - biased[4:0] : 5'd0;
                 output_exponent <= biased > 0 ? biased[7:0] - 1'b1 : 0;
                 underflow <= biased <= -11'sd31;
                 overflow <= biased >= 11'sd255;
                 stage <= PACK_SHIFT;
             end
             PACK_SHIFT: begin
-                shifted <= normalized >> rounding_shift;
-                discarded_mask <= ~(64'hffff_ffff_ffff_ffff << rounding_shift);
+                shifted <= rounding_aligned[25:0];
                 stage <= PACK_STICKY;
             end
             PACK_STICKY: begin
-                round_up <= shifted[0] && (shifted[1] || |(normalized & discarded_mask));
+                round_up <= shifted[1] && (shifted[2] || shifted[0]);
                 stage <= PACK_ROUND;
             end
             PACK_ROUND: begin
-                rounded_significand <= {1'b0,shifted[24:1]} + round_up;
+                rounded_significand <= {1'b0,shifted[25:2]} + round_up;
                 stage <= PACK;
             end
             PACK: begin

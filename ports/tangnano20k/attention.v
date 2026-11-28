@@ -1,6 +1,7 @@
 // Attention for one KV head and its two query heads, at one or two consecutive
-// query positions. Every accumulation follows the scalar implementation's
-// order. Scores, exponents and normalized probabilities share the same RAM.
+// query positions. The two heads have separate FP32 MACs fed by one KV read.
+// Each accumulation follows scalar order. Scores, exponents and normalized
+// probabilities share the same RAM.
 module tang_attention (
     input wire clk, resetn, start,
     input wire [20:0] key_base,
@@ -35,16 +36,18 @@ module tang_attention (
     output reg [31:0] mul_b,
     input wire mul_complete,
     input wire [31:0] mul_value,
+    input wire [32:0] mul_registered_b,
     output wire add_start, add_subtract,
     output wire [31:0] add_a, add_b,
     input wire add_complete,
     input wire [31:0] add_value
 );
     localparam IDLE=0, KEY_WAIT=1, KEY_DOT=2, KEY_DRAIN=3, SCORE_SCALE=4, SCORE_DRAIN=5, SOFTMAX=6,
-               VALUE_WAIT=15, VALUE_PROB_READ=16, VALUE_PROB_SAVE=17, VALUE_DOT=18, VALUE_DRAIN=19, PASS_START=20, VALUE_START=21;
+               VALUE_WAIT=15, VALUE_PROB_READ=16, VALUE_PROB_SAVE=17, VALUE_DOT=18, VALUE_DRAIN=19,
+               PASS_START=20, VALUE_START=21, KEY_GAP=22;
     localparam [31:0] INV_SQRT_32=32'h3e3504f3, NEG_MAX=32'hff7fffff;
 
-    localparam STATE_COUNT = VALUE_START + 1;
+    localparam STATE_COUNT = KEY_GAP + 1;
     reg [STATE_COUNT-1:0] state;
     function [STATE_COUNT-1:0] state_bit;
         input [4:0] index;
@@ -82,17 +85,17 @@ module tang_attention (
         second_key_limit <= tile_start[9:3] == second_position[9:3] ? second_position[2:0] : 3'd7;
     end
 
-    wire dot_pass = state[KEY_DOT] || state[KEY_DRAIN];
+    wire dot_pass = state[KEY_DOT] || state[KEY_GAP] || state[KEY_DRAIN];
     wire score_pass = state[SCORE_SCALE] || state[SCORE_DRAIN];
     wire value_pass = state[VALUE_DOT] || state[VALUE_PROB_READ] ||
                       state[VALUE_PROB_SAVE] || state[VALUE_DRAIN];
 
-    (* ram_style="block" *) reg [31:0] queries [0:127];
     (* ram_style="block" *) reg [31:0] kv_tile [0:511];
     (* ram_style="block" *) reg [31:0] scores [0:4095];
-    (* ram_style="block" *) reg [31:0] accumulators [0:127];
-    reg [31:0] source_score, accumulated;
-    assign result = accumulated;
+    reg [31:0] source_score;
+    wire [31:0] accumulated [0:1];
+    reg result_head;
+    assign result = accumulated[result_head];
     assign profile_softmax = state[SOFTMAX];
     assign profile_wait_memory = (state[KEY_WAIT] || state[VALUE_WAIT]) && !tile_ready;
     assign memory_request = loading;
@@ -106,22 +109,30 @@ module tang_attention (
     // RAM can read operands on masked positions as well. Only the DSP
     // launch needs the causal mask, so keep it off the RAM enable paths.
     wire first_add = key_operands ? coordinate == 0 : tile_position == 0;
-    wire [6:0] dot_index = {2'b0,key,stream};
-    wire [6:0] value_index = {stream,coordinate};
-    wire [6:0] issue_index = value_operands ? value_index : dot_index;
+    wire [5:0] dot_index = {2'b0,key,stream[1]};
+    wire [5:0] value_index = {stream[1],coordinate};
+    // The MAC lanes use the same bank address. Scale tags also carry the
+    // head bit because scaled scores are written to a single RAM.
+    wire [6:0] issue_index = scale_operands ? {dot_index,stream[0]} :
+                             {1'b0,(value_operands ? value_index : dot_index)};
     reg [6:0] product_index;
     reg product_first;
-    reg [31:0] query_operand, probability_operand;
+    wire [31:0] query_operand [0:1];
+    reg [31:0] probability_operand [0:1];
     reg value_operand, scale_operand;
+    reg scale_head, mul_start_odd;
     // The shared streaming multiplier has nine stages. The model's adder
     // has eight stages plus the input register in tang_fp32.
     reg [7:0] mul_tags [0:8];
-    reg [6:0] add_tags [0:8];
-    reg [6:0] add_index;
+    reg [5:0] add_tags [0:8];
+    reg [5:0] add_index;
     reg add_first, mac_add_start;
-    reg [31:0] mac_add_b;
+    reg [31:0] mac_add_b, mac_add_b_odd;
+    wire [31:0] mul_value_odd, add_value_odd;
+    wire add_complete_odd;
     wire read_accum = (dot_pass || value_pass) && mul_complete;
-    wire [6:0] read_accum_index = read_accum ? mul_tags[8][6:0] : scale_operands ? dot_index : result_index;
+    wire [5:0] read_accum_index = read_accum ? mul_tags[8][5:0] :
+                                  scale_operands ? dot_index : {result_index[6],result_index[4:0]};
     wire [11:0] scale_index = {mul_tags[8][1:0],tile_start[9:3],mul_tags[8][4:2]};
     wire [11:0] value_probability_index = {stream,tile_position};
     wire soft_read, soft_write, soft_done, soft_add;
@@ -144,11 +155,13 @@ module tang_attention (
     reg [1:0] commit_stream;
     reg [31:0] commit_value, commit_key;
     reg [31:0] maximum_key [0:3];
+    wire [31:0] previous_maximum = maximum_key[compare_stream];
+    reg high_greater, high_equal, low_greater;
 
     wire store_score = score_pass && mul_complete;
     wire [11:0] score_write_index = store_score ? scale_index : soft_write_index;
     assign add_start = mac_add_start || soft_add;
-    assign add_a = soft_add ? soft_add_a : add_first ? 32'b0 : accumulated;
+    assign add_a = soft_add ? soft_add_a : add_first ? 32'b0 : accumulated[0];
     assign add_b = soft_add ? soft_add_b : mac_add_b;
     assign scalar_operation = 3'd3; // FP32 divide
     assign scalar_a = source_score;
@@ -165,31 +178,58 @@ module tang_attention (
         .div_start(scalar_start), .div_denominator(scalar_b), .div_complete(scalar_complete), .div_value(scalar_value)
     );
 
+    tang_fp_attention_lane odd_head (
+        .clk(clk), .resetn(resetn), .mul_start(mul_start_odd),
+        .mul_a(value_operand ? probability_operand[1] : query_operand[1]),
+        .mul_registered_b(mul_registered_b), .mul_value(mul_value_odd),
+        .add_start(mac_add_start), .add_a(add_first ? 32'b0 : accumulated[1]), .add_b(mac_add_b_odd),
+        .add_complete(add_complete_odd), .add_value(add_value_odd)
+    );
+
+    genvar lane;
+    generate for (lane=0; lane<2; lane=lane+1) begin: head_ram
+        (* ram_style="block" *) reg [31:0] queries [0:63];
+        (* ram_style="block" *) reg [31:0] accumulators [0:63];
+        reg [31:0] query_word, accum_word;
+        wire write_accum = lane == 0 ? add_complete : add_complete_odd;
+        wire [31:0] written_accum = lane == 0 ? add_value : add_value_odd;
+        assign query_operand[lane] = query_word;
+        assign accumulated[lane] = accum_word;
+        always @(posedge clk) begin
+            if (query_write && query_index[5] == (lane == 1))
+                queries[{query_index[6],query_index[4:0]}] <= query_data;
+            if (key_operands) query_word <= queries[value_index];
+            if (read_accum || scale_operands || result_read)
+                accum_word <= accumulators[read_accum_index];
+            if ((dot_pass || value_pass) && write_accum)
+                accumulators[add_tags[8]] <= written_accum;
+        end
+    end endgenerate
+
     integer p;
     always @(posedge clk) begin
-        if (query_write) queries[query_index] <= query_data;
         if (loading && memory_complete) kv_tile[{load_bank,load_key,load_coordinate}] <= memory_data;
         if (score_read) source_score <= scores[score_read_index];
         if (store_score || soft_write)
             scores[score_write_index] <= store_score ? mul_value : soft_score;
 
-        if (read_accum || scale_operands || result_read)
-            accumulated <= accumulators[read_accum_index];
-        if ((dot_pass || value_pass) && add_complete)
-            accumulators[add_tags[8]] <= add_value;
-
+        if (result_read) result_head <= result_index[5];
         mul_start <= resetn && issue_product;
+        mul_start_odd <= resetn && issue_product && !scale_operands;
         if (issue_product) begin
             product_index <= issue_index;
             product_first <= first_add;
         end
-        if (key_operands)
-            query_operand <= queries[value_index];
-        if (value_operands)
-            probability_operand <= probabilities[stream];
+        if (value_operands) begin
+            probability_operand[0] <= probabilities[{stream[1],1'b0}];
+            probability_operand[1] <= probabilities[{stream[1],1'b1}];
+        end
         if (key_operands || value_operands)
             mul_b <= kv_tile[{read_bank,key,coordinate}];
-        if (scale_operands) mul_b <= INV_SQRT_32;
+        if (scale_operands) begin
+            mul_b <= INV_SQRT_32;
+            scale_head <= stream[0];
+        end
         value_operand <= value_operands;
         scale_operand <= scale_operands;
 
@@ -198,8 +238,9 @@ module tang_attention (
         mac_add_start <= resetn && read_accum;
         if (read_accum) begin
             add_first <= mul_tags[8][7];
-            add_index <= mul_tags[8][6:0];
+            add_index <= mul_tags[8][5:0];
             mac_add_b <= mul_value;
+            mac_add_b_odd <= mul_value_odd;
         end
         add_tags[0] <= add_index;
         // The MAC launch and operand are registered. Carry the same tag.
@@ -217,14 +258,13 @@ module tang_attention (
             commit_value <= compare_value;
             commit_key <= compare_key;
         end
+        high_greater <= compare_key[31:16] > previous_maximum[31:16];
+        high_equal <= compare_key[31:16] == previous_maximum[31:16];
+        low_greater <= compare_key[15:0] > previous_maximum[15:0];
     end
     genvar h;
     generate for (h=0; h<4; h=h+1) begin: reduce_max
-        reg high_greater, high_equal, low_greater;
         always @(posedge clk) begin
-            high_greater <= compare_key[31:16] > maximum_key[h][31:16];
-            high_equal <= compare_key[31:16] == maximum_key[h][31:16];
-            low_greater <= compare_key[15:0] > maximum_key[h][15:0];
             if (state[IDLE] && start) begin
                 maxima[h] <= NEG_MAX;
                 maximum_key[h] <= ordered(NEG_MAX);
@@ -238,7 +278,8 @@ module tang_attention (
 
     // On a scale issue, the RAM output itself is the first multiplier input.
     // Otherwise use the registered Q coordinate or normalized probability.
-    assign mul_a = scale_operand ? accumulated : value_operand ? probability_operand : query_operand;
+    assign mul_a = scale_operand ? accumulated[scale_head] :
+                   value_operand ? probability_operand[0] : query_operand[0];
 
     task load_tile;
         input [2:0] last_key;
@@ -304,16 +345,29 @@ module tang_attention (
                     load_tile(tile_start[9:3] == before_final_tile ? last_position[2:0] : 3'd7,!read_bank);
             end
             state[KEY_DOT]: begin
-                if (stream == final_stream) begin
+                if (stream[1] || !pair) begin
                     stream <= 0;
                     if (key == 7) begin
                         key <= 0;
                         if (coordinate == 31) begin
                             drain <= 0;
                             state <= state_bit(KEY_DRAIN);
-                        end else coordinate <= coordinate + 1'b1;
+                        end else begin
+                            coordinate <= coordinate + 1'b1;
+                            // With one position, only eight keys separate
+                            // updates to the same accumulator. Wait for the
+                            // adder's writeback before that key is read again.
+                            if (!pair) begin
+                                drain <= 0;
+                                state <= state_bit(KEY_GAP);
+                            end
+                        end
                     end else key <= key + 1'b1;
-                end else stream <= stream + 1'b1;
+                end else stream <= 2'd2;
+            end
+            state[KEY_GAP]: begin
+                drain <= drain + 1'b1;
+                if (drain == 2) state <= state_bit(KEY_DOT);
             end
             state[KEY_DRAIN]: begin
                 drain <= drain + 1'b1;
@@ -354,7 +408,7 @@ module tang_attention (
                 end
             end
             state[VALUE_DOT]: begin
-                if (stream == final_stream) begin
+                if (stream[1] || !pair) begin
                     stream <= 0;
                     if (coordinate != 31) coordinate <= coordinate + 1'b1;
                     else if (key == tile_last_key) begin
@@ -365,7 +419,7 @@ module tang_attention (
                         key <= key + 1'b1;
                         state <= state_bit(VALUE_PROB_READ);
                     end
-                end else stream <= stream + 1'b1;
+                end else stream <= 2'd2;
             end
             state[VALUE_DRAIN]: begin
                 drain <= drain + 1'b1;

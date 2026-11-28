@@ -12,8 +12,9 @@ module tang_fp_add (
     wire invalid = (na && a[22:0] != 0) || (nb && b[22:0] != 0) ||
                   (na && nb && a[31] != effective_b[31]);
     reg [7:0] valid;
-    reg [7:0] special;
-    reg [31:0] exceptional [0:7];
+    // NaNs are canonical here. For an infinity, only its sign has to
+    // travel alongside the normal datapath.
+    reg [6:0] nan, infinite, infinite_sign;
     reg [31:0] larger, smaller;
     reg [7:0] alignment, alignment_low;
     reg [26:0] large_significand [0:2];
@@ -21,13 +22,12 @@ module tang_fp_add (
     reg [7:0] exponent [0:4];
     reg [4:0] negative, opposite;
     reg [27:0] summed, sum_for_norm;
-    reg [4:0] leading;
+    reg [4:0] bounded_shift;
     reg [26:0] normalized;
     reg [8:0] normalized_exponent;
     reg result_sign;
     wire [4:0] zero_count;
     countLeadingZeros #(27,5) scan(summed[26:0], zero_count);
-    wire [4:0] bounded_shift = leading >= exponent[4] ? exponent[4]-1'b1 : leading;
     wire [7:0] final_exponent = normalized[26] ? normalized_exponent[7:0] : 8'b0;
     wire round_up = normalized[2] && (normalized[1] || normalized[0] || normalized[3]);
     assign complete = valid[7];
@@ -61,47 +61,42 @@ module tang_fp_add (
     integer i;
     always @(posedge clk) begin
         valid <= resetn ? {valid[6:0],start} : 0;
-        special <= {special[6:0],na||nb};
-        exceptional[0] <= invalid ? 32'h7fc00000 : na ? a : effective_b;
-        for (i=1; i<8; i=i+1) exceptional[i] <= exceptional[i-1];
-        if (start) begin
-            larger <= swap ? effective_b : a;
-            smaller <= swap ? a : effective_b;
-        end
-        if (valid[0]) begin
-            exponent[0] <= larger[30:23] == 0 ? 8'd1 : larger[30:23];
-            alignment <= (larger[30:23] == 0 ? 8'd1 : larger[30:23]) -
-                         (smaller[30:23] == 0 ? 8'd1 : smaller[30:23]);
-            large_significand[0] <= {larger[30:23] != 0,larger[22:0],3'b0};
-            small_significand[0] <= {smaller[30:23] != 0,smaller[22:0],3'b0};
-            negative[0] <= larger[31];
-            opposite[0] <= larger[31] != smaller[31];
-        end
+        nan <= {nan[5:0],invalid};
+        infinite <= {infinite[5:0],na||nb};
+        infinite_sign <= {infinite_sign[5:0],na ? a[31] : effective_b[31]};
+        // Only the output uses the valid enable. Intermediate registers
+        // can advance together and share physical register control sets.
+        larger <= swap ? effective_b : a;
+        smaller <= swap ? a : effective_b;
+        exponent[0] <= larger[30:23] == 0 ? 8'd1 : larger[30:23];
+        alignment <= (larger[30:23] == 0 ? 8'd1 : larger[30:23]) -
+                     (smaller[30:23] == 0 ? 8'd1 : smaller[30:23]);
+        large_significand[0] <= {larger[30:23] != 0,larger[22:0],3'b0};
+        small_significand[0] <= {smaller[30:23] != 0,smaller[22:0],3'b0};
+        negative[0] <= larger[31];
+        opposite[0] <= larger[31] != smaller[31];
         for (i=1;i<5;i=i+1) begin
             exponent[i] <= exponent[i-1]; negative[i] <= negative[i-1]; opposite[i] <= opposite[i-1];
         end
-        if (valid[1]) begin
-            large_significand[1] <= large_significand[0];
-            small_significand[1] <= shift_near(small_significand[0],alignment[2:0]);
-            alignment_low <= alignment;
-        end
-        if (valid[2]) begin
-            large_significand[2] <= large_significand[1];
-            small_significand[2] <= shift_far(small_significand[1],alignment_low[7:3]);
-        end
-        if (valid[3]) summed <= opposite[2] ?
-            {1'b0,large_significand[2]}-{1'b0,small_significand[2]} :
-            {1'b0,large_significand[2]}+{1'b0,small_significand[2]};
-        if (valid[4]) begin sum_for_norm <= summed; leading <= zero_count; end
-        if (valid[5]) begin
-            normalized <= sum_for_norm[27] ? {sum_for_norm[27:2],|sum_for_norm[1:0]} :
-                                             sum_for_norm[26:0] << bounded_shift;
-            normalized_exponent <= sum_for_norm[27] ? {1'b0,exponent[4]}+1'b1 :
-                                                                      {1'b0,exponent[4]}-bounded_shift;
-            result_sign <= negative[4] && (sum_for_norm != 0 || !opposite[4]);
-        end
+        large_significand[1] <= large_significand[0];
+        small_significand[1] <= shift_near(small_significand[0],alignment[2:0]);
+        alignment_low <= alignment;
+        large_significand[2] <= large_significand[1];
+        small_significand[2] <= shift_far(small_significand[1],alignment_low[7:3]);
+        summed <= {1'b0,large_significand[2]} +
+            ({1'b0,small_significand[2]} ^ {28{opposite[2]}}) + {27'b0,opposite[2]};
+        sum_for_norm <= summed;
+        // Clamp during the leading-zero scan, before the normalization
+        // shifter. exponent[3] is aligned with the freshly summed value.
+        bounded_shift <= {3'b0,zero_count} >= exponent[3] ? exponent[3][4:0]-5'd1 : zero_count;
+        normalized <= sum_for_norm[27] ? {sum_for_norm[27:2],|sum_for_norm[1:0]} :
+                                         sum_for_norm[26:0] << bounded_shift;
+        normalized_exponent <= sum_for_norm[27] ? {1'b0,exponent[4]}+1'b1 :
+                                                                  {1'b0,exponent[4]}-bounded_shift;
+        result_sign <= negative[4] && (sum_for_norm != 0 || !opposite[4]);
         if (valid[6]) begin
-            if (special[6]) result <= exceptional[6];
+            if (nan[6]) result <= 32'h7fc00000;
+            else if (infinite[6]) result <= {infinite_sign[6],31'h7f800000};
             else if (normalized_exponent == 255) result <= {result_sign,8'hff,23'b0};
             else result <= {result_sign,final_exponent,normalized[25:3]}+round_up;
         end

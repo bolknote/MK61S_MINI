@@ -16,6 +16,7 @@ module tang_fp32 (
     input wire [31:0] mul_a, mul_b,
     output wire mul_complete,
     output wire [31:0] mul_value,
+    output wire [32:0] mul_registered_b,
     input wire exp_start,
     input wire [31:0] exp_input,
     output wire exp_complete,
@@ -28,16 +29,12 @@ module tang_fp32 (
     reg [4:0] step;
     reg [2:0] op;
     reg [31:0] raw_a, raw_b;
-    reg [32:0] rec_a, rec_b;
+    wire [32:0] rec_a, rec_b;
     wire subnormal_a = raw_a[30:23] == 0 && raw_a[22:0] != 0;
     wire subnormal_b = raw_b[30:23] == 0 && raw_b[22:0] != 0;
-    wire [4:0] zeros_a, zeros_b;
-    reg [4:0] normalize_a, normalize_b;
-    wire [32:0] decoded_a, decoded_b;
-    wire stream_decoded;
-    wire [32:0] stream_a, stream_b;
-    wire [32:0] operand_a = stream_decoded ? stream_a : decoded_a;
-    wire [32:0] operand_b = stream_decoded ? stream_b : decoded_b;
+    wire stream_scan, stream_decode;
+    wire scalar_scan = step == CONVERT && (subnormal_a || subnormal_b);
+    wire scalar_decode = step == CONVERT_SUBNORMAL || (step == CONVERT && !scalar_scan);
     wire [41:0] raw_mul;
     wire [40:0] raw_div;
     reg [41:0] unrounded;
@@ -52,8 +49,10 @@ module tang_fp32 (
     tang_fp_pack_exponent pack_exponent(scalar_raw[36:27], normalize, rounds_to_zero,
         overflows, stays_normal, biased_byte, subnormal_shift);
     wire [25:0] significand = unrounded[26] ? {unrounded[26:2],|unrounded[1:0]} : unrounded[25:0];
-    reg [25:0] denorm_sig, denorm_aligned, discard_mask;
+    reg [25:0] denorm_sig, denorm_aligned;
     reg [4:0] denorm_shift;
+    wire [25:0] shifted_denorm;
+    tang_fp_shift_sticky shift_denorm(denorm_sig, denorm_shift, shifted_denorm);
     reg [30:0] rounded_bits;
     reg round_up;
     reg round_nan, round_infinite, round_zero, round_normal;
@@ -67,10 +66,10 @@ module tang_fp32 (
     countLeadingZeros #(17,5) scan_integer(int_magnitude, leading);
     assign complete = step == RETURN;
 
-    countLeadingZeros #(23,5) scan_a(raw_a[22:0],zeros_a);
-    countLeadingZeros #(23,5) scan_b(raw_b[22:0],zeros_b);
-    tang_fp_recode recode_a(raw_a, normalize_a, decoded_a);
-    tang_fp_recode recode_b(raw_b, normalize_b, decoded_b);
+    tang_fp_operand operand_a(clk, mul_start, stream_scan, stream_decode, mul_a,
+        scalar_scan, scalar_decode, raw_a, rec_a);
+    tang_fp_operand operand_b(clk, mul_start, stream_scan, stream_decode, mul_b,
+        scalar_scan, scalar_decode, raw_b, rec_b);
     wire scalar_add = start && step == IDLE && (operation == ADD || operation == SUB);
     reg adder_start, adder_subtract;
     reg [31:0] adder_a, adder_b;
@@ -85,8 +84,8 @@ module tang_fp32 (
                       adder_a, adder_b, add_complete, add_value);
     // The scalar and stream paths share the DSP. The sequencer drains the
     // stream before starting another scalar operation.
-    tang_fp_mul_stream stream(clk, resetn, mul_start, mul_a, mul_b,
-        stream_decoded, stream_a, stream_b, raw_mul, mul_complete, mul_value);
+    tang_fp_mul_stream stream(clk, resetn, mul_start, stream_scan, stream_decode,
+        raw_mul, mul_complete, mul_value);
     tang_fp_raw_multiply multiplier(clk, rec_a, rec_b, raw_mul);
     tang_fp_divsqrt divider(
         .clk(clk), .resetn(resetn), .start(step == CALCULATE && (op == DIV || op == SQRT)),
@@ -97,14 +96,7 @@ module tang_fp32 (
     tang_exp32 exponential(clk, resetn, scalar_exp || exp_start,
                            scalar_exp ? raw_a : exp_input, exp_complete, exp_value);
 
-    wire scalar_decoded = step == CONVERT_SUBNORMAL ||
-                          (step == CONVERT && !subnormal_a && !subnormal_b);
-    always @(posedge clk) begin
-        if (stream_decoded || scalar_decoded) begin
-            rec_a <= operand_a;
-            rec_b <= operand_b;
-        end
-    end
+    assign mul_registered_b = rec_b;
 
     always @(posedge clk) begin
         if (!resetn) step <= IDLE;
@@ -127,11 +119,7 @@ module tang_fp32 (
                 step <= RETURN;
             end
             CONVERT, CONVERT_SUBNORMAL: begin
-                if (step == CONVERT && (subnormal_a || subnormal_b)) begin
-                    normalize_a <= zeros_a;
-                    normalize_b <= zeros_b;
-                    step <= CONVERT_SUBNORMAL;
-                end else step <= CALCULATE;
+                step <= scalar_scan ? CONVERT_SUBNORMAL : CALCULATE;
             end
             CALCULATE: begin
                 if (op == DIV || op == SQRT) step <= WAIT_DIV;
@@ -168,14 +156,12 @@ module tang_fp32 (
                 end
             end
             ROUND_SHIFT: begin
-                denorm_aligned <= denorm_sig >> denorm_shift;
-                discard_mask <= ~(26'h3ffffff << denorm_shift);
+                denorm_aligned <= shifted_denorm;
                 step <= ROUND_SUBNORMAL;
             end
             ROUND_SUBNORMAL: begin
                 rounded_bits <= {8'b0,denorm_aligned[24:2]};
-                round_up <= denorm_aligned[1] &&
-                    (denorm_aligned[2] || denorm_aligned[0] || |(denorm_sig & discard_mask));
+                round_up <= denorm_aligned[1] && (denorm_aligned[2] || denorm_aligned[0]);
                 step <= ROUND_PACK;
             end
             ROUND_PACK: begin
@@ -267,28 +253,74 @@ module tang_fp_recode (
     assign recoded = {value[31],exponent,fraction};
 endmodule
 
+// Scalar and streaming work never need operand conversion at the same time.
+// Both use the same leading-zero scan and significand shifter.
+module tang_fp_operand (
+    input wire clk, stream_start, stream_scan, stream_decode,
+    input wire [31:0] stream_input,
+    input wire scalar_scan, scalar_decode,
+    input wire [31:0] scalar_input,
+    output reg [32:0] registered
+);
+    reg [31:0] captured, stream_value;
+    reg [4:0] leading_zeros;
+    wire [4:0] zeros;
+    wire [32:0] recoded;
+    countLeadingZeros #(23,5) scan(stream_scan ? captured[22:0] : scalar_input[22:0], zeros);
+    tang_fp_recode recode(stream_decode ? stream_value : scalar_input, leading_zeros, recoded);
+
+    always @(posedge clk) begin
+        if (stream_start) captured <= stream_input;
+        if (stream_scan) stream_value <= captured;
+        if (stream_scan || scalar_scan) leading_zeros <= zeros;
+        if (stream_decode || scalar_decode) registered <= recoded;
+    end
+endmodule
+
+// Match tang_fp32's streaming latencies so both heads can share MAC tags.
+module tang_fp_attention_lane (
+    input wire clk, resetn, mul_start,
+    input wire [31:0] mul_a,
+    input wire [32:0] mul_registered_b,
+    output wire [31:0] mul_value,
+    input wire add_start,
+    input wire [31:0] add_a, add_b,
+    output wire add_complete,
+    output wire [31:0] add_value
+);
+    wire stream_scan, stream_decode;
+    wire [32:0] rec_a;
+    wire [41:0] raw_mul;
+    reg adder_start;
+    reg [31:0] adder_a, adder_b;
+
+    tang_fp_operand operand_a(clk, mul_start, stream_scan, stream_decode, mul_a, 1'b0, 1'b0, 32'b0, rec_a);
+    tang_fp_mul_stream stream(clk, resetn, mul_start, stream_scan, stream_decode, raw_mul, , mul_value);
+    tang_fp_raw_multiply multiplier(clk, rec_a, mul_registered_b, raw_mul);
+    tang_fp_add adder(clk, resetn, adder_start, 1'b0, adder_a, adder_b,
+        add_complete, add_value);
+
+    always @(posedge clk) begin
+        adder_start <= resetn && add_start;
+        adder_a <= add_a;
+        adder_b <= add_b;
+    end
+endmodule
+
 // Accept one IEEE binary32 pair per cycle. The product is rounded before it
 // reaches the attention adder, including when the product is subnormal.
 module tang_fp_mul_stream (
     input wire clk, resetn, start,
-    input wire [31:0] a, b,
-    output wire operands_ready,
-    output wire [32:0] decoded_a, decoded_b,
-    // The shared multiplier latches these operands on operands_ready and
+    output wire scan_operands, decode_operands,
+    // The shared multiplier latches operands on decode_operands and
     // registers the raw product two clock edges later.
     input wire [41:0] unrounded,
     output wire complete,
     output reg [31:0] result
 );
     reg [8:0] valid;
-    reg [31:0] captured_a, captured_b, raw_a, raw_b;
-    wire [4:0] zeros_a, zeros_b;
-    reg [4:0] normalize_a, normalize_b;
-    countLeadingZeros #(23,5) scan_a(captured_a[22:0],zeros_a);
-    countLeadingZeros #(23,5) scan_b(captured_b[22:0],zeros_b);
-    tang_fp_recode recode_a(raw_a, normalize_a, decoded_a);
-    tang_fp_recode recode_b(raw_b, normalize_b, decoded_b);
-    assign operands_ready = valid[1];
+    assign scan_operands = valid[0];
+    assign decode_operands = valid[1];
 
     wire normalize = unrounded[26];
     wire rounds_to_zero, overflows, stays_normal;
@@ -298,7 +330,8 @@ module tang_fp_mul_stream (
         overflows, stays_normal, biased_byte, subnormal_shift);
     reg [25:0] significand, aligned;
     reg [4:0] shift;
-    reg discarded;
+    wire [25:0] shifted_significand;
+    tang_fp_shift_sticky shift_product(significand, shift, shifted_significand);
     reg [7:0] exponent, aligned_exponent;
     reg [2:0] negative, nan, infinite, zero;
     reg [30:0] rounded_bits;
@@ -307,11 +340,6 @@ module tang_fp_mul_stream (
 
     always @(posedge clk) begin
         valid <= resetn ? {valid[7:0],start} : 0;
-        if (start) begin captured_a <= a; captured_b <= b; end
-        if (valid[0]) begin
-            raw_a <= captured_a; raw_b <= captured_b;
-            normalize_a <= zeros_a; normalize_b <= zeros_b;
-        end
         if (valid[4]) begin
             significand <= normalize ? {unrounded[26:2],|unrounded[1:0]} : unrounded[25:0];
             exponent <= stays_normal ? biased_byte : 8'b0;
@@ -322,13 +350,12 @@ module tang_fp_mul_stream (
         infinite <= {infinite[1:0],unrounded[39] || overflows};
         zero <= {zero[1:0],!unrounded[39] && (unrounded[38] || rounds_to_zero)};
         if (valid[5]) begin
-            aligned <= significand >> shift;
-            discarded <= |(significand & ~(26'h3ffffff << shift));
+            aligned <= shifted_significand;
             aligned_exponent <= exponent;
         end
         if (valid[6]) begin
             rounded_bits <= {aligned_exponent,aligned[24:2]};
-            round_up <= aligned[1] && (aligned[2] || aligned[0] || discarded);
+            round_up <= aligned[1] && (aligned[2] || aligned[0]);
         end
         if (valid[7]) begin
             if (nan[2]) result <= 32'h7fc00000;
@@ -336,6 +363,23 @@ module tang_fp_mul_stream (
             else if (infinite[2]) result <= {negative[2],31'h7f800000};
             else result <= {negative[2],rounded_bits + {30'b0,round_up}};
         end
+    end
+endmodule
+
+// Shift the guard and sticky bits with the significand. The new low bit
+// includes every discarded bit for round-to-nearest-even.
+module tang_fp_shift_sticky #(parameter WIDTH=26) (
+    input wire [WIDTH-1:0] significand,
+    input wire [4:0] shift,
+    output wire [WIDTH-1:0] aligned
+);
+    wire [WIDTH-1:0] bits [0:5];
+    assign bits[0] = significand;
+    assign aligned = bits[5];
+    for (genvar stage=0; stage<5; stage=stage+1) begin: shift_stage
+        localparam DISTANCE = 1 << stage;
+        assign bits[stage+1] = shift[stage] ?
+            {{DISTANCE{1'b0}},bits[stage][WIDTH-1:DISTANCE+1],|bits[stage][DISTANCE:0]} : bits[stage];
     end
 endmodule
 

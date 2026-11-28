@@ -164,6 +164,7 @@ module tang_model #(
     wire [31:0] exp_input, exp_value;
     wire [2:0] tile_operation;
     wire [31:0] tile_a, tile_b, mul_a, mul_b, add_a, add_b, mul_value, add_value;
+    wire [32:0] mul_registered_b;
     wire [6:0] tile_index = {lane != tile_first_lane,head[0],i[4:0]};
 
     tang_attention attention (
@@ -179,6 +180,7 @@ module tang_model #(
         .scalar_complete(fp_complete), .scalar_value(fp_value),
         .exp_start(tile_exp), .exp_input(exp_input), .exp_complete(exp_complete), .exp_value(exp_value),
         .mul_start(tile_mul), .mul_a(mul_a), .mul_b(mul_b), .mul_complete(mul_complete), .mul_value(mul_value),
+        .mul_registered_b(mul_registered_b),
         .add_start(tile_add), .add_subtract(tile_subtract), .add_a(add_a), .add_b(add_b),
         .add_complete(add_complete), .add_value(add_value)
     );
@@ -228,6 +230,7 @@ module tang_model #(
                  .mul_start(tile_mul || scale_mul), .mul_a(matrix_scaling ? scale_mul_a : mul_a),
                  .mul_b(matrix_scaling ? scale_mul_b : mul_b),
                  .mul_complete(mul_complete), .mul_value(mul_value),
+                 .mul_registered_b(mul_registered_b),
                  .exp_start(tile_exp), .exp_input(exp_input), .exp_complete(exp_complete), .exp_value(exp_value));
 
     assign busy = !state[IDLE];
