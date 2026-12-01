@@ -444,15 +444,32 @@ u32 Panel::color(u32 operation,const void* payload) {
         command(0x28);
         pages_top_=r.top;pages_height_=r.height;pages_active_=true;pages_configured_=pages_selected_=false;
         pages_display_on_=false;pages_scan_changed_at_=(u32)time_us_64();
+        spare_page_=2;spare_rows_=late_rows_=0;spare_write_=page_rebased_=false;
         pages_written_=0;color_active_=true;valid_=false;color_frames_[color_slot_]={};
         return 1;
+    }
+    if(operation==MK61_COLOR_PAGE_SPARE || operation==MK61_COLOR_PAGE_REBASE) {
+        if(!payload || !pages_active_ || !pages_display_on_ || page_rebased_ ||
+           !spare_height() || spare_height()>=pages_height_) return 0;
+        u32 page;std::memcpy(&page,payload,sizeof(page));
+        if(page>1 || (spare_page_<2 && page!=spare_page_)) return 0;
+        if(io_worker::frames_suspended() || io_worker::frame_pending()) return 2;
+        if(failed_.load(std::memory_order_acquire) || pages_written_!=3) return 0;
+        if(operation==MK61_COLOR_PAGE_REBASE) {
+            if(page!=spare_page_ || page==pages_origin_ || spare_rows_!=spare_height()) return 0;
+            page_rebased_=true;
+            pages_written_&=~(1u<<page);
+        }
+        spare_page_=page;pages_write_=page;pages_selected_=true;pages_snapshot_=2;
+        spare_write_=operation==MK61_COLOR_PAGE_SPARE;
+        return spare_write_?(page==pages_first_?3:4):1;
     }
     if(operation==MK61_COLOR_PAGE_SELECT || operation==MK61_COLOR_PAGE_SHOW) {
         if(!payload || !pages_active_ || color_inverted_) return 0;
         u32 page;std::memcpy(&page,payload,sizeof(page));if(page>1) return 0;
         if(io_worker::frames_suspended() || io_worker::frame_pending()) return 2;
         if(failed_.load(std::memory_order_acquire)) return 0;
-        if(operation==MK61_COLOR_PAGE_SELECT) {pages_write_=page;pages_selected_=true;return 1;}
+        if(operation==MK61_COLOR_PAGE_SELECT) {if(spare_write_) pages_snapshot_=2;spare_write_=false;pages_write_=page;pages_selected_=true;return 1;}
         if(!pages_configured_ || !(pages_written_&(1u<<page))) return 0;
         if(pages_origin_!=page) set_color_page_origin(page);
         if(!pages_display_on_) {
@@ -506,6 +523,17 @@ u32 Panel::color(u32 operation,const void* payload) {
         if(!color_pages_settled()) return 2;
         prepare_color_pages();
     }
+    // Pending jobs own their origin. Count only accepted, full-width rows.
+    const bool late=pages_active_ && page_rebased_ && pages_write_==spare_page_ &&
+        late_rows_<pages_height_-spare_height();
+    const bool early=pages_active_ && spare_write_;
+    if(pages_active_ && spare_page_<2 && failed_.load(std::memory_order_acquire)) return 0;
+    if(early || late) {
+        const unsigned room=early?spare_height()-spare_rows_:pages_height_-spare_height()-late_rows_;
+        const unsigned start=early?(spare_page_==pages_first_?0:pages_height_-spare_height())+spare_rows_:
+            (spare_page_==pages_first_?spare_height():0)+late_rows_;
+        if(frame->x || frame->width!=Screen::WIDTH || frame->y!=pages_top_+start || frame->height>room) return 0;
+    }
     const bool failed=take_failure();
     if(failed) color_scroll_.fault();
     if(!color_scroll_.open) color_scroll_.valid=false;
@@ -518,7 +546,7 @@ u32 Panel::color(u32 operation,const void* payload) {
         frame=&page_frame;
     }
     const auto& previous=color_frames_[color_slot_];
-    const bool geometry=!color_active_ || failed || (pages_active_ && pages_snapshot_!=pages_write_) ||
+    const bool geometry=early || late || !color_active_ || failed || (pages_active_ && pages_snapshot_!=pages_write_) ||
         !lcd::same_color_view(previous,*frame);
     const bool force=geometry || ((frame->format&~MK61_COLOR_PRESERVE_OUTSIDE)==MK61_COLOR_TILE8 && palette_dirty_);
     color_clear_=!(frame->format&MK61_COLOR_PRESERVE_OUTSIDE) && (geometry || previous.background!=frame->background);
@@ -526,7 +554,10 @@ u32 Panel::color(u32 operation,const void* payload) {
     if(!update_.count && !color_clear_) return 1;
     color_slot_=0;
     lcd::copy_color(color_frames_[0],*frame,previous_bytes());
-    if(pages_active_) pages_snapshot_=pages_transfer_=pages_write_;
+    if(pages_active_) {
+        pages_snapshot_=pages_write_;
+        transfer_origin_=early?spare_origin():color_page_offset(pages_write_);
+    }
     palette_dirty_=false;
     color_active_=true;valid_=false;
     if(!io_worker::submit_frame(this,[](void* context) {
@@ -534,7 +565,9 @@ u32 Panel::color(u32 operation,const void* payload) {
     })) {
         failed_.store(true,std::memory_order_release);return 2;
     }
-    if(pages_active_) pages_written_|=1u<<pages_write_;
+    if(early) spare_rows_+=frame->height;
+    if(late) late_rows_+=frame->height;
+    if(pages_active_ && !early && (!late || late_rows_==pages_height_-spare_height())) pages_written_|=1u<<pages_write_;
     return 1;
 }
 void Panel::configure_dma(bool chain) {
@@ -858,7 +891,7 @@ bool Panel::transfer_color_rect(const mk61_service_color_frame& frame,const lcd:
                                 u32& strips,u32& pauses,u32& windows) {
     if(pages_active_) {
         if(background || rect.y<pages_top_ || rect.y+rect.height>pages_top_+pages_height_) return false;
-        const unsigned row=rect.y+color_page_offset(pages_transfer_);
+        const unsigned row=rect.y+transfer_origin_;
         const unsigned start=row<GRAM_ROWS?row:row-GRAM_ROWS;
         const unsigned rows_before_wrap=GRAM_ROWS-start;
         ++windows;

@@ -791,7 +791,8 @@ u32 NativeHost::call(u32 op, u32 a, u32 b, u32 c, void *payload) {
       if(!s.color_display_ || b || c!=sizeof(mk61_service_color_scroll) || !payload) return 0;
       return host.present_color(a,payload);
     }
-    if(a==MK61_COLOR_SPI_HZ || a==MK61_COLOR_INVERT || a==MK61_COLOR_PAGE_SELECT || a==MK61_COLOR_PAGE_SHOW) {
+    if(a==MK61_COLOR_SPI_HZ || a==MK61_COLOR_INVERT || a==MK61_COLOR_PAGE_SELECT || a==MK61_COLOR_PAGE_SHOW ||
+       a==MK61_COLOR_PAGE_SPARE || a==MK61_COLOR_PAGE_REBASE) {
       if(!s.color_display_ || b || c!=sizeof(u32) || !payload) return 0;
       return host.present_color(a,payload);
     }

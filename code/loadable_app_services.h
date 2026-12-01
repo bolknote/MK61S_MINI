@@ -310,7 +310,13 @@ enum mk61_color_operation { MK61_COLOR_AVAILABLE, MK61_COLOR_PRESENT, MK61_COLOR
    * experimental operation and its slot is reserved for ABI compatibility.
    * Return values: 1 accepted, 2 busy, 0 unsupported/invalid/failed. */
   MK61_COLOR_PAGES_BEGIN, MK61_COLOR_PAGE_SELECT, MK61_COLOR_PAGE_SHOW, MK61_COLOR_PAGES_END,
-  MK61_COLOR_PAGES_BEGIN_V2
+  MK61_COLOR_PAGES_BEGIN_V2,
+  /* Experimental. Both take a logical page index (u32). SPARE selects the
+   * non-displayed rows. It returns 3 for the leading part of the future
+   * image or 4 for the trailing part. REBASE requires a hidden target and
+   * a fully initialized spare area. Supply complete rows in ascending
+   * order; regular SELECT exits the spare write selection. */
+  MK61_COLOR_PAGE_SPARE, MK61_COLOR_PAGE_REBASE
 };
 typedef struct mk61_service_color_scroll {
   uint16_t top, height, previous, offset;

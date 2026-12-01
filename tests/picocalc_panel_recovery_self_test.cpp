@@ -802,6 +802,63 @@ void color_pages_session() {
     require(panel.color(MK61_COLOR_END)==1 && controller.display_on && !controller.inverted && !controller.partial,
             "early exit restores the display even before the first transfer");
 
+    for(u32 white : {page0,page1}) {
+        const u32 black=white^1u;
+        require(panel.color(MK61_COLOR_PAGES_BEGIN_V2,&config)==1,"start spare test");
+        clock_now+=50000;
+        first_page=page0;
+        draw(page0,0x1357);draw(page1,0x2468);
+        clock_now+=50000;
+        require(panel.color(MK61_COLOR_PAGE_SHOW,&page0)==1,"finish original blanking");
+        require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==1,"publish white test page");
+        const unsigned expected=white==page0?3:4;
+        const unsigned head=white==page0?0:120,tail=white==page0?80:0;
+        const auto paint=[&](unsigned y,unsigned h,u16 c) {
+            f.width=320;f.y=60+y;f.height=h;f.pixel_bytes=160*h;
+            std::memset(bytes.data(),0x11,f.pixel_bytes);f.palette[1]=c;
+            return panel.color(MK61_COLOR_PRESENT,&f);
+        };
+        require(panel.color(MK61_COLOR_PAGE_SPARE,&white)==expected,"report spare side");
+        require(paint(tail,1,0xff00)==0,"spare cannot touch either page");
+        require(paint(head+1,1,0xff00)==0,"reject non-contiguous preload");
+        for(unsigned row=0; row<80; row+=20) {
+            require(panel.color(MK61_COLOR_PAGE_SPARE,&white)==expected,"reselect spare");
+            require(paint(head+row,20,0xa000+row)==1 && controller.pending,"queue spare rows");
+            require(panel.color(MK61_COLOR_PAGE_REBASE,&white)==2,"DMA fences rebase");
+            controller.run();
+            for(auto page:{page0,page1}) {
+                require(panel.color(MK61_COLOR_PAGE_SELECT,&page)==1,"select standard page");
+                require(panel.color(MK61_COLOR_PAGE_SHOW,&page)==1,"both flashes valid while staging");
+                visible(page,page?0x2468:0x1357);
+            }
+            if(row==0) require(panel.color(MK61_COLOR_PAGE_REBASE,&white)==0,"short preload cannot commit");
+        }
+        require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==1,"publish last old white");
+        require(panel.color(MK61_COLOR_PAGE_REBASE,&white)==0,"reject visible rebase");
+        require(panel.color(MK61_COLOR_PAGE_SHOW,&black)==1,"publish last black");
+        require(panel.color(MK61_COLOR_PAGE_REBASE,&white)==1,"accept composite layout");
+        require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==0,"stale white page invalidated");
+        require(paint(head,1,0xf00f)==0,"cannot replace staged or visible rows");
+        for(unsigned row=0; row<120; row+=20) {
+            require(paint(tail+row,20,0xb000+row)==1,"queue late rows");
+            require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==2,"wait for last DMA");
+            controller.run();
+            visible(black,black?0x2468:0x1357);
+            if(row<100) require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==0,"partial page fenced");
+        }
+        require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==1,"publish full composite");
+        require(controller.origin==(white==page0?400u:280u),"hardware origin command");
+        for(unsigned row=0;row<200;++row) {
+            const unsigned relative=row>=head && row<head+80?row-head:row-tail;
+            const u16 color=(row>=head && row<head+80?0xa000:0xb000)+relative-relative%20;
+            const unsigned address=(60+row+controller.origin)%480;
+            for(unsigned x=0;x<320;++x)
+                require((controller.colors[address*320+x]^0xffffu)==color,"exact combined RGB");
+        }
+        require(panel.color(MK61_COLOR_PAGES_END)==1 && !controller.partial && !controller.inverted &&
+                !controller.origin,"end restores normal scanout");
+    }
+    puts("Panel spare rows: both layouts; flash preservation, row coverage, DMA fence, exact RGB, cleanup PASS");
     config={70,240};
     first_page=page1;
     require(panel.color(MK61_COLOR_PAGES_BEGIN_V2,&config)==1,"begin with the other logical page first");
