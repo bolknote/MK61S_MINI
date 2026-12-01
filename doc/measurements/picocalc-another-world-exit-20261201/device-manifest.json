@@ -1,0 +1,29 @@
+{
+  "uid": "E6657CD423721C35",
+  "cpu_hz": 125000000,
+  "spi_hz": 24000000,
+  "flash": false,
+  "directory": "/Games/Another World",
+  "runs": [
+    0,
+    1,
+    1,
+    0,
+    0,
+    1
+  ],
+  "files": {
+    "AWEXIT.APP": {
+      "size": 31974,
+      "sha256": "232017c297921fc22f8c00d289290494748358157800ef5813c839000dc47a1b"
+    },
+    "AWX2451.BIN": {
+      "size": 40358,
+      "sha256": "a7342091834d5eb70de673e89fde987790a939a024c25db4e7f67f85554d59e1"
+    },
+    "AWXCTL.TAG": {
+      "size": 1,
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    }
+  }
+}

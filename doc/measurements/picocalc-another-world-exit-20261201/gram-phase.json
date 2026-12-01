@@ -1,0 +1,51 @@
+{
+  "uid": "E6657CD423721C35",
+  "cpu_hz": 125000000,
+  "spi_hz": 24000000,
+  "flash": true,
+  "directory": "/Games/Another World",
+  "runs": [
+    0,
+    1,
+    1,
+    0,
+    0,
+    1
+  ],
+  "files": {
+    "AWX2451.BIN": {
+      "size": 40358,
+      "sha256": "a7342091834d5eb70de673e89fde987790a939a024c25db4e7f67f85554d59e1"
+    },
+    "AWXCTL.TAG": {
+      "size": 1,
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    "AWGRAM.APP": {
+      "size": 32786,
+      "sha256": "cc3f447f4b8d70fa54e4feebcc7b6f5071cb85b92b49e510598f6b17d40d1864"
+    },
+    "AWG2451.BIN": {
+      "size": 25632,
+      "sha256": "8eca9fd0a5d3c7f64ab5167075e746ad3b935411cc1422e2a9cd2954aba16319"
+    }
+  },
+  "firmware": {
+    "from": [
+      "E9920174",
+      "0CCC47A1"
+    ],
+    "to": [
+      "CBF90897",
+      "5435C85E"
+    ],
+    "leave_installed": true,
+    "uf2_sha256": "154bb394f555fecd54b687fa5e449d2d818105e26a903a3ba0381d231021d1c4"
+  },
+  "optional_trials": [
+    2,
+    2,
+    3,
+    3
+  ]
+}

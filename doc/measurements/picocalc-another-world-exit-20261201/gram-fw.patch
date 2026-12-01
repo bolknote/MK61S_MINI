@@ -1,0 +1,217 @@
+--- a/code/loadable_app_services.h
++++ b/code/loadable_app_services.h
+@@ -310,7 +310,13 @@
+    * experimental operation and its slot is reserved for ABI compatibility.
+    * Return values: 1 accepted, 2 busy, 0 unsupported/invalid/failed. */
+   MK61_COLOR_PAGES_BEGIN, MK61_COLOR_PAGE_SELECT, MK61_COLOR_PAGE_SHOW, MK61_COLOR_PAGES_END,
+-  MK61_COLOR_PAGES_BEGIN_V2
++  MK61_COLOR_PAGES_BEGIN_V2,
++  /* Experimental. Both take a logical page index (u32). SPARE selects the
++   * non-displayed rows. It returns 3 for the leading part of the future
++   * image or 4 for the trailing part. REBASE requires a hidden target and
++   * a fully initialized spare area. Supply complete rows in ascending
++   * order; regular SELECT exits the spare write selection. */
++  MK61_COLOR_PAGE_SPARE, MK61_COLOR_PAGE_REBASE
+ };
+ typedef struct mk61_service_color_scroll {
+   uint16_t top, height, previous, offset;
+--- a/ports/picocalc/hardware.cpp
++++ b/ports/picocalc/hardware.cpp
+@@ -444,15 +444,32 @@
+         command(0x28);
+         pages_top_=r.top;pages_height_=r.height;pages_active_=true;pages_configured_=pages_selected_=false;
+         pages_display_on_=false;pages_scan_changed_at_=(u32)time_us_64();
++        spare_page_=2;spare_rows_=late_rows_=0;spare_write_=page_rebased_=false;
+         pages_written_=0;color_active_=true;valid_=false;color_frames_[color_slot_]={};
+         return 1;
++    }
++    if(operation==MK61_COLOR_PAGE_SPARE || operation==MK61_COLOR_PAGE_REBASE) {
++        if(!payload || !pages_active_ || !pages_display_on_ || page_rebased_ ||
++           !spare_height() || spare_height()>=pages_height_) return 0;
++        u32 page;std::memcpy(&page,payload,sizeof(page));
++        if(page>1 || (spare_page_<2 && page!=spare_page_)) return 0;
++        if(io_worker::frames_suspended() || io_worker::frame_pending()) return 2;
++        if(failed_.load(std::memory_order_acquire) || pages_written_!=3) return 0;
++        if(operation==MK61_COLOR_PAGE_REBASE) {
++            if(page!=spare_page_ || page==pages_origin_ || spare_rows_!=spare_height()) return 0;
++            page_rebased_=true;
++            pages_written_&=~(1u<<page);
++        }
++        spare_page_=page;pages_write_=page;pages_selected_=true;pages_snapshot_=2;
++        spare_write_=operation==MK61_COLOR_PAGE_SPARE;
++        return spare_write_?(page==pages_first_?3:4):1;
+     }
+     if(operation==MK61_COLOR_PAGE_SELECT || operation==MK61_COLOR_PAGE_SHOW) {
+         if(!payload || !pages_active_ || color_inverted_) return 0;
+         u32 page;std::memcpy(&page,payload,sizeof(page));if(page>1) return 0;
+         if(io_worker::frames_suspended() || io_worker::frame_pending()) return 2;
+         if(failed_.load(std::memory_order_acquire)) return 0;
+-        if(operation==MK61_COLOR_PAGE_SELECT) {pages_write_=page;pages_selected_=true;return 1;}
++        if(operation==MK61_COLOR_PAGE_SELECT) {if(spare_write_) pages_snapshot_=2;spare_write_=false;pages_write_=page;pages_selected_=true;return 1;}
+         if(!pages_configured_ || !(pages_written_&(1u<<page))) return 0;
+         if(pages_origin_!=page) set_color_page_origin(page);
+         if(!pages_display_on_) {
+@@ -506,6 +523,17 @@
+         if(!color_pages_settled()) return 2;
+         prepare_color_pages();
+     }
++    // Pending jobs own their origin. Count only accepted, full-width rows.
++    const bool late=pages_active_ && page_rebased_ && pages_write_==spare_page_ &&
++        late_rows_<pages_height_-spare_height();
++    const bool early=pages_active_ && spare_write_;
++    if(pages_active_ && spare_page_<2 && failed_.load(std::memory_order_acquire)) return 0;
++    if(early || late) {
++        const unsigned room=early?spare_height()-spare_rows_:pages_height_-spare_height()-late_rows_;
++        const unsigned start=early?(spare_page_==pages_first_?0:pages_height_-spare_height())+spare_rows_:
++            (spare_page_==pages_first_?spare_height():0)+late_rows_;
++        if(frame->x || frame->width!=Screen::WIDTH || frame->y!=pages_top_+start || frame->height>room) return 0;
++    }
+     const bool failed=take_failure();
+     if(failed) color_scroll_.fault();
+     if(!color_scroll_.open) color_scroll_.valid=false;
+@@ -518,7 +546,7 @@
+         frame=&page_frame;
+     }
+     const auto& previous=color_frames_[color_slot_];
+-    const bool geometry=!color_active_ || failed || (pages_active_ && pages_snapshot_!=pages_write_) ||
++    const bool geometry=early || late || !color_active_ || failed || (pages_active_ && pages_snapshot_!=pages_write_) ||
+         !lcd::same_color_view(previous,*frame);
+     const bool force=geometry || ((frame->format&~MK61_COLOR_PRESERVE_OUTSIDE)==MK61_COLOR_TILE8 && palette_dirty_);
+     color_clear_=!(frame->format&MK61_COLOR_PRESERVE_OUTSIDE) && (geometry || previous.background!=frame->background);
+@@ -526,7 +554,10 @@
+     if(!update_.count && !color_clear_) return 1;
+     color_slot_=0;
+     lcd::copy_color(color_frames_[0],*frame,previous_bytes());
+-    if(pages_active_) pages_snapshot_=pages_transfer_=pages_write_;
++    if(pages_active_) {
++        pages_snapshot_=pages_write_;
++        transfer_origin_=early?spare_origin():color_page_offset(pages_write_);
++    }
+     palette_dirty_=false;
+     color_active_=true;valid_=false;
+     if(!io_worker::submit_frame(this,[](void* context) {
+@@ -534,7 +565,9 @@
+     })) {
+         failed_.store(true,std::memory_order_release);return 2;
+     }
+-    if(pages_active_) pages_written_|=1u<<pages_write_;
++    if(early) spare_rows_+=frame->height;
++    if(late) late_rows_+=frame->height;
++    if(pages_active_ && !early && (!late || late_rows_==pages_height_-spare_height())) pages_written_|=1u<<pages_write_;
+     return 1;
+ }
+ void Panel::configure_dma(bool chain) {
+@@ -847,7 +880,7 @@
+                                 u32& strips,u32& pauses,u32& windows) {
+     if(pages_active_) {
+         if(background || rect.y<pages_top_ || rect.y+rect.height>pages_top_+pages_height_) return false;
+-        const unsigned row=rect.y+color_page_offset(pages_transfer_);
++        const unsigned row=rect.y+transfer_origin_;
+         const unsigned start=row<GRAM_ROWS?row:row-GRAM_ROWS;
+         const unsigned rows_before_wrap=GRAM_ROWS-start;
+         ++windows;
+--- a/ports/picocalc/hardware.hpp
++++ b/ports/picocalc/hardware.hpp
+@@ -120,7 +120,14 @@
+     bool dma_irq_ready_=false,dma_chain_configured_=false;
+     bool color_active_=false,color_clear_=false,color_inverted_=false;
+     bool pages_active_=false,pages_configured_=false,pages_selected_=false,pages_display_on_=false;
+-    u8 pages_write_=0,pages_transfer_=0,pages_snapshot_=0,pages_written_=0,pages_origin_=0,pages_first_=0;
++    u8 pages_write_=0,pages_snapshot_=0,pages_written_=0,pages_origin_=0,pages_first_=0;
++    u8 spare_page_=2,spare_rows_=0,late_rows_=0;
++    bool spare_write_=false,page_rebased_=false;
++    u16 transfer_origin_=0;
++    unsigned spare_height() const { return GRAM_ROWS-2*pages_height_; }
++    unsigned spare_origin() const {
++        return spare_page_==pages_first_?GRAM_ROWS-spare_height():pages_height_+spare_height();
++    }
+     u16 pages_top_=0,pages_height_=0;
+     u32 pages_scan_changed_at_=0;
+     mk61_service_color_frame color_frames_[2]{};
+@@ -147,7 +154,7 @@
+     bool clock_pending() const;
+     bool take_failure();
+     bool color_pages_settled() const;
+-    unsigned color_page_offset(unsigned page) const { return page==pages_first_?0:pages_height_; }
++    unsigned color_page_offset(unsigned page) const { return page_rebased_ && page==spare_page_?spare_origin():(page==pages_first_?0:pages_height_); }
+     void set_color_page_origin(unsigned page);
+     void prepare_color_pages();
+     void end_color_pages();
+--- a/ports/picocalc/native_app.cpp
++++ b/ports/picocalc/native_app.cpp
+@@ -791,7 +791,8 @@
+       if(!s.color_display_ || b || c!=sizeof(mk61_service_color_scroll) || !payload) return 0;
+       return host.present_color(a,payload);
+     }
+-    if(a==MK61_COLOR_SPI_HZ || a==MK61_COLOR_INVERT || a==MK61_COLOR_PAGE_SELECT || a==MK61_COLOR_PAGE_SHOW) {
++    if(a==MK61_COLOR_SPI_HZ || a==MK61_COLOR_INVERT || a==MK61_COLOR_PAGE_SELECT || a==MK61_COLOR_PAGE_SHOW ||
++       a==MK61_COLOR_PAGE_SPARE || a==MK61_COLOR_PAGE_REBASE) {
+       if(!s.color_display_ || b || c!=sizeof(u32) || !payload) return 0;
+       return host.present_color(a,payload);
+     }
+--- a/tests/picocalc_panel_recovery_self_test.cpp
++++ b/tests/picocalc_panel_recovery_self_test.cpp
+@@ -754,6 +754,63 @@
+     require(panel.color(MK61_COLOR_END)==1 && controller.display_on && !controller.inverted && !controller.partial,
+             "early exit restores the display even before the first transfer");
+ 
++    for(u32 white : {page0,page1}) {
++        const u32 black=white^1u;
++        require(panel.color(MK61_COLOR_PAGES_BEGIN_V2,&config)==1,"start spare test");
++        clock_now+=50000;
++        first_page=page0;
++        draw(page0,0x1357);draw(page1,0x2468);
++        clock_now+=50000;
++        require(panel.color(MK61_COLOR_PAGE_SHOW,&page0)==1,"finish original blanking");
++        require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==1,"publish white test page");
++        const unsigned expected=white==page0?3:4;
++        const unsigned head=white==page0?0:120,tail=white==page0?80:0;
++        const auto paint=[&](unsigned y,unsigned h,u16 c) {
++            f.width=320;f.y=60+y;f.height=h;f.pixel_bytes=160*h;
++            std::memset(bytes.data(),0x11,f.pixel_bytes);f.palette[1]=c;
++            return panel.color(MK61_COLOR_PRESENT,&f);
++        };
++        require(panel.color(MK61_COLOR_PAGE_SPARE,&white)==expected,"report spare side");
++        require(paint(tail,1,0xff00)==0,"spare cannot touch either page");
++        require(paint(head+1,1,0xff00)==0,"reject non-contiguous preload");
++        for(unsigned row=0; row<80; row+=20) {
++            require(panel.color(MK61_COLOR_PAGE_SPARE,&white)==expected,"reselect spare");
++            require(paint(head+row,20,0xa000+row)==1 && controller.pending,"queue spare rows");
++            require(panel.color(MK61_COLOR_PAGE_REBASE,&white)==2,"DMA fences rebase");
++            controller.run();
++            for(auto page:{page0,page1}) {
++                require(panel.color(MK61_COLOR_PAGE_SELECT,&page)==1,"select standard page");
++                require(panel.color(MK61_COLOR_PAGE_SHOW,&page)==1,"both flashes valid while staging");
++                visible(page,page?0x2468:0x1357);
++            }
++            if(row==0) require(panel.color(MK61_COLOR_PAGE_REBASE,&white)==0,"short preload cannot commit");
++        }
++        require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==1,"publish last old white");
++        require(panel.color(MK61_COLOR_PAGE_REBASE,&white)==0,"reject visible rebase");
++        require(panel.color(MK61_COLOR_PAGE_SHOW,&black)==1,"publish last black");
++        require(panel.color(MK61_COLOR_PAGE_REBASE,&white)==1,"accept composite layout");
++        require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==0,"stale white page invalidated");
++        require(paint(head,1,0xf00f)==0,"cannot replace staged or visible rows");
++        for(unsigned row=0; row<120; row+=20) {
++            require(paint(tail+row,20,0xb000+row)==1,"queue late rows");
++            require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==2,"wait for last DMA");
++            controller.run();
++            visible(black,black?0x2468:0x1357);
++            if(row<100) require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==0,"partial page fenced");
++        }
++        require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==1,"publish full composite");
++        require(controller.origin==(white==page0?400u:280u),"hardware origin command");
++        for(unsigned row=0;row<200;++row) {
++            const unsigned relative=row>=head && row<head+80?row-head:row-tail;
++            const u16 color=(row>=head && row<head+80?0xa000:0xb000)+relative-relative%20;
++            const unsigned address=(60+row+controller.origin)%480;
++            for(unsigned x=0;x<320;++x)
++                require((controller.colors[address*320+x]^0xffffu)==color,"exact combined RGB");
++        }
++        require(panel.color(MK61_COLOR_PAGES_END)==1 && !controller.partial && !controller.inverted &&
++                !controller.origin,"end restores normal scanout");
++    }
++    puts("Panel spare rows: both layouts; flash preservation, row coverage, DMA fence, exact RGB, cleanup PASS");
+     config={70,240};
+     first_page=page1;
+     require(panel.color(MK61_COLOR_PAGES_BEGIN_V2,&config)==1,"begin with the other logical page first");

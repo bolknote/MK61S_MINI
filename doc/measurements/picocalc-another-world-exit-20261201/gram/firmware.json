@@ -1,0 +1,9 @@
+{
+  "port": "/dev/cu.usbmodem1301",
+  "build": "CBF90897",
+  "crc": "5435C85E",
+  "uid": "E6657CD423721C35",
+  "keyboard": "KBD=OK errors=0 dropped=0 X=[ 0,           ] IP=00 RUN=0 BUSY=0",
+  "old_picotool_verify": "  OK",
+  "new_picotool_verify": "  OK"
+}

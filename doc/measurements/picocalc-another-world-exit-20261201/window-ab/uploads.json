@@ -1,0 +1,27 @@
+{
+  "AWWIN.APP": {
+    "bytes": 32141,
+    "sha256": "c5a7801448de385755f5e41df8c34fd189feda862881417bc410e31e486f8b8a",
+    "upload_readback_seconds": 6.855555541929789
+  },
+  "AWX2451.BIN": {
+    "bytes": 40358,
+    "sha256": "a7342091834d5eb70de673e89fde987790a939a024c25db4e7f67f85554d59e1",
+    "upload_readback_seconds": 8.566283999942243
+  },
+  "AWG2451.BIN": {
+    "bytes": 25632,
+    "sha256": "8eca9fd0a5d3c7f64ab5167075e746ad3b935411cc1422e2a9cd2954aba16319",
+    "upload_readback_seconds": 5.475967415957712
+  },
+  "AWWIN.CFG-A": {
+    "bytes": 1,
+    "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
+    "upload_readback_seconds": 0.10115133307408541
+  },
+  "AWWIN.CFG-B": {
+    "bytes": 1,
+    "sha256": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c",
+    "upload_readback_seconds": 0.0992021249840036
+  }
+}

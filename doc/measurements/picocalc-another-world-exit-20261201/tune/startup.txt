@@ -1,0 +1,2 @@
+open "/Games/Another World/AWTUNE.APP"
+EXIT FAIL pages, clock, cache or PIO
