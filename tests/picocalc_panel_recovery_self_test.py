@@ -22,7 +22,8 @@ def run(args, build):
         if source.count(marker)!=1:
             raise RuntimeError('production extraction boundary changed: '+marker)
     flush=source[source.index(first):source.index(after)]
-    body=source[source.index(transfer):source.index(end)]
+    prefill=source[source.index('bool Panel::prefill_queued_color'):source.index('bool Panel::transfer_chain')]
+    body=prefill+source[source.index(transfer):source.index(end)]
     extracted=build/'picocalc_panel_production.inc'
     extracted.write_text(production_scope(args.source_root.resolve(),'clock_now')+flush+'\n'+body)
     command=[os.environ.get('CXX','clang++'),'-std=c++17','-O2','-Wall','-Wextra','-Werror',

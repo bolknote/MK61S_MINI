@@ -154,8 +154,10 @@ private:
     void completed_input(u64 now);
     lcd::Stream stream_;
     const mk61_service_color_frame* prefilled_frame_=nullptr;
-    unsigned prefilled_buffer_=0;
-    bool prefill_queued_color(const mk61_service_color_frame& current,u16* pixels,unsigned buffer);
+    u8 prefilled_buffer_=0,prefilled_blocks_=0;
+    bool strip_crc_ready_=false;
+    u32 strip_crc_=0;
+    bool prefill_queued_color(const mk61_service_color_frame& current,u16* pixels,unsigned buffer,unsigned block);
     bool transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_color_frame* frame=nullptr);
     bool transfer_fill(u16 color,unsigned width,unsigned height);
     void abort_dma();

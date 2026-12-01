@@ -56,6 +56,8 @@ struct Controller {
     unsigned spi_mode=0,mode3_windows=0;
     bool cs_high=true;
     bool pending=false,fail_completion=false,inverted=false,partial=false,display_on=true;
+    bool crc_during_transfer=false;
+    unsigned crc_calls=0;
     bool ignore_scroll_while_blank=false;
     unsigned partial_first=0,partial_last=479;
     void* context=nullptr;
@@ -161,6 +163,9 @@ Scope::Scope(Point point):point_(point),start_(0),generation_(0) {}
 Scope::~Scope() { (void)point_;(void)start_;(void)generation_; }
 }
 namespace io_worker {
+auto following_frame(const void* context) -> void(*)(void*) {
+    return controller.next_context==context?controller.next_transfer:nullptr;
+}
 bool frame_pending() { return controller.pending; }
 bool frame_slot_available() { return !controller.next_transfer; }
 bool frames_suspended() { return false; }
@@ -176,6 +181,7 @@ void drain() { while(controller.pending) controller.run(); }
 }
 namespace dma_support {
 u32 crc32(const u8* bytes,unsigned size,void (*progress)()) {
+    ++controller.crc_calls;
     if(progress)progress();
     injected_crc_work();
     u32 result=0;for(unsigned i=0;i<size;++i) result=result*33U+bytes[i];return result;
@@ -189,6 +195,10 @@ bool Panel::finish_scanline(bool) {
 }
 bool Panel::transfer_chain(const lcd::Rect& rect,u32&,const mk61_service_color_frame* frame) {
     stream_.reset(rect);
+    if(controller.crc_during_transfer && frame) {
+        strip_crc_=dma_support::crc32(frame->pixels,frame->pixel_bytes+frame->tile_bytes,nullptr);
+        strip_crc_ready_=true;
+    }
     for(unsigned i=0;i<stream_.count;++i) {
         const auto block=lcd::Stream::prepare(rect,i,scanlines,[&](unsigned row,u16* out) {
             if(frame) lcd::color_scanline(*frame,rect,row,out,color_palette_);
@@ -481,6 +491,7 @@ void color_chat_scroll_session(bool chain) {
 }
 void color_queue_session(bool chain) {
     controller=Controller{};Panel panel;Panel::ColorHistory history;
+    controller.crc_during_transfer=chain;
     if(chain) {panel.dma_tx_=0;panel.dma_rx_=1;panel.dma_control_=2;}
     mk61_service_color_scroll scroll{0,320,0,0};
     std::array<u8,320*32/2> pixels{};
@@ -519,6 +530,7 @@ void color_queue_session(bool chain) {
     require(panel.color_history(history) && history.frames==3 && history.crc[0]==crc(0x12) &&
             history.crc[1]==crc(0x34) && history.crc[2]==crc(0x56) && panel.queued_strips()==2,
             "FIFO completion and checksum include each slot's own data");
+    require(controller.crc_calls==3,"each successfully delivered strip is checksummed once");
 
     require(panel.color(MK61_COLOR_SCROLL_BEGIN,&scroll)==3,"start another transaction for failure recovery");
     require(submit(104,0x12,0xaaaa,0xbbbb)==1 && submit(136,0x34,0xcccc,0xdddd)==1,"fill both slots before fault");
@@ -528,15 +540,51 @@ void color_queue_session(bool chain) {
     controller.run();
     require(panel.errors()==1 && panel.frames()==3 && controller.count(0x2b)==windows,
             "waiting strip is dropped without pixel writes after a DMA error");
+    require(panel.frame_crc()==crc(0x56),"failed transfer cannot publish its prepared CRC");
+    controller.crc_during_transfer=false;
     require(controller.spi_mode==0 && controller.cs_high,"failed DMA also restores command mode and releases CS");
     require(panel.color(MK61_COLOR_SCROLL_END)==0,"failed transaction requires a repaint");
     require(panel.color(MK61_COLOR_PRESENT,&frame)==1 && controller.pending,"same view as the dropped strip repaints");
     controller.run();verify(136,0xcccc,0xdddd);
+    require(panel.frame_crc()==crc(0x34),"a retry without overlap calculates its own CRC");
     require(submit(104,0x12,0xaaaa,0xbbbb)==1,"repaint the failed strip");
     controller.run();verify(104,0xaaaa,0xbbbb);
     require(panel.color(MK61_COLOR_SCROLL_END)==1,"repainted transaction commits");
     controller.run();
     std::printf("Panel fixed INDEX4 queue chain=%u: two owned slots, pixels, CRC, drain and failed-DMA retry PASS\n",chain);
+}
+void queued_prefill_rows() {
+    controller=Controller{};Panel panel;
+    auto& current=panel.color_frames_[0];
+    auto& next=panel.color_frames_[1];
+    constexpr unsigned width=Screen::WIDTH,rows=lcd::STRIP_ROWS;
+    std::array<u8,16*width/2> packed{};
+    next.width=current.width=width;next.y=32;current.height=32;next.height=16;
+    next.format=MK61_COLOR_INDEX4;next.pixels=packed.data();next.pixel_bytes=packed.size();
+    for(unsigned i=0;i<16;++i) next.palette[i]=current.palette[i]=(u16)(i*0x103);
+    for(unsigned y=0;y<next.height;++y)
+        for(unsigned x=0;x<width/2;++x) packed[y*width/2+x]=(u8)((x+17*y)^0xad);
+    panel.index4_pairs_.refresh(next.palette);
+    controller.next_context=&panel;controller.next_transfer=Panel::transfer_color_slot<1>;
+    std::array<std::array<u16,width*rows>,3> buffers{};
+    for(unsigned first=0;first<3;++first) {
+        for(unsigned block=0;block<2;++block) {
+            const unsigned slot=(first+block)%3;
+            require(panel.prefill_queued_color(current,buffers[slot].data(),slot,block),"adjacent queued block");
+            require(panel.prefilled_buffer_==first && panel.prefilled_blocks_==block+1,"next strip keeps first slot and count");
+            for(unsigned i=0;i<buffers[slot].size();++i) {
+                const u8 pair=packed[(block*width*rows+i)/2];
+                require(buffers[slot][i]==next.palette[i&1?pair&15:pair>>4],"prefill uses correct source rows and nibble");
+            }
+        }
+    }
+    ++next.palette[3];
+    require(!panel.prefill_queued_color(current,buffers[0].data(),0,0),"palette change rejects reuse");
+    --next.palette[3];++next.y;
+    require(!panel.prefill_queued_color(current,buffers[0].data(),0,0),"nonadjacent strip rejects reuse");
+    --next.y;controller.next_transfer=nullptr;
+    require(!panel.prefill_queued_color(current,buffers[0].data(),0,0),"empty queue rejects reuse");
+    std::puts("Wide prefill: two distinct three-row blocks, all ring rotations, row/palette/queue boundaries PASS");
 }
 void color_clock_session() {
     controller=Controller{};Panel panel;Screen mono;
@@ -810,6 +858,7 @@ void frame_deadline_session() {
     std::puts("Actual Panel frame diagnostics:16 mono/color/chain/wrap vectors preserve every pixel; enabled750us work preempts, masked750us remains LATE at nested CRC; core0 never changes core1 trace PASS");
 }
 int main() {
+    queued_prefill_rows();
     unsigned failed=0;
     for(auto region:{picocalc::lcd::Region{40,240},picocalc::lcd::Region{42,238},picocalc::lcd::Region{0,320}}) {
         try { recovery(region,region.top!=0); }

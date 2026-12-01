@@ -585,7 +585,7 @@ void Panel::abort_dma() {
     dma_channel_abort((unsigned)dma_tx_);dma_channel_abort((unsigned)dma_rx_);
     dma_irq_ready_=false;
 }
-bool Panel::prefill_queued_color(const mk61_service_color_frame& current,u16* pixels,unsigned buffer) {
+bool Panel::prefill_queued_color(const mk61_service_color_frame& current,u16* pixels,unsigned buffer,unsigned block) {
     const auto job=io_worker::following_frame(this);
     const mk61_service_color_frame* const next=job==transfer_color_slot<0>?&color_frames_[0]:
         job==transfer_color_slot<1>?&color_frames_[1]:nullptr;
@@ -597,8 +597,9 @@ bool Panel::prefill_queued_color(const mk61_service_color_frame& current,u16* pi
     io_worker::FrameDeadlineScope frame_trace(WorkerDeadlineTrace::LCD_PREPARE);
     const lcd::Rect rect{next->x,next->y,next->width,next->height};
     for(unsigned row=0;row<lcd::STRIP_ROWS;++row)
-        index4_pairs_.line(*next,rect,row,pixels+row*Screen::WIDTH);
-    prefilled_frame_=next;prefilled_buffer_=buffer;
+        index4_pairs_.line(*next,rect,block*lcd::STRIP_ROWS+row,pixels+row*Screen::WIDTH);
+    if(!block) {prefilled_frame_=next;prefilled_buffer_=(u8)buffer;}
+    prefilled_blocks_=(u8)(block+1);
     return true;
 }
 bool Panel::transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_color_frame* frame) {
@@ -622,7 +623,8 @@ bool Panel::transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_
     const bool whole_strip=full_indexed_strip && depth==3 && update_.count==1 && !color_clear_ &&
         rect.y==frame->y && rect.height==frame->height;
     const bool use_prefill=whole_strip && prefilled_frame_==frame;
-    prefilled_frame_=nullptr;
+    const unsigned saved_blocks=use_prefill?prefilled_blocks_:0;
+    prefilled_frame_=nullptr;prefilled_blocks_=0;
     unsigned slot=0;
     const auto service=[] { io_worker::service(); };
     const auto descriptor=[&](unsigned index) {
@@ -652,10 +654,10 @@ bool Panel::transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_
     // a block on the wire. Once all free buffers are filled, the normal
     // DMA wait services audio and I2C while the prepared blocks transmit.
     unsigned prepared=0;
-    if(use_prefill) {
-        stream_.segments[0]={lcd::STRIP_ROWS*rect.width,(uintptr_t)buffers[prefilled_buffer_]};
-        slot=(prefilled_buffer_+1)%3;
-        prepared=1;
+    if(use_prefill) slot=prefilled_buffer_;
+    while(prepared<saved_blocks) {
+        stream_.segments[prepared++]={lcd::STRIP_ROWS*rect.width,(uintptr_t)buffers[slot]};
+        slot=(slot+1)%3;
     }
     while(prepared<2 && prepared<stream_.count) descriptor(prepared++);
     auto control=dma_channel_get_default_config((unsigned)dma_control_);
@@ -700,16 +702,25 @@ bool Panel::transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_
         }
         if(!keep_ahead) service();
     }
-    bool can_prefill=whole_strip;
+    // The compressed snapshot is owned until this job returns. Every pixel
+    // descriptor is published, so the CRC can run alongside the DMA tail.
+    // Publish it only after the SPI transfer succeeds.
+    if(whole_strip && dma_channel_is_busy((unsigned)dma_tx_)) {
+        io_worker::FrameDeadlineScope crc_trace(WorkerDeadlineTrace::LCD_CRC);
+        strip_crc_=dma_support::crc32(frame->pixels,frame->pixel_bytes+frame->tile_bytes,service);
+        strip_crc_ready_=true;
+    }
+    const unsigned prefill_limit=whole_strip?2:0;
     while(dma_channel_is_busy((unsigned)dma_rx_) || dma_channel_is_busy((unsigned)dma_tx_) ||
           dma_channel_is_busy((unsigned)dma_control_) || loaded()!=stream_.count+1) {
         resume();
         if(time_us_64()>=limit) { abort_dma();return false; }
-        // The same ring rule as above applies to the next buffer: once DMA
-        // has moved on, it cannot reference this buffer again in this window.
-        if(can_prefill && loaded()+depth-2>=prepared && dma_channel_is_busy((unsigned)dma_tx_) &&
-           prefill_queued_color(*frame,buffers[slot],slot)) {
-            can_prefill=false;
+        // Continue the ring across the boundary. Each block of the next
+        // window needs its own released slot, including the second block.
+        if(prefilled_blocks_<prefill_limit && loaded()+depth-2>=prepared+prefilled_blocks_ &&
+           dma_channel_is_busy((unsigned)dma_tx_) &&
+           prefill_queued_color(*frame,buffers[slot],slot,prefilled_blocks_)) {
+            slot=(slot+1)%3;
             continue;
         }
         io_worker::wait_for_progress();
@@ -946,6 +957,7 @@ void Panel::transfer_queued_color(unsigned slot) {
 
 void Panel::transfer_color(const mk61_service_color_frame& frame) {
     const u64 start=time_us_64();
+    strip_crc_ready_=false;
     // Use the palette from the queued snapshot, including the compensation
     // for hardware pages. The lookup is shared by all INDEX4 rectangles.
     if(lcd::Index4Pairs::supports(frame.format)) index4_pairs_.refresh(frame.palette);
@@ -971,7 +983,8 @@ void Panel::transfer_color(const mk61_service_color_frame& frame) {
     last_rectangles_.store(windows,std::memory_order_relaxed);
     last_strips_.store(strips,std::memory_order_relaxed);last_pauses_.store(pauses,std::memory_order_relaxed);
     { io_worker::FrameDeadlineScope crc_trace(WorkerDeadlineTrace::LCD_CRC);
-    const u32 crc=dma_support::crc32(frame.pixels,frame.pixel_bytes+frame.tile_bytes,[] {io_worker::service();});
+    const u32 crc=strip_crc_ready_?strip_crc_:
+        dma_support::crc32(frame.pixels,frame.pixel_bytes+frame.tile_bytes,[] {io_worker::service();});
     frame_crc_.store(crc,std::memory_order_relaxed);
     // Full TILE1 OSD updates leave completed guest strips available after pause.
     if(frame.format!=MK61_COLOR_TILE1) {
