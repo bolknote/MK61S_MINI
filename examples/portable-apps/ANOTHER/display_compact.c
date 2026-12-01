@@ -9,9 +9,7 @@
 #define MAX_ROWS 80u
 #define MERGE_EXTRA_PIXELS 800u
 _Static_assert(AW_VIDEO_HEIGHT % AW_VIDEO_BAND_ROWS == 0 && AW_VIDEO_BANDS < 32, "display band geometry");
-typedef struct {
-    unsigned x0, x1, y0, y1;
-} rectangle;
+typedef aw_display_window rectangle;
 
 bool aw_display_compact_init(aw_display_compact *d, aw_assets *a, uint32_t base, uint8_t *previous,
                              uint32_t capacity, uint8_t *scratch, uint32_t scratch_bytes) {
@@ -190,7 +188,11 @@ static bool prepare(aw_display_compact *d, const uint8_t *pixels, const uint16_t
     rectangle rects[AW_VIDEO_BANDS];
     unsigned count = 0;
     *dirty = 0;
-    if (full) {
+    if (!full && banded && !known && d->windows && d->window_count <= AW_VIDEO_BANDS) {
+        count = d->window_count;
+        memcpy(rects, d->windows, count * sizeof(*rects));
+        *dirty = (1u << bands) - 1u;
+    } else if (full) {
         *dirty = (1u << bands) - 1u;
         for (unsigned y = 0; y < AW_VIDEO_HEIGHT; y += MAX_ROWS) {
             unsigned end = y + MAX_ROWS;
@@ -261,7 +263,7 @@ static bool prepare(aw_display_compact *d, const uint8_t *pixels, const uint16_t
                 const unsigned area = (x1 - x0) * 2 * (next.y1 - prev->y0);
                 const unsigned separate = (prev->x1 - prev->x0) * 2 * (prev->y1 - prev->y0) +
                                           (next.x1 - next.x0) * 2 * (next.y1 - next.y0);
-                if (next.y1 - prev->y0 <= MAX_ROWS && area <= separate + MERGE_EXTRA_PIXELS) {
+                if (next.y1 <= prev->y0 + MAX_ROWS && area <= separate + MERGE_EXTRA_PIXELS) {
                     *prev = (rectangle){x0, x1, prev->y0, next.y1};
                     continue;
                 }
@@ -277,7 +279,7 @@ static bool prepare(aw_display_compact *d, const uint8_t *pixels, const uint16_t
         const unsigned row_bytes = r.x1 - r.x0;
         const bool contiguous = row_bytes == AW_VIDEO_STRIDE;
         const unsigned scratch_bytes = banded && !contiguous ? d->scratch_bytes - BAND_BYTES : d->scratch_bytes;
-        const unsigned max_rows = scratch_bytes / row_bytes;
+        const unsigned max_rows = contiguous && banded ? MAX_ROWS : scratch_bytes / row_bytes;
         for (unsigned y = r.y0; y < r.y1;) {
             unsigned rows = r.y1 - y;
             if (rows > max_rows)

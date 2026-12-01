@@ -38,6 +38,7 @@ typedef struct {
     unsigned index, active, front, rectangles;
     bool palette_ready[2];
     bool prelude_ok, idle_return_ok, clip_done, tail_done, done;
+    bool want_exit, have_exit;
 } builder;
 
 static bool bank_read(void *ctx, uint8_t bank, uint32_t offset, void *out, uint32_t bytes) {
@@ -312,6 +313,17 @@ static bool present(void *ctx, const uint8_t *pixels, const uint16_t *palette) {
     builder *b = ctx;
     if (b->done) return true;
     const unsigned n = b->vm.part == AW_STORM_PART ? b->index++ : 0;
+    if (b->tail_done) {
+        if (n == 2451) {
+            b->done = true;
+            b->have_exit = aw_storm_frame_hash(pixels, palette) == 0xa4f69ce7u;
+            if (b->have_exit) {
+                memcpy(b->saved_indices, pixels, sizeof(b->saved_indices));
+                memcpy(b->saved_palette, palette, sizeof(b->saved_palette));
+            }
+        }
+        return true;
+    }
     if (n >= CLIP_START && n < TAIL_START) memcpy(b->before, b->gram, sizeof(b->gram));
     if (!aw_display_pages_present(&b->display, pixels, palette, aw_video_band_identities(&b->video),
                                   select_page, show_page, draw_rect, NULL, b)) return false;
@@ -321,7 +333,7 @@ static bool present(void *ctx, const uint8_t *pixels, const uint16_t *palette) {
         const unsigned index = n - TAIL_START;
         const bool ok = build_tail(b, index, pixels, palette);
         b->tail_done = ok && index == AW_STORM_TAIL_FRAMES;
-        b->done = !ok || b->tail_done;
+        b->done = !ok || (b->tail_done && !b->want_exit);
         return true;
     }
     if (n < WARM_START) return true;
@@ -448,11 +460,27 @@ static bool build(builder *b) {
     return b->clip_done;
 }
 
+static bool write_exit(const char *path, const builder *b) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return false;
+    bool ok = true;
+    if (b->have_exit) {
+        uint8_t colors[AW_STORM_PALETTE_BYTES];
+        encode_palette(colors, b->saved_palette);
+        const unsigned bytes = 80 * AW_VIDEO_STRIDE;
+        ok = fwrite(colors, 1, sizeof(colors), f) == sizeof(colors) &&
+             fwrite(b->saved_indices, 1, bytes, f) == bytes &&
+             fwrite(b->saved_indices + AW_VIDEO_PAGE_BYTES - bytes, 1, bytes, f) == bytes;
+    }
+    return fclose(f) == 0 && ok;
+}
+
 int main(int argc, char **argv) {
-    if (argc != 3) return 1;
+    if (argc != 3 && argc != 4) return 1;
     builder *b = calloc(1, sizeof(*b));
     if (!b) return 1;
     b->directory = argv[1];
+    b->want_exit = argc == 4;
     if (!build(b)) {
         fprintf(stderr, "The DOS files did not produce the supported storm sequence.\n");
         free(b);
@@ -462,6 +490,7 @@ int main(int argc, char **argv) {
     if (!f) { free(b); return 1; }
     const bool wrote = fwrite(b->clip.data, 1, b->clip.bytes, f) == b->clip.bytes;
     const bool closed = fclose(f) == 0;
+    const bool exit_ok = !b->want_exit || write_exit(argv[3], b);
     free(b);
-    return wrote && closed ? 0 : 1;
+    return wrote && closed && exit_ok ? 0 : 1;
 }

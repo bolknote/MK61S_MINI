@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the optional intro cache from an existing local DOS data folder."""
+"""Prepare the optional intro caches from an existing local DOS data folder."""
 
 import argparse
 import os
@@ -33,13 +33,19 @@ def prepare(directory: Path) -> Path | None:
         target = directory / "AWSTORM.BIN"
         with tempfile.NamedTemporaryFile(dir=directory, prefix=".awstorm-", delete=False) as file:
             temporary = Path(file.name)
+        exit_temp = temporary.with_name(temporary.name + ".exit")
         try:
-            result = subprocess.run([helper, directory, temporary], stdout=subprocess.DEVNULL)
+            result = subprocess.run([helper, directory, temporary, exit_temp], stdout=subprocess.DEVNULL)
             if result.returncode == 2:
                 return None
             result.check_returncode()
+            if exit_temp.stat().st_size:
+                exit_target = directory / "AWEXIT.BIN"
+                exit_temp.replace(exit_target)
+                print(f"Prepared AWEXIT.BIN: {exit_target.stat().st_size} bytes")
             temporary.replace(target)
         finally:
+            exit_temp.unlink(missing_ok=True)
             temporary.unlink(missing_ok=True)
     print(f"Prepared AWSTORM.BIN: {target.stat().st_size} bytes")
     return target

@@ -216,12 +216,18 @@ function Invoke-AnotherStorm {
         $arguments += @('compress', 'optimize', 'memory') | ForEach-Object { Join-Path $zx0 "$_.c" }
         & $compiler.Source @arguments -o $helper
         if ($LASTEXITCODE -ne 0) { Write-Host 'The optional storm builder could not be compiled.'; return }
-        & $helper $Directory $temporary | Out-Null
+        & $helper $Directory $temporary "$temporary.exit" | Out-Null
         if ($LASTEXITCODE -ne 0) { return }
         $target = Join-Path $Directory 'AWSTORM.BIN'
+        if ((Get-Item -LiteralPath "$temporary.exit" -Force).Length -gt 0) {
+            $exitTarget = Join-Path $Directory 'AWEXIT.BIN'
+            Move-Item -LiteralPath "$temporary.exit" -Destination $exitTarget -Force
+            Write-Host "Prepared AWEXIT.BIN: $((Get-Item -LiteralPath $exitTarget).Length) bytes"
+        }
         Move-Item -LiteralPath $temporary -Destination $target -Force
         Write-Host "Prepared AWSTORM.BIN: $((Get-Item -LiteralPath $target).Length) bytes"
     } finally {
+        [IO.File]::Delete("$temporary.exit")
         [IO.File]::Delete($temporary)
         Remove-Item -LiteralPath $work -Force -Recurse
     }

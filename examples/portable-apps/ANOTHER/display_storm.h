@@ -79,12 +79,12 @@ typedef struct {
     aw_storm_frame frames[AW_STORM_FRAMES];
     aw_storm_rect rects[AW_STORM_RECTS + AW_STORM_PRELUDE_RECTS + AW_STORM_TAIL_RECTS];
     aw_storm_prelude prelude;
-    aw_storm_tail tail;
     uint32_t warm_hash[AW_STORM_WARM_FRAMES];
     uint16_t palette[2][16], first, at;
     uint8_t warmed, front;
     uint8_t pending, cursor;
     bool ready, ahead, staged, rendering;
+    aw_storm_tail tail;
 } aw_display_storm;
 
 typedef bool (*aw_storm_read_fn)(void *ctx, uint32_t offset, void *out, uint32_t size);

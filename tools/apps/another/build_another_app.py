@@ -46,6 +46,9 @@ def main():
     report = json.loads((args.build_dir / "ANOTHER.json").read_text())
     if cache := prepare(args.output_dir):
         report["storm_cache_sha256"] = hashlib.sha256(cache.read_bytes()).hexdigest()
+        exit_cache = args.output_dir / "AWEXIT.BIN"
+        if exit_cache.is_file():
+            report["exit_cache_sha256"] = hashlib.sha256(exit_cache.read_bytes()).hexdigest()
     report["app_sha256"] = hashlib.sha256((args.output_dir / "ANOTHER.APP").read_bytes()).hexdigest()
     report["game_data_included"] = False
     report["hardware_verified"] = False

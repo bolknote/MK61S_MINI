@@ -10,6 +10,8 @@ static unsigned calls;
 static uint32_t clock_ms;
 static uint16_t gram[2][AW_VIDEO_WIDTH * AW_VIDEO_HEIGHT];
 static bool paging, scroll_open, scroll_valid;
+static bool expect_ordinary;
+static unsigned reject_once;
 static unsigned selected, visible, write_offset, visible_offset;
 static uint8_t store[2 * AW_VIDEO_PAGE_BYTES], borrowed[12800];
 
@@ -27,6 +29,7 @@ static uint32_t color_service(uint32_t op, uint32_t a, uint32_t b, uint32_t byte
     (void)b; (void)bytes;
     if (op == MK61_SERVICE_KEYBOARD) { memset(payload, 0, 32); return 1; }
     assert(op == MK61_SERVICE_COLOR_DISPLAY);
+    if (reject_once && reject_once == a) { reject_once = 0; return 0; }
     switch (a) {
     case MK61_COLOR_PAGES_BEGIN_V2:
         assert(!paging && !scroll_valid && !scroll_open); paging = true; return 1;
@@ -46,7 +49,7 @@ static uint32_t color_service(uint32_t op, uint32_t a, uint32_t b, uint32_t byte
     case MK61_COLOR_SPI_HZ: return 24000000;
     case MK61_COLOR_PRESENT: {
         const mk61_service_color_frame *f = payload;
-        assert(paging || scroll_open);
+        assert(paging || scroll_open || expect_ordinary);
         assert(f->y >= 60 && f->y + f->height <= 260 && f->x + f->width <= AW_VIDEO_WIDTH);
         for (unsigned y = 0; y < f->height; ++y) for (unsigned x = 0; x < f->width; ++x) {
             const unsigned row = (f->y - 60 + y + (paging ? 0 : write_offset)) % AW_VIDEO_HEIGHT;
@@ -86,6 +89,7 @@ static void game_intro_game(void) {
     const mk61_app_services mock = {.call = color_service};
     aw_assets memory = {.capacity = sizeof(store), .store_read = read_store, .store_write = write_store};
     aw_display_pages pages;
+    aw_display_compact compact;
     aw_vm machine = {0};
     aw_video frame = {.front_page = 2};
     aw_display_storm cache = {.at = 2400, .ready = true};
@@ -94,8 +98,9 @@ static void game_intro_game(void) {
     for (unsigned i = 0; i < 16; ++i) palette[i] = (uint16_t)(i * 0x1111);
     mk61_api = &api; services = &mock; vm = &machine; video = &frame; storm = &cache;
     pages_display = &pages;
-    assert(aw_display_compact_init(&compact_display, &memory, 0, borrowed, sizeof(borrowed), borrowed, sizeof(borrowed)));
-    assert(aw_display_pages_init(&pages, &compact_display, AW_VIDEO_PAGE_BYTES));
+    compact_display = &compact;
+    assert(aw_display_compact_init(compact_display, &memory, 0, borrowed, sizeof(borrowed), borrowed, sizeof(borrowed)));
+    assert(aw_display_pages_init(&pages, compact_display, AW_VIDEO_PAGE_BYTES));
     pages_available = pages_ready = compact_ready = paging = true;
     scroll_ready = scroll_disabled = pump_failed = audio_open = scroll_open = scroll_valid = false;
     input = (aw_input){0}; last_frame = next_keys = clock_ms = 0;
@@ -114,12 +119,32 @@ static void game_intro_game(void) {
         }
     }
     assert(end_scroll());
+    /* A deferred write can fail inside the audio/input pump, between two
+     * frames. The next present must redraw the entire picture and keep playing. */
+    assets = &memory;
+    machine.part = AW_STORM_PART;
+    expect_ordinary = true;
+    for (unsigned i = 0; i < 2; ++i) {
+        assert(restore_pages());
+        pages_ready = true;
+        memset(gram, 0x77, sizeof(gram));
+        storm_exit.enabled = true;
+        storm_exit.pending = i ? EXIT_SEND_WINDOW : EXIT_SHOW_BLACK;
+        storm_exit.deadline = 0;
+        reject_once = i ? MK61_COLOR_PRESENT : MK61_COLOR_PAGE_SHOW;
+        pump(NULL);
+        assert(storm_exit.failed && !storm_exit.pending && !pump_failed && !reject_once);
+        assert(present(NULL, pixels, palette));
+        assert(!pages_ready && !paging && !storm_exit.enabled);
+        for (unsigned p = 0; p < AW_VIDEO_WIDTH * AW_VIDEO_HEIGHT; ++p)
+            assert(gram[0][p] == palette[(pixels[p / 2] >> (p & 1 ? 0 : 4)) & 15]);
+    }
 }
 
 int main(void) {
     leave_intro(2400, false);
     leave_intro(0, true);
     game_intro_game();
-    puts("Another World interrupted-intro cache invalidation passed");
+    puts("Another World interrupted intro and deferred-display recovery passed");
     return 0;
 }

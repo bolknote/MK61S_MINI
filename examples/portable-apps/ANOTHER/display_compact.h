@@ -1,6 +1,8 @@
 #ifndef ANOTHER_DISPLAY_COMPACT_H
 #define ANOTHER_DISPLAY_COMPACT_H
 #include "display.h"
+/* Half-open horizontal bounds count packed INDEX4 pairs. Vertical bounds count rows. */
+typedef struct { uint8_t x0, x1, y0, y1; } aw_display_window;
 /* The previous frame lives losslessly in the borrowed framebuffer when it
  * fits, or in the reserved PSRAM range otherwise. Scratch is only used after
  * comparing the previous frame, so it may be the same borrowed framebuffer.
@@ -16,6 +18,8 @@ typedef struct {
     uint32_t scroll_ids[AW_VIDEO_BANDS];
     uint16_t palette[16];
     aw_assets *assets;
+    const aw_display_window *windows;
+    uint8_t window_count;
     bool valid, external;
 } aw_display_compact;
 typedef bool (*aw_display_wait_fn)(void *ctx);
