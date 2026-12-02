@@ -119,6 +119,9 @@ static void path(char out[1024],const char* name) {
     if(!strncmp(name,prefix,strlen(prefix))) name+=strlen(prefix);
     assert(snprintf(out,1024,"%s/%s",asset_dir,name)<1024);
 }
+#ifdef SPECTRUM_WIDE_COMPARE_BANK_AGE
+#include "spectrum_wide_probe/host_bank_age.h"
+#endif
 static uint32_t call(uint32_t op,uint32_t a,uint32_t b,uint32_t c,void* payload) {
     if(++calls>2000000) { fprintf(stderr,"APP stalled action=%u screen=%s\n",action,ui);abort(); }
     if(op==MK61_SERVICE_CAPABILITIES) return MK61_SERVICE_CAP_MEMORY|MK61_SERVICE_CAP_COLOR_DISPLAY|
@@ -291,13 +294,21 @@ static uint32_t call(uint32_t op,uint32_t a,uint32_t b,uint32_t c,void* payload)
         }
         if(a==MK61_COLOR_PAGES_BEGIN_V2) return 0;
         if(a==MK61_COLOR_SCROLL_BEGIN) return video_scroll?1:3;
-        if(a==MK61_COLOR_SCROLL_END) {video_scroll=true;return 1;}
+        if(a==MK61_COLOR_SCROLL_END) {
+#ifdef SPECTRUM_WIDE_COMPARE_BANK_AGE
+            if(micros_now<wide_lcd_last) return 2;
+#endif
+            video_scroll=true;return 1;
+        }
         if(a==MK61_COLOR_PALETTE64) { assert(c==128 && payload);return ++palette_calls%5?1:2; }
         if(a==MK61_COLOR_FORMATS) return preferences_phase?1u<<MK61_COLOR_CELL565:0;
         assert(a==MK61_COLOR_PRESENT);mk61_service_color_frame* f=payload;
         const unsigned format=f->format&~MK61_COLOR_PRESERVE_OUTSIDE;
         if(SPECTRUM_HAS_EXTENDED_VIDEO && (format==MK61_COLOR_INDEX4 || format==MK61_COLOR_CELL565)) {
             assert(f->pixel_bytes<=SPECTRUM_VIDEO_WORK_BYTES && f->width<=320 && f->height<=64);
+#ifdef SPECTRUM_WIDE_COMPARE_BANK_AGE
+            if(!wide_host_present(f)) return 2;
+#endif
 #if SPECTRUM_HAS_TIMEX_2068
             if(!strcmp(opened_name,"TC2068.Z80"))
                 assert(spectrum_model(&machine)==SPECTRUM_TC2068 && machine.timex_hsr==0x80 && machine.timex_mode==0x86);
@@ -351,7 +362,8 @@ static uint32_t call(uint32_t op,uint32_t a,uint32_t b,uint32_t c,void* payload)
         }
         assert(a==MK61_SERVICE_KEY_BITMAP && b==32);memset(payload,0,32);pump();
 #ifdef SPECTRUM_WIDE_PROBE_HOST
-        if(machine.frames>=(getenv("WIDE_INTERRUPT")?30u:605u)) ((uint8_t*)payload)[0x90/8]=1;
+        // Let pending LCD slots reach the panel after the guest's final HALT.
+        if(machine.frames>=(getenv("WIDE_INTERRUPT")?30u:620u)) ((uint8_t*)payload)[0x90/8]=1;
         return 1;
 #endif
         if(opened_name) {
@@ -977,6 +989,9 @@ int main(int argc,char** argv) {
     remote_audio=true;
     assert(!spectrum_app_main());
     assert(!psram && !workspace && !generator.sample && audio_opens==audio_closes);
+#ifdef SPECTRUM_WIDE_COMPARE_BANK_AGE
+    wide_host_finish();
+#endif
     return 0;
 #endif
 #if !SPECTRUM_APP_PROFILE

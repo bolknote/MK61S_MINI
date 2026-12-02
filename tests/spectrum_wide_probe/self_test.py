@@ -13,7 +13,7 @@ import zlib
 
 import capture
 from fixtures import FRAMES, ORDER, paging_table, snapshot
-from report import RECORD, decode_trace, summarize
+from report import RECORD, V1_FIELDS, V1_RECORD, decode_trace, summarize
 from resident import BANKS, COUNTERS, ERROR_COUNTERS, GRAM, MARKER, WORDS, checksum, verify_capture
 
 HERE = Path(__file__).resolve().parent
@@ -88,10 +88,12 @@ def test_capture_slot(output, packet, trace):
     assert [c.args[0] for c in port.send.call_args_list][-3:] == [b"\x07", b"\x07", b"\x1e\x90"]
 
 
-def exercise(folder, packet):
+def exercise(folder, packet, compare_bank_age=False):
     flags = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
     if os.getenv("MK61_TEST_SANITIZERS") == "1":
         flags.extend(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"])
+    if compare_bank_age:
+        flags.append("-DSPECTRUM_WIDE_COMPARE_BANK_AGE")
     cc = os.environ.get("CC", "clang")
     subprocess.run([cc, *flags, str(HERE / "trace_test.c"), "-o", str(folder / "trace_test")], check=True)
     subprocess.run([str(folder / "trace_test")], check=True)
@@ -120,18 +122,41 @@ def exercise(folder, packet):
 
     launch("fixture interrupted", WIDE_INTERRUPT="1")
     assert path.read_bytes() == empty
+    ay_control = None
     for i in range(len(ORDER)):
         before = path.read_bytes()
         launch("trace saved")
         after = path.read_bytes()
         assert after[:i * RECORD.size] == before[:i * RECORD.size]
-        assert len(decode_trace(after, i + 1)) == i + 1
+        assert len(decode_trace(after, i + 1, compare_bank_age)) == i + 1
+        if compare_bank_age:
+            events = (folder / "ay-events.txt").read_bytes()
+            assert len(events.splitlines()) == 1210
+            if ay_control is None:
+                ay_control = events
+            assert events == ay_control
+            panel = (folder / "panel.idx4").read_bytes()
+            pixels = panel[8*160:312*160]
+            stride = 32 * 160
+            assert tuple(zlib.crc32(pixels[i:i+stride]) for i in range(0, len(pixels), stride)) == BANKS[1][:8] + MARKER
         if i == 0:
             test_capture_slot(folder / "capture", packet, after)
     valid = path.read_bytes()
-    runs = decode_trace(valid)
-    assert all(r["read_us"] and r["capture_us"] for r in runs)
-    assert set(summarize(runs)) == set(ORDER)
+    runs = decode_trace(valid, compare_bank_age=compare_bank_age)
+    assert all(r["capture_us"] for r in runs)
+    if compare_bank_age:
+        assert all(r["two_frame_samples"] > 0 for r in runs if r["bank_age_limit"] == 2)
+        assert runs[0] == runs[3] and runs[1] == runs[2]
+        assert len(summarize(runs, True)) == 2
+    else:
+        assert all(r["read_us"] for r in runs)
+        assert set(summarize(runs)) == set(ORDER)
+        old_trace = bytearray()
+        for i, run in enumerate(runs, 1):
+            raw = V1_RECORD.pack(b"WBG1", i, *(run[k] for k in V1_FIELDS), 0)
+            old_trace += raw[:-4] + struct.pack("<I", checksum(raw[:-4]))
+        assert decode_trace(old_trace) == [{k: run[k] for k in V1_FIELDS} for run in runs]
+        must_fail(decode_trace, old_trace, 4, True)
     launch("four runs recorded")
     assert path.read_bytes() == valid
     for bad in (valid[:-1], valid[RECORD.size:2 * RECORD.size] + valid[RECORD.size:],
@@ -144,10 +169,13 @@ def exercise(folder, packet):
     damaged = bytearray(valid)
     damaged[8 + 4 * 3] ^= 1  # finished
     struct.pack_into("<I", damaged, RECORD.size - 4, checksum(damaged[:RECORD.size - 4]))
-    must_fail(decode_trace, damaged)
+    must_fail(decode_trace, damaged, len(ORDER), compare_bank_age)
+    path.write_bytes(valid)
+    return runs
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="spectrum-wide-") as tmp:
-        exercise(Path(tmp), test_packet())
-    print("Wide A/B/B/A APP, 600 guest frames per run, first-strip accounting and WSP4 verification PASS")
+    for compare in (False, True):
+        with tempfile.TemporaryDirectory(prefix="spectrum-wide-") as tmp:
+            exercise(Path(tmp), test_packet(), compare)
+    print("Wide bank cadence and bank retention A/B/B/A, LCD pixels, AY events and WSP4 verification PASS")

@@ -4,6 +4,7 @@ import zlib
 
 FRAMES = 600
 ORDER = ("REPEAT", "ALTERN", "ALTERN", "REPEAT")
+BANK_AGE_LIMITS = (1, 2, 2, 1)
 
 
 def paging_table(alternate):

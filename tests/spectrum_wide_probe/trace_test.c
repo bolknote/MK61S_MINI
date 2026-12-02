@@ -30,6 +30,7 @@ static void exercise(uint32_t start) {
     assert(t.samples==1 && t.total_us==64 && t.bank_us==12 && t.latch_us==8 && t.capture_us==3);
     assert(t.read_us==5 && t.decode_us==8 && t.prep_wait_us==3 && t.ready_wait_us==6);
     assert(t.queue_us==19 && t.queue_call_us==7 && t.busy_replies==1 && !t.unmatched && !t.errors);
+    assert(t.source_age_us==46 && t.source_max_us==46); // The repeated frame itself was published at 118.
 
     /* Prefetch a previous guest bank while the last visible frame still owns the LCD. */
     at(166);wide_guest(true,4,0,false);

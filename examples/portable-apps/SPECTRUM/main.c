@@ -12,6 +12,9 @@
 #ifndef SPECTRUM_WIDE_OBSERVE
 #define SPECTRUM_WIDE_OBSERVE(...) ((void)0)
 #endif
+#ifndef SPECTRUM_WIDE_RETAIN_TWO_FRAMES
+#define SPECTRUM_WIDE_RETAIN_TWO_FRAMES 0
+#endif
 
 static const mk61_app_services* services;
 static inline uint32_t pacing_clock_us(void) {
@@ -85,7 +88,7 @@ typedef struct {
     bool active,ready,clear,pages,selected,transaction,repainted,packed;
 #if SPECTRUM_HAS_PENTAGON
     uint32_t ready_guard_us,capture_guard_us;
-    uint8_t alternate_age; // 2 for this guest frame, 1 for the previous one, 0 when expired.
+    uint8_t alternate_age; // One bit shifts toward zero for each guest frame since publication.
     bool clipped,gap_right,prefetched;
     spectrum_wide_gap gaps[SPECTRUM_WIDE_STRIPS];
 #endif
@@ -533,10 +536,22 @@ static bool pentagon_capture(video_output* out,uint8_t* work) {
     return true;
 }
 
+static inline unsigned wide_published_bit(void) { return SPECTRUM_WIDE_RETAIN_TWO_FRAMES?4u:2u; }
+
+static inline void wide_publish_bank(video_output* out) {
+    if(out->pending==SPECTRUM_VIDEO_WIDE &&
+       out->saved.previous==(bank_memory.paging&8?WIDE_REFERENCE:RASTER_BASE))
+        out->alternate_age=wide_published_bit();
+    else out->alternate_age>>=1;
+}
+
 static void prefetch_wide(video_output* out) {
     if(out->prefetched || out->pending!=SPECTRUM_VIDEO_WIDE || !out->saved.previous) return;
-    const bool retained=out->alternate_age==1;
-    const unsigned page=((bank_memory.paging>>3)&1)^retained;
+    unsigned age=out->alternate_age==(wide_published_bit()>>1);
+    // Each capture or accepted prefetch clears the history. Every retained
+    // publication therefore follows the frame that already owns the LCD.
+    if(SPECTRUM_WIDE_RETAIN_TWO_FRAMES && out->alternate_age==1) age=2;
+    const unsigned page=((bank_memory.paging>>3)&1)^(age!=0);
     const uint32_t address=page?WIDE_REFERENCE:RASTER_BASE;
     const spectrum_pentagon_changes* changes=machine.pentagon_video;
     if(address!=out->saved.previous || !changes || changes->mode!=SPECTRUM_VIDEO_WIDE ||
@@ -547,7 +562,7 @@ static void prefetch_wide(video_output* out) {
     // The resident owns the remaining strips. Latch the clean alternate
     // with the FLASH phase of the completed guest frame that selected it.
     out->saved.previous=out->saved.address;out->saved.address=address;
-    out->saved.previous_frames=out->saved.frames;out->saved.frames=machine.frames-retained;
+    out->saved.previous_frames=out->saved.frames;out->saved.frames=machine.frames-age;
     out->alternate_age=0;out->pending=0;out->prefetched=true;
     SPECTRUM_WIDE_OBSERVE(prefetch,out->saved.frames,page);
 }
@@ -1893,12 +1908,7 @@ static __attribute__((noinline)) void emulate_session(void) {
             SPECTRUM_WIDE_OBSERVE(guest,video.pending==SPECTRUM_VIDEO_WIDE,machine.frames,
                 (bank_memory.paging>>3)&1,machine.cpu.halted && !machine.cpu.iff1);
 #if SPECTRUM_HAS_PENTAGON
-            // A switch back to the displayed bank leaves one opportunity
-            // to present the alternate that completed while the LCD was busy.
-            if(video.pending==SPECTRUM_VIDEO_WIDE &&
-               video.saved.previous==(bank_memory.paging&8?WIDE_REFERENCE:RASTER_BASE))
-                video.alternate_age=2;
-            else video.alternate_age>>=1;
+            wide_publish_bank(&video);
 #endif
             if(video.active || video.pending) goto paced;
             if(SPECTRUM_HAS_PENTAGON && video.pages) video_begin(&video,0);

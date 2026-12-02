@@ -9,8 +9,8 @@ import re
 import sys
 import time
 
-from fixtures import FRAMES, ORDER
-from report import RECORD, decode_trace
+from fixtures import BANK_AGE_LIMITS, FRAMES, ORDER
+from report import RECORD, V1_RECORD, decode_trace
 from resident import COUNTERS, ERROR_COUNTERS, PACKET_BYTES, verify_capture
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -119,7 +119,7 @@ def wsp4_failure(port):
     return missing_wsp4_record(boots[0])
 
 
-def run_slot(port, output, number):
+def run_slot(port, output, number, compare_bank_age=False):
     status = port.status()
     if "RUNTIME=NONE" not in status or "LCD_WIDE_FEED=7" not in status:
         raise ValueError("expected an idle resident in wide-feed7")
@@ -143,19 +143,24 @@ def run_slot(port, output, number):
     hil.leave_app(port)
     trace = hil.download(port, FOLDER + "/TRACE.BIN")
     (output / "TRACE.BIN").write_bytes(trace)
-    decode_trace(trace, number)
+    decode_trace(trace, number, compare_bank_age)
     return result
 
 
 def run(package, output):
     manifest = json.loads((package / "manifest.json").read_text())
-    if (set(manifest["sha256"]) != FILES or tuple(manifest["order"]) != ORDER or
+    limits = tuple(manifest.get("bank_age_limits", (1,)*4))
+    compare_bank_age = limits == BANK_AGE_LIMITS
+    order = ("REPEAT",)*4 if compare_bank_age else ORDER
+    if (set(manifest["sha256"]) != FILES or tuple(manifest["order"]) != order or
+            limits not in ((1,)*4, BANK_AGE_LIMITS) or
             (manifest["resident_build"], manifest["resident_crc"]) != (BUILD, CRC)):
         raise ValueError("wrong Wide package")
     payloads = {name: (package / "WDWN1201" / name).read_bytes() for name in sorted(FILES)}
     if any(hashlib.sha256(data).hexdigest() != manifest["sha256"][name] for name, data in payloads.items()):
         raise ValueError("local Wide package hash mismatch")
-    if payloads["TRACE.BIN"] != bytes(RECORD.size * len(ORDER)):
+    layouts = (RECORD,) if compare_bank_age else (RECORD, V1_RECORD)
+    if not any(payloads["TRACE.BIN"] == bytes(layout.size * len(order)) for layout in layouts):
         raise ValueError("Wide package already contains measurements")
     output.mkdir(parents=True, exist_ok=False)
     hil.wait_usb_identity()
@@ -170,8 +175,8 @@ def run(package, output):
                 hil.upload(port, FOLDER + "/" + name, data)
             if b"LCD_WIDE_FEED=7" not in port.command("display wide-feed7"):
                 raise ValueError("could not select wide-feed7")
-            for n, fixture in enumerate(ORDER, 1):
-                result = run_slot(port, output, n)
+            for n, fixture in enumerate(order, 1):
+                result = run_slot(port, output, n, compare_bank_age)
                 print(n, fixture, json.dumps(result), flush=True)
         finally:
             if owned:

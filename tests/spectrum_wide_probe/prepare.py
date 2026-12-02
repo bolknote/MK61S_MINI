@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import sys
 
-from fixtures import FRAMES, ORDER, snapshot
+from fixtures import BANK_AGE_LIMITS, FRAMES, ORDER, snapshot
 from report import RECORD
 
 HERE = Path(__file__).resolve().parent
@@ -22,6 +22,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / ".build/spectrum-wide-probe")
     parser.add_argument("--toolchain", type=Path)
+    parser.add_argument("--compare-bank-age", action="store_true", help="same REPEAT input, bank ages 1/2/2/1")
     args = parser.parse_args()
     build = args.output.resolve()
     sd = build / "WDWN1201"
@@ -32,6 +33,8 @@ def main():
                "--arm-toolchain-bin", str(compiler_bin(args.toolchain)), "--name", "ZXVIDEO",
                "--define", "SPECTRUM_APP_PROFILE=3", "--define", "Z80_NO_WAIT_STATES",
                "--output-dir", str(arm)]
+    if args.compare_bank_age:
+        command.extend(["--define", "SPECTRUM_WIDE_COMPARE_BANK_AGE"])
     for source in [HERE / "app.c", *[ROOT / s for s in SOURCES[1:]]]:
         command.extend(["--source", str(source)])
     subprocess.run(command, cwd=ROOT, check=True)
@@ -44,7 +47,9 @@ def main():
     (sd / "ALTERN.SZX").write_bytes(snapshot(True))
     (sd / "TRACE.BIN").write_bytes(bytes(RECORD.size * len(ORDER)))
     names = ("ZXVIDEO.APP", "AY.S3M", "48.rom", "128-0.rom", "128-1.rom", "REPEAT.SZX", "ALTERN.SZX", "TRACE.BIN")
-    manifest = dict(order=ORDER, guest_frames=FRAMES, rp2040_mhz=125, m3_mhz=72, spi_mhz=24,
+    manifest = dict(order=("REPEAT",)*4 if args.compare_bank_age else ORDER,
+                    bank_age_limits=BANK_AGE_LIMITS if args.compare_bank_age else (1,)*4,
+                    guest_frames=FRAMES, rp2040_mhz=125, m3_mhz=72, spi_mhz=24,
                     resident_build="445C5E9F", resident_crc="4585BB8B", wide_feed=7,
                     app_memory_bytes=json.loads((arm / "ZXVIDEO.json").read_text())["memory_bytes"],
                     sha256={name: hashlib.sha256((sd / name).read_bytes()).hexdigest() for name in names})

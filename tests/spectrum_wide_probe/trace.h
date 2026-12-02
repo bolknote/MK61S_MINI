@@ -11,19 +11,21 @@ typedef struct {
     uint32_t total_us, bank_us, latch_us, capture_us, read_us, decode_us;
     uint32_t prep_wait_us, ready_wait_us, queue_us, queue_call_us;
     uint32_t early_read_us, early_decode_us;
+    uint32_t bank_age_limit, two_frame_samples, source_age_us, source_max_us;
 } wide_totals;
 
-typedef struct { uint32_t frame, page, time; bool valid; } wide_publication;
+typedef struct { uint32_t frame, page, time, published; bool valid; } wide_publication;
 typedef struct {
     wide_publication bank;
     uint32_t latch, prepare, ready, first_call, call, read;
     uint32_t capture_us, prepare_us, read_us, early_prepare_us, early_read_us, call_us, busy;
-    bool active, prefetched, preparing, ready_valid, called;
+    bool active, prefetched, preparing, ready_valid, called, two_frames_old;
 } wide_first;
 
 static struct {
     wide_totals totals;
     wide_publication guest[2];
+    unsigned last_page;
     wide_first first;
     uint32_t start,end;
     bool end_valid, sent;
@@ -36,13 +38,14 @@ static void wide_guest(bool wide,uint32_t frame,unsigned page,bool finished) {
         wide_trace.totals.finished=1;wide_trace.first=(wide_first){0};wide_trace.sent=false;
         return;
     }
-    wide_publication last=wide_trace.guest[0];
-    wide_trace.guest[1]=last;
+    wide_publication last=wide_trace.guest[wide_trace.last_page];
     /* The fixture never writes either screen during the measured loop. A repeat
      * with the same FLASH phase has been available since its first publication. */
     const bool retained=last.valid && last.page==page && !((last.frame^frame)&16);
-    wide_trace.guest[0]=(wide_publication){frame,page,retained?last.time:wide_now(),true};
-    if(!last.valid) wide_trace.start=wide_trace.guest[0].time;
+    const uint32_t now=wide_now();
+    wide_trace.guest[page]=(wide_publication){frame,page,retained?last.time:now,now,true};
+    wide_trace.last_page=page;
+    if(!last.valid) wide_trace.start=wide_trace.guest[page].time;
     ++wide_trace.totals.guest_frames;
     if(last.valid && page!=last.page) ++wide_trace.totals.bank_changes;
 }
@@ -51,10 +54,9 @@ static void wide_latch(uint32_t frame,unsigned page,bool prefetched) {
     if(wide_trace.totals.finished) return;
     wide_first* f=&wide_trace.first;
     *f=(wide_first){.active=true,.prefetched=prefetched,.latch=wide_now()};
-    for(unsigned i=0;i<2;++i) {
-        const wide_publication* p=&wide_trace.guest[i];
-        if(p->valid && p->frame==frame && p->page==page) {f->bank=*p;break;}
-    }
+    const wide_publication* p=&wide_trace.guest[page];
+    if(p->valid && p->frame==frame) f->bank=*p;
+    f->two_frames_old=prefetched && wide_trace.guest[wide_trace.last_page].frame-frame==2;
 }
 static void wide_capture_begin(bool wide,uint32_t frame,unsigned page) {
     if(wide) wide_latch(frame,page,false);
@@ -113,6 +115,10 @@ static void wide_account(const wide_first* f,uint32_t now) {
        f->capture_us+f->prepare_us>ready-latch || f->read_us>f->prepare_us ||
        f->early_read_us>f->early_prepare_us || f->call_us>total-queue) {++t->errors;return;}
     ++t->samples;t->prefetched+=f->prefetched;t->early_latches+=!latch;t->early_ready+=!ready;
+    t->two_frame_samples+=f->two_frames_old;
+    const uint32_t age=now-f->bank.published;
+    t->source_age_us+=age;
+    if(age>t->source_max_us) t->source_max_us=age;
     t->busy_replies+=f->busy;
     t->total_us+=total;t->bank_us+=bank;t->latch_us+=latch-bank;
     t->capture_us+=f->capture_us;t->read_us+=f->read_us;t->decode_us+=f->prepare_us-f->read_us;
