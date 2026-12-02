@@ -68,17 +68,55 @@ def baseline(status):
     return values
 
 
-def capture_packet(port):
-    for _ in range(4):
+def capture_packet(port, output):
+    for attempt in range(4):
         port.data.clear()
         port.send(b"\x07")
-        raw = port.wait(lambda b: b"WSP_BUSY" in b or
-                        (b"WSP4" in b and len(b) >= b.index(b"WSP4") + PACKET_BYTES), 3)
+        try:
+            raw = port.wait(lambda b: b"WSP_BUSY" in b or
+                            (b"WSP4" in b and len(b) >= b.index(b"WSP4") + PACKET_BYTES), 3)
+        except TimeoutError:
+            if attempt == 0 and not port.data:
+                evidence = wsp4_failure(port)
+                if evidence:
+                    (output / "wsp4-missing.json").write_text(json.dumps(evidence) + "\n")
+            raise
         at = raw.find(b"WSP4")
         if at >= 0:
             return raw[at:at + PACKET_BYTES]
         time.sleep(0.2)
     raise ValueError("final Wide frame did not reach GRAM")
+
+
+def missing_wsp4_record(boots):
+    return {"uid": hil.UID, "build": BUILD, "crc": CRC, "boots": boots, "app": APP,
+            "marker": "34129171", "silent_requests": 2, "live_status_replies": 3}
+
+
+def wsp4_failure(port):
+    """Distinguish a missing handler from a late frame or a broken CDC link."""
+    required = {f"BUILD={BUILD}", f"EXPECTED={CRC}", f"ACTUAL={CRC}", "FIRMWARE_CRC=valid",
+                "TERMINAL=RAW", "RUNTIME=APP", f"PATH=[{APP}]", "LCD_FRAME_CRC=34129171"}
+    boots = []
+    for i in range(3):
+        state = port.status()
+        match = re.search(r"\bBOOTS=(\d+)\b", state)
+        if not required <= set(state.split()) or not match:
+            return None
+        boots.append(int(match[1]))
+        if i == 2:
+            break
+        port.data.clear()
+        port.send(b"\x07")
+        try:
+            port.wait(lambda b: b"WSP" in b, 2)
+            return None  # Even WSP_BUSY or a partial WSP4 proves the handler spoke.
+        except TimeoutError:
+            if port.data:
+                return None  # Unexpected or truncated bytes are not proof of silence.
+    if len(set(boots)) != 1:
+        return None
+    return missing_wsp4_record(boots[0])
 
 
 def run_slot(port, output, number):
@@ -97,7 +135,7 @@ def run_slot(port, output, number):
         port.pump(0.06)
         if b"SP STATE=PAUSED" in port.data:
             raise ValueError("Wide fixture closed before its final frame")
-    packet = capture_packet(port)
+    packet = capture_packet(port, output)
     (output / f"{number}-packet.bin").write_bytes(packet)
     result = verify_capture(packet, base)
     port.send(b"\x1e\x90")
