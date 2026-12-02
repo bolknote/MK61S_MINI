@@ -1,0 +1,51 @@
+{
+  "uid": "E6657CD423721C35",
+  "seconds": 720,
+  "series": "ABBAAB",
+  "clocks": [
+    125000000,
+    24000000
+  ],
+  "config_name": "AW2482.CFG",
+  "config": {
+    "A": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
+    "B": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c"
+  },
+  "startup": "One retail smoke, then both diagnostics reserve the one rebase for frame 2483",
+  "files": {
+    "AWP2482.APP": {
+      "sha256": "36aecf5de42c16f22653655e2d5e32fd587b2ea470493831515538e83d611274",
+      "bytes": 33321
+    },
+    "AWRET82.APP": {
+      "sha256": "3e3d75d6e1ef361bfacdbf2a1b376fa4b80084e98b40a30a262a0009391218aa",
+      "bytes": 35517
+    },
+    "AWPS82.BIN": {
+      "sha256": "a7342091834d5eb70de673e89fde987790a939a024c25db4e7f67f85554d59e1",
+      "bytes": 40358
+    },
+    "AWPE82.BIN": {
+      "sha256": "75f6f6868b66b0333e5646f32eea3d6793a8b6c2b67dc311c8bf68b066d55d1a",
+      "bytes": 25632
+    }
+  },
+  "apps": {
+    "AWP2482.APP": {
+      "crc": "943BCDB6",
+      "memory": 41353
+    },
+    "AWRET82.APP": {
+      "crc": "BF644436",
+      "memory": 41356
+    }
+  },
+  "scripts": {
+    "/Users/bolk/Projects/MK61S_MINI/tests/another_world_spi/preload2483/build.py": "6bdf1156047a05303ce583ca32a651f447bf55008865bb2d6e61a241bf0156b3",
+    "/Users/bolk/Projects/MK61S_MINI/tests/another_world_spi/preload2483/spare.h": "d63e9027b3a79768ae73accb3a51974e6ac8becd7dad9cdf6a17c13303d828ab",
+    "/Users/bolk/Projects/MK61S_MINI/tests/another_world_spi/preload2483/device.py": "0997ebbe8423a8d10c0b35e554dbeeeacbbb14b1b4e5cc3eb40d7825b9248110",
+    "/Users/bolk/Projects/MK61S_MINI/tests/another_world_spi/preload2482/device.py": "68105f98e4d512437dc383e88208e023c88f5fedfd681eb85e4054e77adc6915",
+    "/Users/bolk/Projects/MK61S_MINI/tests/another_world_spi/storm_exit/gram/tune/window_ab.py": "c2974e6d0164f31733f1f2e512df3d94fa85143e454734a710403c595ef2e47d",
+    "/Users/bolk/Projects/MK61S_MINI/tests/hil_mk61_ai.py": "ea2b6057901fc1f2aa5953420f4eab59fad5429299b431a9b67300a5111d9d78"
+  }
+}
