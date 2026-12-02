@@ -28,23 +28,32 @@ void check_exp32() {
   for(unsigned i=0;i<64;++i)
     table[i]=std::uint32_t(std::ldexp(std::exp2(double(i)/64),30));
   const auto scale=[&](unsigned i){return table[i];};
-  using mk61ai::exp32_negative;
-  assert(exp32_negative(0,scale)==0x3f800000U);
-  assert(exp32_negative(0xb3000000U,scale)==0x3f800000U);
-  assert(!exp32_negative(0xb3000001U,scale)); // Ambiguous at the midpoint below one.
-  assert(!exp32_negative(0xc2a00001U,scale));
-  assert(!exp32_negative(0x3f800000U,scale));
+  using mk61ai::exp32;
+  assert(exp32(0,scale)==0x3f800000U);
+  assert(exp32(0x80000000U,scale)==0x3f800000U);
+  assert(exp32(0xb3000000U,scale)==0x3f800000U);
+  assert(exp32(0x33000000U,scale)==0x3f800000U);
+  assert(!exp32(0xb3000001U,scale)); // Ambiguous at the midpoint below one.
+  assert(!exp32(0x33800000U,scale)); // Ambiguous at the midpoint above one.
+  assert(!exp32(0xc2a00001U,scale));
+  assert(!exp32(0x42a00001U,scale));
+  assert(!exp32(0x7f800000U,scale));
+  assert(!exp32(0x7fc00000U,scale));
+  assert(exp32(0x3f800000U,scale)==0x402df854U);
   std::mt19937 rng(0x619032U);
-  unsigned accepted=0;
-  for(unsigned i=0;i<100000;++i) {
-    const std::uint32_t input=0xb3000000U+rng()%0x0fa00001U;
-    const auto result=exp32_negative(input,scale);
-    if(!result) continue;
-    assert(result==bits(float(std::exp(double(real(input))))));
-    ++accepted;
+  for(const std::uint32_t sign:{0U,0x80000000U}) {
+    unsigned accepted=0;
+    for(unsigned i=0;i<100000;++i) {
+      const std::uint32_t input=sign|(0x33000000U+rng()%0x0fa00001U);
+      const auto result=exp32(input,scale);
+      if(!result) continue;
+      assert(result==bits(float(std::exp(double(real(input))))));
+      ++accepted;
+    }
+    assert(accepted>65000 && accepted<99000);
+    std::printf("FP32 %s exponential: %u decided intervals and boundary fallbacks PASS\n",
+                sign?"negative":"positive",accepted);
   }
-  assert(accepted>65000 && accepted<99000);
-  std::printf("FP32 negative exponential: %u decided intervals and boundary fallbacks PASS\n",accepted);
 }
 int main() {
   const std::uint32_t edges[]={0,0x80000000,1,0x7fffff,0x800000,0x800001,0x3f000000,0x3f7fffff,0x3f800000,0x3f800001,0x40000000,0x7f7fffff,0x7f800000,0xff800000,0x7fc01234,0x7f800001};
