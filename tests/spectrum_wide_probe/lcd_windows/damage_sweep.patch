@@ -1,0 +1,84 @@
+diff --git a/examples/portable-apps/SPECTRUM/pentagon_video.c b/examples/portable-apps/SPECTRUM/pentagon_video.c
+index e2e22846..2418023e 100644
+--- a/examples/portable-apps/SPECTRUM/pentagon_video.c
++++ b/examples/portable-apps/SPECTRUM/pentagon_video.c
+@@ -308,13 +308,13 @@ static bool wide_group_changed(const uint8_t* pixels,const uint8_t* bits,const u
+
+ static void wide_damage(spectrum_video_damage* damage,unsigned line,const uint8_t* pixels,
+                         const uint8_t* bits,const uint8_t* attrs) {
+-    // A dense row can enclose the damage by decoding only its two ends.
++    // Once a row establishes the right edge, later rows only need to widen it.
+     unsigned left=0,right=WIDE_WIDTH/WIDE_GROUP_PIXELS;
+     while(left<right && !wide_group_changed(pixels,bits,attrs,left)) ++left;
+     if(left==right) return;
+-    while(right>left+1 && !wide_group_changed(pixels,bits,attrs,right-1)) --right;
+     spectrum_video_include_cell(damage,left,line,1);
+-    spectrum_video_include_cell(damage,right-1,line,1);
++    while(right>damage->right && !wide_group_changed(pixels,bits,attrs,right-1)) --right;
++    damage->right=right;
+ }
+ static bool wide_strip(const spectrum* s,const spectrum_video_snapshot* saved,unsigned bank,unsigned first,
+                        unsigned rows,uint8_t* pixels,mk61_service_color_frame* frame) {
+@@ -337,19 +337,26 @@ static bool wide_strip(const spectrum* s,const spectrum_video_snapshot* saved,un
+     }
+     spectrum_video_damage damage={0};
+     uint8_t* target=pixels;
+-    for(unsigned cell=0;cell<rows/8;++cell,raw+=WIDE_NATIVE_GROUP) {
+-        wide_attributes(raw,WIDE_COLUMNS,(saved->frames&16)!=0);
+-        if(previous) wide_attributes(previous,WIDE_COLUMNS,(saved->previous_frames&16)!=0);
+-        const bool colors_same=previous && !memcmp(raw,previous,WIDE_COLUMNS);
+-        for(unsigned line=0;line<8;++line,target+=WIDE_WIDTH/2) {
+-            const unsigned at=(line+1)*WIDE_COLUMNS;
+-            wide_pixels(target,raw+at,raw,WIDE_COLUMNS);
+-            if(previous && (!colors_same || memcmp(raw+at,previous+at,WIDE_COLUMNS)))
+-                wide_damage(&damage,cell*8+line,target,previous+at,previous);
+-        }
+-        if(previous) previous+=WIDE_NATIVE_GROUP;
++    for(unsigned at=0;at<bytes;at+=WIDE_NATIVE_GROUP) {
++        wide_attributes(raw+at,WIDE_COLUMNS,(saved->frames&16)!=0);
++        if(previous) wide_attributes(previous+at,WIDE_COLUMNS,(saved->previous_frames&16)!=0);
++        for(unsigned line=WIDE_COLUMNS;line<WIDE_NATIVE_GROUP;line+=WIDE_COLUMNS,target+=WIDE_WIDTH/2)
++            wide_pixels(target,raw+at+line,raw+at,WIDE_COLUMNS);
+     }
+     if(previous) {
++        // A change at each opposite edge can enclose the entire strip.
++        // Compare the last and first scanlines before examining the interior.
++        for(unsigned n=0;n<rows;++n) {
++            const unsigned y=n?n-1:rows-1;
++            const unsigned cell=y/8*WIDE_NATIVE_GROUP,at=(y%8+1)*WIDE_COLUMNS;
++            const uint8_t* old=previous+cell;
++            const uint8_t* current=raw+cell;
++            if(memcmp(current,old,WIDE_COLUMNS) || memcmp(current+at,old+at,WIDE_COLUMNS)) {
++                wide_damage(&damage,y,pixels+y*(WIDE_WIDTH/2),old+at,old);
++                if(damage.right-damage.left==WIDE_WIDTH/WIDE_GROUP_PIXELS && damage.top==0 && damage.bottom==rows)
++                    return true;
++            }
++        }
+         if(!damage.bottom) frame->height=0;
+         else spectrum_pentagon_clip(SPECTRUM_VIDEO_WIDE,&damage,pixels,frame);
+     }
+@@ -567,17 +574,14 @@ bool spectrum_video_snapshot_strip(const spectrum* s,const spectrum_video_snapsh
+         return timex_strip(s,saved,bank,strip,pixels,mode==SPECTRUM_VIDEO_HIRES);
+     }
+ #if SPECTRUM_HAS_PENTAGON
+-    index4_frame(pixels,frame);
+-    if(mode!=SPECTRUM_VIDEO_WIDE) {
+-        frame->x=32;frame->y=64+strip*COLOR_LINES;frame->width=COLOR_WIDTH;frame->height=COLOR_LINES;
+-        frame->pixel_bytes=COLOR_WIDTH*COLOR_LINES/2;
+-        return color_strip(s,saved,bank,strip,pixels);
+-    }
++    const bool wide=mode==SPECTRUM_VIDEO_WIDE;
+     const unsigned first=strip*SPECTRUM_WIDE_STRIP_ROWS;
+-    const unsigned rows=strip+1==SPECTRUM_WIDE_STRIPS?SPECTRUM_WIDE_HEIGHT-first:SPECTRUM_WIDE_STRIP_ROWS;
+-    frame->y=8+first;frame->width=WIDE_WIDTH;frame->height=rows;
+-    frame->pixel_bytes=WIDE_WIDTH*rows/2;
+-    return wide_strip(s,saved,bank,first,rows,pixels,frame);
++    const unsigned rows=wide?(strip+1==SPECTRUM_WIDE_STRIPS?SPECTRUM_WIDE_HEIGHT-first:SPECTRUM_WIDE_STRIP_ROWS)
++                            :COLOR_LINES;
++    const spectrum_video_damage full={0,wide?WIDE_WIDTH/WIDE_GROUP_PIXELS:COLOR_WIDTH/8,0,rows};
++    spectrum_pentagon_frame(mode,strip,&full,pixels,frame);
++    if(wide) return wide_strip(s,saved,bank,first,rows,pixels,frame);
++    return color_strip(s,saved,bank,strip,pixels);
+ #else
+     return false;
+ #endif

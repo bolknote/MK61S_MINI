@@ -32,8 +32,8 @@ def run(args, build):
              '-I'+str(args.source_root.resolve()/'code')]
     if os.environ.get('MK61_TEST_SANITIZERS')=='1':
         command+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
-    if args.contiguous_wide:
-        command.append('-DMK61_PICOCALC_LCD_CONTIGUOUS_WIDE=1')
+    if args.contiguous_wide is not None:
+        command.append(f'-DMK61_PICOCALC_LCD_CONTIGUOUS_WIDE={int(args.contiguous_wide)}')
     command+=[str(ROOT/'tests/picocalc_panel_recovery_self_test.cpp'),'-o',str(build/'panel-test')]
     compile_result=subprocess.run(command,capture_output=True,text=True)
     (build/'compile.stdout.log').write_text(compile_result.stdout)
@@ -62,8 +62,8 @@ def main():
     parser.add_argument('--source',type=Path,default=ROOT/'ports/picocalc/hardware.cpp')
     parser.add_argument('--source-root',type=Path,default=ROOT)
     parser.add_argument('--build-dir',type=Path)
-    parser.add_argument('--contiguous-wide',action='store_true',
-                        help='extend a Wide GRAM window across queued adjacent strips')
+    parser.add_argument('--contiguous-wide',action=argparse.BooleanOptionalAction,
+                        help='override the default Wide window policy for this test')
     args=parser.parse_args()
     if args.build_dir:
         args.build_dir.mkdir(parents=True,exist_ok=False)

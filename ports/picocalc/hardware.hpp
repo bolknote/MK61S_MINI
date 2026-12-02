@@ -11,7 +11,7 @@
 #include <atomic>
 
 #ifndef MK61_PICOCALC_LCD_CONTIGUOUS_WIDE
-#define MK61_PICOCALC_LCD_CONTIGUOUS_WIDE 0
+#define MK61_PICOCALC_LCD_CONTIGUOUS_WIDE 1
 #endif
 
 namespace picocalc {
