@@ -9,6 +9,7 @@ app="$root/examples/portable-apps/SPECTRUM"
 media=("$app/tape.c" "$app/szx.c" "$app/pentagon_video.c" "$app/inflate.c" "$app/preferences.c")
 python3 "$root/tests/spectrum_rom_storage_self_test.py"
 python3 "$root/tests/spectrum_m3_observer_self_test.py"
+python3 "$root/tests/spectrum_wide_probe/self_test.py"
 clang -std=c11 -O2 -Wall -Wextra -Werror "${flags[@]}" \
     -I"$root/sdk/portable/include" -I"$root/code" \
     "$root/tests/spectrum_display_self_test.c" -o "$build/display"

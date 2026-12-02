@@ -350,6 +350,10 @@ static uint32_t call(uint32_t op,uint32_t a,uint32_t b,uint32_t c,void* payload)
             first_remote_scan=false;++remote_scans;
         }
         assert(a==MK61_SERVICE_KEY_BITMAP && b==32);memset(payload,0,32);pump();
+#ifdef SPECTRUM_WIDE_PROBE_HOST
+        if(machine.frames>=(getenv("WIDE_INTERRUPT")?30u:605u)) ((uint8_t*)payload)[0x90/8]=1;
+        return 1;
+#endif
         if(opened_name) {
             unsigned key=0;
             const unsigned limit=hicolor_sequence?48:12;
@@ -375,6 +379,11 @@ static uint32_t call(uint32_t op,uint32_t a,uint32_t b,uint32_t c,void* payload)
         return 1;
     }
     if(op==MK61_SERVICE_DEBUG_WRITE) {
+#ifdef SPECTRUM_WIDE_PROBE_HOST
+        if(a>=5 && payload && !memcmp(payload,"WIDE ",5)) {
+            assert(!b && !c && a<=128 && !generator.sample);fwrite(payload,1,a,stdout);return 1;
+        }
+#endif
         assert(!b && !c && payload && a<=128 && !machine.sound.clock_running);
         if(a==sizeof("SP STATE=PLAYING\n")-1 && !memcmp(payload,"SP STATE=PLAYING\n",a)) {
             assert(generator.sample);++play_events;
@@ -964,6 +973,12 @@ static void preferences_scenario(const char* filename) {
 }
 int main(int argc,char** argv) {
     assert(argc==2);asset_dir=argv[1];
+#ifdef SPECTRUM_WIDE_PROBE_HOST
+    remote_audio=true;
+    assert(!spectrum_app_main());
+    assert(!psram && !workspace && !generator.sample && audio_opens==audio_closes);
+    return 0;
+#endif
 #if !SPECTRUM_APP_PROFILE
     if(!strcmp(argv[1],"--video-only")) {extended_frames();return 0;}
 #endif

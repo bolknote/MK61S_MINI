@@ -105,6 +105,12 @@ def copy_assets(output):
     copy_icon("license",licenses / "autoexec.wbmp")
 
 
+def build_release_sound(output, toolchain=None):
+    return build_sound_module(output,toolchain=toolchain,optimization='-Os',
+        fast_init=120,slice_samples=16,step_budget_us=1250,init_budget_us=1250,silent_batch=True,
+        repeat=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", type=Path)
@@ -140,9 +146,7 @@ def main():
             command.append("--no-ipa-sra")
         subprocess.run(command, check=True)
     copy_assets(args.output_dir)
-    sound_module=build_sound_module(args.build_dir/'m3',toolchain=args.toolchain,optimization='-Os',
-        fast_init=120,slice_samples=16,step_budget_us=1250,init_budget_us=1250,silent_batch=True,
-        repeat=True)
+    sound_module=build_release_sound(args.build_dir/'m3',args.toolchain)
     shutil.copy2(sound_module['package'],args.output_dir/'AY.S3M')
     assets = args.device_assets
     if args.fetch_devices:

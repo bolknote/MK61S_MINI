@@ -1,0 +1,55 @@
+/* Diagnostic ZXVIDEO.APP. Four fresh launches in the same SD folder select
+ * REPEAT, ALTERN, ALTERN, REPEAT. The resident can sample GRAM before F10. */
+#include <stdint.h>
+#include <string.h>
+static inline uint32_t pacing_clock_us(void);
+#define wide_now pacing_clock_us
+#include "trace.h"
+
+static void run_wide_fixture(void);
+#define SPECTRUM_WIDE_OBSERVE(event,...) wide_##event(__VA_ARGS__)
+#define SPECTRUM_HIL_AFTER_FILE() do { if(file_id==MK61_SERVICE_INVALID_ID) run_wide_fixture(); goto done; } while(0)
+#include "../../examples/portable-apps/SPECTRUM/main.c"
+
+enum { RUNS=4, RECORD_MAGIC=0x31474257 }; /* WBG1, little endian */
+typedef struct { uint32_t magic,run;wide_totals totals;uint32_t check; } wide_record;
+_Static_assert(sizeof(wide_record)==26*4,"Wide trace file format changed");
+
+static uint32_t record_check(const wide_record* record) {
+    uint32_t hash=2166136261u;
+    const uint8_t* bytes=(const uint8_t*)record;
+    for(unsigned i=0;i<offsetof(wide_record,check);++i) hash=(hash^bytes[i])*16777619u;
+    return hash;
+}
+static void run_wide_fixture(void) {
+    static const char log[]="TRACE.BIN";
+    uint32_t size;
+    if(!file_size(log,&size) || size!=RUNS*sizeof(wide_record)) {
+        status_event("WIDE missing TRACE.BIN\n");return;
+    }
+    wide_record record;
+    const wide_record empty={0};
+    unsigned slot=RUNS;
+    for(unsigned i=0;i<RUNS;++i) {
+        if(!file_call(MK61_FILE_BYTES_READ,log,&record,i*sizeof(record),sizeof(record))) {
+            status_event("WIDE trace read failed\n");return;
+        }
+        if(!memcmp(&record,&empty,sizeof(record))) {
+            if(slot==RUNS) slot=i;
+        } else if(slot!=RUNS || record.magic!=RECORD_MAGIC || record.run!=i+1 || record.check!=record_check(&record)) {
+            status_event("WIDE invalid trace record\n");return;
+        }
+    }
+    if(slot==RUNS) {status_event("WIDE four runs recorded\n");return;}
+    strcpy(snapshot_path,slot==0 || slot==3?"REPEAT.SZX":"ALTERN.SZX");
+    if(!load_snapshot(MK61_SERVICE_INVALID_ID)) return;
+    memset(&wide_trace,0,sizeof(wide_trace));
+    started=true;emulate();
+    if(!wide_trace.totals.finished) {status_event("WIDE fixture interrupted\n");return;}
+    record=(wide_record){.magic=RECORD_MAGIC,.run=slot+1,.totals=wide_trace.totals};
+    record.check=record_check(&record);
+    if(!file_call(MK61_FILE_BYTES_WRITE,log,&record,slot*sizeof(record),sizeof(record))) {
+        status_event("WIDE trace write failed\n");return;
+    }
+    status_event("WIDE trace saved\n");
+}

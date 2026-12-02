@@ -9,6 +9,10 @@
 #endif
 #include <string.h>
 
+#ifndef SPECTRUM_WIDE_OBSERVE
+#define SPECTRUM_WIDE_OBSERVE(...) ((void)0)
+#endif
+
 static const mk61_app_services* services;
 static inline uint32_t pacing_clock_us(void) {
 #if defined(MK61_TARGET_PICOCALC) && defined(__ARM_ARCH_6M__)
@@ -169,7 +173,11 @@ static __attribute__((noinline)) bool external_transfer(unsigned operation,uint3
     return true;
 }
 static bool external_read(void* context,uint32_t at,uint8_t* out,uint32_t n) {
-    (void)context;return external_transfer(MK61_BUFFER_READ,at,out,n);
+    (void)context;
+    SPECTRUM_WIDE_OBSERVE(read_begin);
+    const bool ok=external_transfer(MK61_BUFFER_READ,at,out,n);
+    SPECTRUM_WIDE_OBSERVE(read_end);
+    return ok;
 }
 static bool external_write(void* context,uint32_t at,const uint8_t* in,uint32_t n) {
     (void)context;return external_transfer(MK61_BUFFER_WRITE,at,(uint8_t*)in,n);
@@ -476,6 +484,7 @@ static bool pentagon_capture(video_output* out,uint8_t* work) {
     const unsigned mode=out->mode;
     const bool wide=mode==SPECTRUM_VIDEO_WIDE;
     const unsigned page=wide?(bank_memory.paging>>3)&1:out->page,mask=1u<<page;
+    SPECTRUM_WIDE_OBSERVE(capture_begin,wide,machine.frames,page);
     const uint32_t shown=out->saved.address,address=wide && page?WIDE_REFERENCE:RASTER_BASE;
     const unsigned strips=wide?SPECTRUM_WIDE_STRIPS:3;
     const bool tracked=changes && changes->mode==mode;
@@ -520,6 +529,7 @@ static bool pentagon_capture(video_output* out,uint8_t* work) {
     }
     if(out->pending==mode) out->pending=0; // This capture already includes that guest frame.
     out->background=out->saved.border;
+    SPECTRUM_WIDE_OBSERVE(capture_end,wide);
     return true;
 }
 
@@ -539,12 +549,15 @@ static void prefetch_wide(video_output* out) {
     out->saved.previous=out->saved.address;out->saved.address=address;
     out->saved.previous_frames=out->saved.frames;out->saved.frames=machine.frames-retained;
     out->alternate_age=0;out->pending=0;out->prefetched=true;
+    SPECTRUM_WIDE_OBSERVE(prefetch,out->saved.frames,page);
 }
 
 static bool wide_prepare_first(video_output* out,uint8_t* work) {
     // All strips of the previous frame already belong to the LCD queue.
     // Decode the first strip of the frozen bank into the reusable workspace.
+    SPECTRUM_WIDE_OBSERVE(prepare_begin);
     out->ready=spectrum_video_snapshot_strip(&machine,&out->saved,SPECTRUM_VIDEO_WIDE,0,work,&out->part);
+    SPECTRUM_WIDE_OBSERVE(prepare_end,out->ready && out->part.height);
     return out->ready;
 }
 #endif
@@ -621,6 +634,7 @@ static __attribute__((noinline)) bool video_present(video_output* out,uint8_t* w
 #endif
         if(!out->ready) {
             if((out->packed || clipped) && !d->bottom) goto next_strip;
+            SPECTRUM_WIDE_OBSERVE(prepare_begin);
             if(out->packed) {
                 if(timex) spectrum_timex_frame(&out->saved,out->mode,out->next,d,work+out->patch_offset,&out->part);
 #if SPECTRUM_HAS_PENTAGON
@@ -638,6 +652,7 @@ static __attribute__((noinline)) bool video_present(video_output* out,uint8_t* w
 #endif
             if(out->clear) {out->part.format&=~MK61_COLOR_PRESERVE_OUTSIDE;out->part.background=out->background;}
             out->ready=true;
+            SPECTRUM_WIDE_OBSERVE(prepare_end,out->part.height);
         }
         if(SPECTRUM_HAS_PENTAGON && !out->part.height) goto next_strip;
         if(pages) {
@@ -647,7 +662,9 @@ static __attribute__((noinline)) bool video_present(video_output* out,uint8_t* w
             if(status==2) return true;
             if(!status) goto fallback;
         }
+        SPECTRUM_WIDE_OBSERVE(submit_begin);
         const uint32_t status=color(MK61_COLOR_PRESENT,&out->part);
+        SPECTRUM_WIDE_OBSERVE(submit_end,status);
         if(status!=1) return status==2;
 #if SPECTRUM_HAS_PENTAGON
         if(split) {
@@ -687,6 +704,7 @@ next_strip:
 #endif
         }
         if(SPECTRUM_HAS_PENTAGON && !timex) out->valid[0]=1;
+        SPECTRUM_WIDE_OBSERVE(closed);
 #if SPECTRUM_HAS_PENTAGON
         if(out->prefetched) {
             out->selected=out->transaction=out->repainted=false;
@@ -1872,6 +1890,8 @@ static __attribute__((noinline)) void emulate_session(void) {
 #if SPECTRUM_HAS_FAST_VIDEO
             if(!SPECTRUM_HAS_PENTAGON && video.active) goto paced;
             video.pending=spectrum_video_mode(&machine);
+            SPECTRUM_WIDE_OBSERVE(guest,video.pending==SPECTRUM_VIDEO_WIDE,machine.frames,
+                (bank_memory.paging>>3)&1,machine.cpu.halted && !machine.cpu.iff1);
 #if SPECTRUM_HAS_PENTAGON
             // A switch back to the displayed bank leaves one opportunity
             // to present the alternate that completed while the LCD was busy.
