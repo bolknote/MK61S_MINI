@@ -232,6 +232,7 @@ static constexpr uint16_t FONT_3X5_GLYPH_COUNT =
 
 struct PackedFont3x5 {
 	unsigned char bytes[FONT_3X5_GLYPH_COUNT * 2] = {};
+	uint16_t extra_codepoints[FONT_3X5_M8_EXTRA_COUNT] = {};
 
 	constexpr void pack(uint16_t index, const unsigned char rows[5]) {
 		for(uint8_t y = 0; y < 5; ++y) {
@@ -253,6 +254,7 @@ struct PackedFont3x5 {
 				 UC_Font_3x5_Extra[index].rows);
 		}
 		for(uint16_t index = 0; index < FONT_3X5_M8_EXTRA_COUNT; ++index) {
+			extra_codepoints[index] = UC_Font_3x5_M8_Extra[index].codepoint;
 			pack((uint16_t) (FONT_3X5_ASCII_COUNT + FONT_3X5_EXTRA_COUNT + index),
 				 UC_Font_3x5_M8_Extra[index].rows);
 		}
@@ -286,7 +288,7 @@ static int16_t font3x5Index(uint16_t codepoint) {
 		default: break;
 	}
 	for(uint16_t index = 0; index < FONT_3X5_M8_EXTRA_COUNT; ++index) {
-		if(UC_Font_3x5_M8_Extra[index].codepoint == codepoint) {
+		if(PACKED_FONT_3X5.extra_codepoints[index] == codepoint) {
 			return (int16_t) (FONT_3X5_ASCII_COUNT + FONT_3X5_EXTRA_COUNT + index);
 		}
 	}

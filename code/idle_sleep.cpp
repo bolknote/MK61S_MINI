@@ -1,3 +1,7 @@
+#if defined(ARDUINO_ARCH_STM32)
+  #include "config.h"
+#endif
+
 #include "idle_sleep.hpp"
 #include "dwt_profiler.hpp"
 
@@ -24,9 +28,10 @@ bool attempt(const idle_sleep_policy::Conditions& conditions) {
   if(primask != 0 || __get_IPSR() != 0) {
     mask |= idle_sleep_policy::BLOCK_IRQ_CONTEXT;
   }
-  if(!tracker.note_attempt(mask)) return false;
+  const bool allowed = MK61_ENABLE_DWT_PROFILER ? tracker.note_attempt(mask) : mask == 0;
+  if(!allowed) return false;
 
-  const u32 started_us = micros();
+  const u32 started_us = MK61_ENABLE_DWT_PROFILER ? micros() : 0;
   __disable_irq();
 
   // Shallow Sleep keeps the clock tree and all peripherals configured. Saving
@@ -42,21 +47,21 @@ bool attempt(const idle_sleep_policy::Conditions& conditions) {
 
   // A pending SysTick/USB/timer exception runs as soon as PRIMASK is restored,
   // so micros() observes wall time rather than only active CPU cycles.
-  tracker.note_entry((u32) (micros() - started_us));
+  if(MK61_ENABLE_DWT_PROFILER) tracker.note_entry((u32) (micros() - started_us));
   return true;
 #else
   mask |= idle_sleep_policy::BLOCK_IRQ_CONTEXT;
-  (void) tracker.note_attempt(mask);
+  if(MK61_ENABLE_DWT_PROFILER) (void) tracker.note_attempt(mask);
   return false;
 #endif
 }
 
 void reset_statistics(void) {
-  tracker.reset();
+  if(MK61_ENABLE_DWT_PROFILER) tracker.reset();
 }
 
 idle_sleep_policy::Snapshot statistics(void) {
-  return tracker.snapshot();
+  return MK61_ENABLE_DWT_PROFILER ? tracker.snapshot() : idle_sleep_policy::Snapshot{};
 }
 
 const char* backend_name(void) {

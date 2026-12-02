@@ -3,6 +3,7 @@
 #include "stm32f4_rtc.hpp"
 #include "spi1_transport.hpp"
 #include "spi1_dma.hpp"
+#include "idle_sleep.hpp"
 #include "stm32f4_buzzer.hpp"
 #include "stm32f4_keyboard_exti.hpp"
 #include <iostream>
@@ -26,6 +27,7 @@ static uint32_t elapsed;
 static unsigned conversions, channel_samples[19];
 static bool fail_adc, raw_noise, unlocked, inject_alarm_a, rollover;
 static unsigned ssr_reads, init_exits, synchronizations;
+static unsigned wfi_calls, micros_calls;
 static int dma_mode;
 static bool primask, in_irq, inject_keyboard, dma_pending;
 static bool nvic_enabled[64];
@@ -112,6 +114,7 @@ uint32_t millis() {
   return elapsed++ / 1000;
 }
 uint32_t micros() {
+  ++micros_calls;
   return elapsed++;
 }
 void delayMicroseconds(uint32_t amount) {
@@ -152,10 +155,10 @@ static void dma_complete() {
 }
 void __WFI() {
   assert(primask); // No gap for an IRQ to be consumed before the sleep.
+  ++wfi_calls;
   elapsed += 1000;
-  if (dma_mode == 2)
-    return; // Lost IRQ: bounded timeout must stop both streams.
-  dma_pending = true; // PRIMASK delays the handler, but the IRQ wakes WFI.
+  if ((model_rx.CR.value & DMA_SxCR_EN) && dma_mode != 2)
+    dma_pending = true; // PRIMASK delays the handler, but the IRQ wakes WFI.
 }
 uint32_t __get_PRIMASK() { return primask; }
 void __disable_irq() {
@@ -299,20 +302,26 @@ static void spi_tests() {
   dma_mode = 2;
   assert(spi1_dma::transfer(bytes.data(), bytes.data(), bytes.size()) ==
          spi1_dma::Result::FAILED);
-  assert(spi1_dma::statistics().timeouts == 1);
+  assert(spi1_dma::statistics().timeouts == MK61_ENABLE_DWT_PROFILER);
   primask = true;
   assert(spi1_dma::transfer(bytes.data(), bytes.data(), bytes.size()) ==
          spi1_dma::Result::NOT_USED);
   primask = false;
   dma_mode = 3;
   spi1_dma::reset_statistics();
+  wfi_calls = 0;
   model_scb.SCR.value = SCB_SCR_SLEEPDEEP_Msk;
   assert(spi1_dma::transfer(bytes.data(),bytes.data(),bytes.size()) == spi1_dma::Result::COMPLETE);
-  assert(!primask && spi1_dma::statistics().wfi_entries == 0);
+  assert(!primask && wfi_calls == 0 && spi1_dma::statistics().wfi_entries == 0);
   assert(model_scb.SCR.value == SCB_SCR_SLEEPDEEP_Msk);
   dma_mode = 0;
   assert(spi1_dma::transfer(bytes.data(),bytes.data(),bytes.size()) == spi1_dma::Result::COMPLETE);
-  assert(!primask && spi1_dma::statistics().wfi_entries == 1);
+  assert(!primask && wfi_calls == 1);
+  const auto dma = spi1_dma::statistics();
+  assert(dma.supported && dma.threshold == MK61_SPI1_DMA_THRESHOLD);
+  assert(dma.wfi_entries == MK61_ENABLE_DWT_PROFILER);
+  assert(dma.transfers == 2 * MK61_ENABLE_DWT_PROFILER);
+  assert(dma.bytes == 2 * bytes.size() * MK61_ENABLE_DWT_PROFILER);
   assert(model_scb.SCR.value == SCB_SCR_SLEEPDEEP_Msk);
   model_spi.SR.value = SPI_SR_BSY;
   assert(!spi1_transport::begin_transaction(24000000));
@@ -321,6 +330,30 @@ static void spi_tests() {
   assert(spi1_transport::begin_transaction(24000000));
   assert(spi1_transport::transfer(0xAA) == 0xAA);
   spi1_transport::end();
+}
+static void idle_sleep_tests() {
+  reset_model();
+  idle_sleep::reset_statistics();
+  wfi_calls = micros_calls = 0;
+  model_scb.SCR.value = SCB_SCR_SLEEPDEEP_Msk;
+  idle_sleep_policy::Conditions idle{};
+  idle.foreground_context = idle.calculator_idle = idle.periodic_wake_ready = true;
+  primask = true;
+  assert(!idle_sleep::attempt(idle) && primask);
+  primask = false;
+  in_irq = true;
+  assert(!idle_sleep::attempt(idle));
+  in_irq = false;
+  idle.sound_active = true;
+  assert(!idle_sleep::attempt(idle) && wfi_calls == 0);
+  idle.sound_active = false;
+  assert(idle_sleep::attempt(idle) && wfi_calls == 1);
+  assert(!primask && model_scb.SCR.value == SCB_SCR_SLEEPDEEP_Msk);
+  assert(micros_calls == 2 * MK61_ENABLE_DWT_PROFILER);
+  const auto sleep = idle_sleep::statistics();
+  assert(sleep.attempts == 4 * MK61_ENABLE_DWT_PROFILER);
+  assert(sleep.entries == MK61_ENABLE_DWT_PROFILER);
+  assert((sleep.total_sleep_us > 0) == bool(MK61_ENABLE_DWT_PROFILER));
 }
 static void fixed_pin_checks() {
   reset_model();
@@ -367,5 +400,6 @@ int main() {
   adc_tests();
   rtc_tests();
   spi_tests();
+  idle_sleep_tests();
   std::cout << "STM32 owned driver hardware-state model: OK\n";
 }

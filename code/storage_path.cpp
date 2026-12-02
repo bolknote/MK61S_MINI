@@ -213,9 +213,14 @@ static Status split_parent_view(u16 cwd, const View& view, u16& out_parent,
 struct Extension {
   const char* suffix;
   program_store::ProgramType type;
+  usize length;
+
+  template<usize N>
+  constexpr Extension(const char (&text)[N], program_store::ProgramType kind)
+      : suffix(text), type(kind), length(N - 1) {}
 };
 
-static const Extension EXTENSIONS[] = {
+static constexpr Extension EXTENSIONS[] = {
   { ".state.txt", program_store::ProgramType::MK61_STATE },
   { ".m61",       program_store::ProgramType::MK61 },
   { ".foc",       program_store::ProgramType::FOCAL },
@@ -238,12 +243,35 @@ static const Extension EXTENSIONS[] = {
   { ".wbm",       program_store::ProgramType::IMAGE1 }
 };
 
-static bool ends_with_ci(const char* text, const char* suffix) {
-  const usize text_len = strlen(text);
-  const usize suffix_len = strlen(suffix);
-  if(suffix_len > text_len) return false;
-  return fat_name::equal(text + text_len - suffix_len, suffix);
+static constexpr usize EXTENSION_COUNT = sizeof(EXTENSIONS) / sizeof(EXTENSIONS[0]);
+
+constexpr usize suffix_bytes() {
+  usize bytes = 0;
+  for(const Extension& extension : EXTENSIONS) bytes += extension.length + 1;
+  return bytes;
 }
+
+struct ExtensionTable {
+  struct Entry {
+    u8 offset;
+    u8 length;
+    program_store::ProgramType type;
+  };
+
+  static_assert(suffix_bytes() <= 256, "suffix offsets and lengths must fit in one byte");
+  Entry entries[EXTENSION_COUNT] = {};
+  char text[suffix_bytes()] = {};
+
+  constexpr ExtensionTable() {
+    usize offset = 0;
+    for(usize i = 0; i < EXTENSION_COUNT; ++i) {
+      const Extension& source = EXTENSIONS[i];
+      entries[i] = {(u8) offset, (u8) source.length, source.type};
+      for(usize j = 0; j <= source.length; ++j) text[offset++] = source.suffix[j];
+    }
+  }
+};
+static constexpr ExtensionTable SUFFIXES;
 
 static bool parse_file_leaf(const char* leaf,
                             program_store::ProgramType default_type,
@@ -251,10 +279,11 @@ static bool parse_file_leaf(const char* leaf,
                             program_store::ProgramType& type,
                             char* basename) {
   const usize leaf_len = strlen(leaf);
-  for(const Extension& extension : EXTENSIONS) {
-    if(!ends_with_ci(leaf, extension.suffix)) continue;
-    const usize suffix_len = strlen(extension.suffix);
+  for(const auto& extension : SUFFIXES.entries) {
+    const usize suffix_len = extension.length;
+    if(suffix_len > leaf_len) continue;
     const usize base_len = leaf_len - suffix_len;
+    if(!fat_name::equal(leaf + base_len, SUFFIXES.text + extension.offset)) continue;
     if(base_len == 0 || base_len >= program_store::NAME_SIZE) return false;
     memcpy(basename, leaf, base_len);
     basename[base_len] = 0;

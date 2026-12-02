@@ -55,6 +55,7 @@ struct Snapshot {
 
 Result transfer(const void* tx_buffer, void* rx_buffer,
                 usize count);
+// Without the profiler, report the configured backend and threshold with zero counters.
 Snapshot statistics(void);
 void reset_statistics(void);
 const char* backend_name(void);

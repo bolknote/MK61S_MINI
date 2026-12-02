@@ -15,6 +15,43 @@ def pack9(values):
         bit=i*9;part=v<<(bit%8);out[bit//8]|=part&255;out[bit//8+1]|=(part>>8)&255
     return out
 
+def bit_overlap(left, right):
+    for length in range(min(len(left), len(right)), 0, -1):
+        if left.endswith(right[:length]):
+            return length
+    return 0
+
+def pack_messages(messages):
+    # Each message has its own bit offset and includes its encoded terminator.
+    # It can therefore start anywhere in another message, even between codes.
+    blocks = {}
+    for message in sorted(set(messages), key=lambda bits: (-len(bits), bits)):
+        if not any(message in block for block in blocks.values()):
+            blocks[len(blocks)] = message
+
+    overlaps = {(i, j): bit_overlap(left, right)
+                for i, left in blocks.items() for j, right in blocks.items() if i != j}
+    next_id = len(blocks)
+    while overlaps:
+        i, j = max(overlaps, key=overlaps.get)
+        length = overlaps[i, j]
+        if not length:
+            break
+        merged = blocks.pop(i) + blocks.pop(j)[length:]
+        overlaps = {pair: score for pair, score in overlaps.items()
+                    if i not in pair and j not in pair}
+        for k, block in blocks.items():
+            overlaps[next_id, k] = bit_overlap(merged, block)
+            overlaps[k, next_id] = bit_overlap(block, merged)
+        blocks[next_id] = merged
+        next_id += 1
+
+    stream = ''.join(blocks.values())
+    assert len(stream) < 65535, "packed text must fit the reserved pointer range"
+    offsets = [stream.index(message) for message in messages]
+    data = bytes(int(stream[i:i+8].ljust(8, '0'), 2) for i in range(0, len(stream), 8))
+    return data, offsets
+
 def generate():
     messages={}
     for path in sorted((ROOT/'code').glob('*')):
@@ -52,14 +89,8 @@ def generate():
     codes={};code=0;previous=0
     for token in ordered:
         code<<=lengths[token]-previous;codes[token]=(code,lengths[token]);code+=1;previous=lengths[token]
-    bits=[];offsets=[]
-    for seq in sequences:
-        offsets.append(len(bits))
-        for token in seq:
-            code,width=codes[token];bits.extend((code>>i)&1 for i in range(width-1,-1,-1))
-    assert len(bits)<65535,"packed text must fit the reserved pointer range"
-    data=bytearray((len(bits)+7)//8)
-    for i,bit in enumerate(bits):data[i//8]|=bit<<(7-i%8)
+    code_bits = {token: format(code, f'0{width}b') for token, (code, width) in codes.items()}
+    data, offsets = pack_messages([''.join(code_bits[token] for token in seq) for seq in sequences])
     depths={i:0 for i in range(256)}
     for i,pair in enumerate(pairs,256):depths[i]=1+max(depths[t] for t in pair)
     depth=max(depths.values())

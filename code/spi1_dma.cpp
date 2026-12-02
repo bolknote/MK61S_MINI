@@ -2,6 +2,7 @@
 #include "config.h"
 #endif
 
+#include "dwt_profiler.hpp"
 #include "spi1_dma.hpp"
 
 #if MK61_SPI1_DMA_SUPPORTED
@@ -13,8 +14,9 @@
 namespace spi1_dma {
 namespace {
 
-static Snapshot counters = {
+static constexpr Snapshot initial_counters = {
     MK61_SPI1_DMA_SUPPORTED != 0, (u16)MK61_SPI1_DMA_THRESHOLD, 0, 0, 0, 0, 0, 0, 0};
+static Snapshot counters = initial_counters;
 
 static u32 saturated_increment(u32 value) {
   return value == 0xFFFFFFFFUL ? value : value + 1U;
@@ -59,7 +61,8 @@ static void wait_for_interrupt() {
   if (completed != 3 && errors == 0) {
     const u32 saved = SCB->SCR;
     SCB->SCR = saved & ~SCB_SCR_SLEEPDEEP_Msk;
-    counters.wfi_entries = saturated_increment(counters.wfi_entries);
+    if (MK61_ENABLE_DWT_PROFILER)
+      counters.wfi_entries = saturated_increment(counters.wfi_entries);
     __DSB();
     __WFI();
     __ISB();
@@ -78,7 +81,8 @@ Result transfer(const void *tx_buffer, void *rx_buffer, usize count) {
   if (count < MK61_SPI1_DMA_THRESHOLD || count > 0xFFFFU ||
       (tx_buffer == nullptr && rx_buffer == nullptr) || __get_PRIMASK() != 0 ||
       __get_IPSR() != 0) {
-    counters.polling_fallbacks = saturated_increment(counters.polling_fallbacks);
+    if (MK61_ENABLE_DWT_PROFILER)
+      counters.polling_fallbacks = saturated_increment(counters.polling_fallbacks);
     return Result::NOT_USED;
   }
   static_assert(stm32f4_platform_resources::SPI1_RX_DMA_STREAM == 2 &&
@@ -89,8 +93,8 @@ Result transfer(const void *tx_buffer, void *rx_buffer, usize count) {
   RCC->AHB1ENR |= RCC_AHB1ENR_DMA2EN;
   (void)RCC->AHB1ENR;
   if (!stop_streams()) {
-    counters.initialization_failures =
-        saturated_increment(counters.initialization_failures);
+    if (MK61_ENABLE_DWT_PROFILER)
+      counters.initialization_failures = saturated_increment(counters.initialization_failures);
     return Result::FAILED;
   }
   DMA_Stream_TypeDef *const rx = MK61_SPI1_RX_DMA_INSTANCE;
@@ -136,28 +140,34 @@ Result transfer(const void *tx_buffer, void *rx_buffer, usize count) {
   __DMB();
   if (timeout || errors != 0 || !stopped ||
       (SPI1->SR & (SPI_SR_OVR | SPI_SR_MODF)) != 0) {
-    counters.transfer_failures = saturated_increment(counters.transfer_failures);
-    if (timeout)
-      counters.timeouts = saturated_increment(counters.timeouts);
+    if (MK61_ENABLE_DWT_PROFILER) {
+      counters.transfer_failures = saturated_increment(counters.transfer_failures);
+      if (timeout)
+        counters.timeouts = saturated_increment(counters.timeouts);
+    }
     return Result::FAILED;
   }
-  counters.transfers = saturated_increment(counters.transfers);
-  counters.bytes = saturated_add(counters.bytes, (u32)count);
+  if (MK61_ENABLE_DWT_PROFILER) {
+    counters.transfers = saturated_increment(counters.transfers);
+    counters.bytes = saturated_add(counters.bytes, (u32)count);
+  }
   return Result::COMPLETE;
 #else
   (void)tx_buffer;
   (void)rx_buffer;
   (void)count;
-  counters.polling_fallbacks = saturated_increment(counters.polling_fallbacks);
+  if (MK61_ENABLE_DWT_PROFILER)
+    counters.polling_fallbacks = saturated_increment(counters.polling_fallbacks);
   return Result::NOT_USED;
 #endif
 }
 
 Snapshot statistics(void) {
-  return counters;
+  return MK61_ENABLE_DWT_PROFILER ? counters : initial_counters;
 }
 
 void reset_statistics(void) {
+  if (!MK61_ENABLE_DWT_PROFILER) return;
   counters.transfers = 0;
   counters.bytes = 0;
   counters.wfi_entries = 0;

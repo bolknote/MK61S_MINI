@@ -5,6 +5,10 @@
 #include "rtc_idle_clock_core.hpp"
 #include "runtime_safety.hpp"
 
+#if defined(MK61_DISPLAY_UC1609)
+#include "ERM19264_graphics_font.h"
+#endif
+
 #include <string.h>
 
 namespace rtc_idle_clock {
@@ -413,7 +417,11 @@ void poll(MK61Display& display, bool calculator_context, bool calculator_idle) {
   if(state.visible && state.hour == value.hour && state.minute == value.minute) return;
 
   u32 rows[GRAPHIC_CLOCK_HEIGHT];
-  if(!build_graphic_clock(value.hour, value.minute, rows) ||
+  const auto digit_columns = [](u8 digit) {
+    const u8* digits = UC_Font_One + '0' * GRAPHIC_CLOCK_DIGIT_WIDTH;
+    return digits + digit * GRAPHIC_CLOCK_DIGIT_WIDTH;
+  };
+  if(!build_graphic_clock(value.hour, value.minute, rows, digit_columns) ||
      !display.showTopRightOverlay(rows, GRAPHIC_CLOCK_WIDTH,
                                   GRAPHIC_CLOCK_HEIGHT,
                                   GRAPHIC_CLOCK_CLEAR_BORDER)) {

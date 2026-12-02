@@ -4,6 +4,7 @@
 #include "fmk_font.hpp"
 #include "mk8_codec.hpp"
 #include "page_damage.hpp"
+#include "rtc_idle_clock_core.hpp"
 #include "text_screen.hpp"
 #include "uc1609_safety.hpp"
 
@@ -250,6 +251,14 @@ static void test_builtin_scale2x_row_patterns(void) {
         assert(output.before == 0x12345678 && output.after == 0x87654321);
       }
     }
+  }
+}
+
+static void test_clock_digits_match_uc1609_font() {
+  using namespace rtc_idle_clock;
+  for(u8 digit = 0; digit < 10; ++digit) {
+    const u8* columns = &UC_Font_One[('0' + digit) * GRAPHIC_CLOCK_DIGIT_WIDTH];
+    assert(memcmp(columns, GRAPHIC_DIGIT_COLUMNS[digit], GRAPHIC_CLOCK_DIGIT_WIDTH) == 0);
   }
 }
 
@@ -660,6 +669,7 @@ int main(int argc, char** argv) {
   test_uc1609_display_symbol_tokens();
   test_builtin_row_rasters();
   test_builtin_scale2x_row_patterns();
+  test_clock_digits_match_uc1609_font();
   test_builtin_3x5_is_tightly_packed();
   test_m8_special_3x5_glyphs();
   test_no_supplemental_cyrillic_glyphs();

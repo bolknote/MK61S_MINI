@@ -1125,7 +1125,7 @@ static constexpr usize EXTENDED_BANK_COUNT =
 static constexpr usize EXTENDED_BANK_SLOT_COUNT = 32;
 static constexpr u8 EXTENDED_RETURN_DEPTH = 64;
 static const char EXTENDED_ASCII_DIGITS[] = "0123456789-LCGE ";
-static const usize indicator_pos[12] =
+static const u8 indicator_pos[12] =
     {24, 21, 18, 15, 12, 9, 6, 3, 0, 33, 30, 27};
 
 struct ExtendedProgramState {

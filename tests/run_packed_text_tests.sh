@@ -4,6 +4,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$root/.build/packed-text-tests"
 mkdir -p "$work"
 python3 "$root/dev/tools/pack_resident_text.py" --check
+python3 "$root/tests/packed_text_pool_self_test.py"
 sanitizers=()
 if [[ "${MK61_TEST_SANITIZERS:-1}" != 0 ]]; then
   sanitizers=(-fsanitize=address,undefined -fno-omit-frame-pointer)

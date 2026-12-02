@@ -682,8 +682,10 @@ static_assert((u8) ProgramType::MK61 == 0 && (u8) ProgramType::FOCAL == 2 &&
               (u8) ProgramType::MK61_STATE == 5 && (u8) ProgramType::FONT == 6 &&
               (u8) ProgramType::IMAGE1 == 7 && (u8) ProgramType::APP == 8 &&
               (u8) ProgramType::CHIP8 == 9 && (u8) ProgramType::MARKDOWN == 10 &&
-              (u8) ProgramType::MK61_BINARY == 11 && (u8) ProgramType::SHEET == 12,
-              "update C9 type/counter ranges for changed wire values");
+              (u8) ProgramType::MK61_BINARY == 11 && (u8) ProgramType::SHEET == 12 &&
+              (u8) ProgramType::URQ == 13 && (u8) ProgramType::URQ_DATA == 14 &&
+              (u8) ProgramType::URQ_SAVE == 15 && (u8) ProgramType::EXTERNAL_BINARY == 254,
+              "update C9 type, counter and magic tables for changed wire values");
 static int type_index(ProgramType type) {
   const u8 value = (u8) type;
   return value == 0 ? 0 : value >= 2 && value <= 7 ? value - 1 : -1;
@@ -731,25 +733,15 @@ static const char* extension_for_type(ProgramType type) {
 }
 
 static const char* magic_for_type(ProgramType type) {
-  switch(type) {
-    case ProgramType::MK61: return "M1";
-    case ProgramType::FOCAL: return "F1";
-    case ProgramType::TINYBASIC: return "B2";
-    case ProgramType::TEXT: return "T1";
-    case ProgramType::MK61_STATE: return "M2";
-    case ProgramType::FONT: return "f2";
-    case ProgramType::IMAGE1: return "I1";
-    case ProgramType::APP: return "A1";
-    case ProgramType::CHIP8: return "C1";
-    case ProgramType::MARKDOWN: return "T2";
-    case ProgramType::MK61_BINARY: return "M3";
-    case ProgramType::SHEET: return "S1";
-    case ProgramType::URQ: return "C2";
-    case ProgramType::URQ_DATA: return "R1";
-    case ProgramType::URQ_SAVE: return "S2";
-    case ProgramType::EXTERNAL_BINARY: return "??";
-  }
-  return "??";
+  // Indexed by the checked C9 wire values above. Slot 1 is reserved.
+  static constexpr char magics[][3] = {
+    "M1", "??", "F1", "B2", "T1", "M2", "f2", "I1",
+    "A1", "C1", "T2", "M3", "S1", "C2", "R1", "S2"
+  };
+  constexpr usize count = sizeof(magics) / sizeof(magics[0]);
+  static_assert(count == (u8) ProgramType::URQ_SAVE + 1U, "missing C9 file type magic");
+  const u8 value = (u8) type;
+  return magics[value < count ? value : 1];
 }
 
 static Inode empty_inode(void) {

@@ -107,10 +107,12 @@ inline bool build_pair_glyph(u8 value, u8 out[GLYPH_ROWS]) {
   return true;
 }
 
-inline void draw_graphic_digit(u8 digit, u8 left,
-                               u32 out[GRAPHIC_CLOCK_HEIGHT]) {
+template<typename DigitColumns>
+inline void draw_graphic_digit(u8 digit, u8 left, u32 out[GRAPHIC_CLOCK_HEIGHT],
+                               DigitColumns columns) {
+  const u8* glyph = columns(digit);
   for(u8 x = 0; x < GRAPHIC_CLOCK_DIGIT_WIDTH; x++) {
-    const u8 column = GRAPHIC_DIGIT_COLUMNS[digit][x];
+    const u8 column = glyph[x];
     for(u8 y = 0; y < GRAPHIC_CLOCK_HEIGHT; y++) {
       if((column & ((u8) 1U << y)) != 0) {
         out[y] |= (u32) 1U << (left + x);
@@ -119,19 +121,35 @@ inline void draw_graphic_digit(u8 digit, u8 left,
   }
 }
 
+inline const u8* graphic_digit_columns(u8 digit) {
+  return GRAPHIC_DIGIT_COLUMNS[digit];
+}
+
+inline void draw_graphic_digit(u8 digit, u8 left,
+                               u32 out[GRAPHIC_CLOCK_HEIGHT]) {
+  draw_graphic_digit(digit, left, out, graphic_digit_columns);
+}
+
+template<typename DigitColumns>
 inline bool build_graphic_clock(u8 hour, u8 minute,
-                                u32 out[GRAPHIC_CLOCK_HEIGHT]) {
+                                u32 out[GRAPHIC_CLOCK_HEIGHT],
+                                DigitColumns columns) {
   if(out == 0 || hour > 23 || minute > 59) return false;
   for(u8 y = 0; y < GRAPHIC_CLOCK_HEIGHT; y++) out[y] = 0;
 
-  draw_graphic_digit(hour / 10, GRAPHIC_CLOCK_HOUR_TENS_X, out);
-  draw_graphic_digit(hour % 10, GRAPHIC_CLOCK_HOUR_UNITS_X, out);
-  draw_graphic_digit(minute / 10, GRAPHIC_CLOCK_MINUTE_TENS_X, out);
-  draw_graphic_digit(minute % 10, GRAPHIC_CLOCK_MINUTE_UNITS_X, out);
+  draw_graphic_digit(hour / 10, GRAPHIC_CLOCK_HOUR_TENS_X, out, columns);
+  draw_graphic_digit(hour % 10, GRAPHIC_CLOCK_HOUR_UNITS_X, out, columns);
+  draw_graphic_digit(minute / 10, GRAPHIC_CLOCK_MINUTE_TENS_X, out, columns);
+  draw_graphic_digit(minute % 10, GRAPHIC_CLOCK_MINUTE_UNITS_X, out, columns);
 
   out[2] |= (u32) 1U << GRAPHIC_CLOCK_COLON_X;
   out[4] |= (u32) 1U << GRAPHIC_CLOCK_COLON_X;
   return true;
+}
+
+inline bool build_graphic_clock(u8 hour, u8 minute,
+                                u32 out[GRAPHIC_CLOCK_HEIGHT]) {
+  return build_graphic_clock(hour, minute, out, graphic_digit_columns);
 }
 
 inline u8 slot_for_character(u8 value) {

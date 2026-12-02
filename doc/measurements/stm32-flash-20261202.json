@@ -1,0 +1,86 @@
+{
+  "date": "2026-12-02",
+  "baseline_head": "8421a90255d999b80dce825deb7f05ac233c23cd",
+  "source_date_epoch": 1793448000,
+  "toolchain": "xPack GNU Arm 14.2.1-1.1",
+  "measurement": "CRC-sealed resident images for matching native STM32 release cases.",
+  "flash_columns": [
+    "release_case",
+    "before_bytes",
+    "after_bytes",
+    "saved_bytes",
+    "free_after_bytes"
+  ],
+  "flash": [
+    ["f401-capability-a00-usb", 242152, 241608, 544, 20536],
+    ["f401-capability-ws-graphics", 237896, 237788, 108, 24356],
+    ["f401-capability-ws-usb", 248340, 247796, 544, 14348],
+    ["f401-capability-ws-usb-graphics", 250548, 250020, 528, 12124],
+    ["f401-product-a00", 221084, 220564, 520, 41580],
+    ["f401-product-classic-v2", 255288, 254704, 584, 7440],
+    ["f401-product-classic-v3", 255308, 254740, 568, 7404],
+    ["f401-product-mini-v2-a00", 221136, 220616, 520, 41528],
+    ["f401-product-ws0010", 228836, 228316, 520, 33828],
+    ["f411-40th", 375352, 375124, 228, 149164],
+    ["f411-classic-v2", 375276, 375064, 212, 149224],
+    ["f411-classic-v3", 385696, 385468, 228, 138820],
+    ["f411-classic-v3-usb-screen", 388628, 388432, 196, 135856],
+    ["f411-lcd1602-a00", 329412, 329308, 104, 194980],
+    ["f411-lcd1602-a00-no-lto", 348812, 348692, 120, 175596],
+    ["f411-lcd1602-a00-usb-screen", 367648, 367520, 128, 156768],
+    ["f411-lcd1602-a02", 329288, 329168, 120, 195120],
+    ["f411-mini-v2-a00", 329448, 329344, 104, 194944],
+    ["f411-mini-v2-a02", 329324, 329204, 120, 195084],
+    ["f411-oled1602-ws0010", 365780, 365632, 148, 158656],
+    ["f411-oled1602-ws0010-graphics-wbmp", 353508, 353404, 104, 170884],
+    ["f411-oled1602-ws0010-graphics-wbmp-markdown", 365780, 365632, 148, 158656],
+    ["f411-oled1602-ws0010-no-graphics", 346404, 346284, 120, 178004],
+    ["f411-oled1602-ws0010-usb-screen", 386408, 386264, 144, 138024],
+    ["f411-oled1602-ws0010-usb-screen-no-graphics", 384552, 384404, 148, 139884],
+    ["f411-stop-classic-v3-uc1609", 385696, 385468, 228, 138820],
+    ["f411-stop-ws0010", 365780, 365632, 148, 158656]
+  ],
+  "classic_v3": {
+    "f401": {
+      "sha256_before": "00045cf15a6a9fbc248c947b13df60ecdcc7238616a2ccdcf2838b42ede2ff1d",
+      "sha256_after": "98f6b78a662afc719326f89c7b6cc14671a956d8f4eb37e5296791dbb8b7641b",
+      "static_ram_before_bytes": 29204,
+      "static_ram_after_bytes": 29100,
+      "largest_stack_frame_before_bytes": 1312,
+      "largest_stack_frame_after_bytes": 1312
+    },
+    "f411": {
+      "sha256_before": "888c85229c77d9d9c02d66d4c4a9cbdeb024b9f6038d806ca84e5beaa2ee8c2e",
+      "sha256_after": "e61e39e0da030498d793ff1197da923f7a3dae95e487a74e4e9fedbdbd59c474",
+      "static_ram_before_bytes": 21580,
+      "static_ram_after_bytes": 21580,
+      "largest_stack_frame_before_bytes": 1928,
+      "largest_stack_frame_after_bytes": 1928
+    }
+  },
+  "f401_calculator_core": {
+    "production_profiles_compared": 5,
+    "hot_functions_compared": 11,
+    "instructions_compared_per_profile": 1624,
+    "result": "Matching operations, operands and resolved targets in cycle(), core_61::step(), IK130X_Tick_All() and related hot functions. The external step() wrapper moved from offset 12 to offset 0 modulo 16 on Classic V2 and V3."
+  },
+  "hardware_timing": "No physical F401 or F411 connected during these measurements.",
+  "arduino_classic_v3": {
+    "f401": {
+      "flash_before_bytes": 255976,
+      "flash_after_bytes": 255392,
+      "flash_saved_bytes": 584,
+      "flash_free_after_bytes": 6752,
+      "static_ram_before_bytes": 29228,
+      "static_ram_after_bytes": 29124
+    },
+    "f411": {
+      "flash_before_bytes": 386352,
+      "flash_after_bytes": 386140,
+      "flash_saved_bytes": 212,
+      "flash_free_after_bytes": 138148,
+      "static_ram_before_bytes": 21580,
+      "static_ram_after_bytes": 21580
+    }
+  }
+}

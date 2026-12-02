@@ -24,6 +24,7 @@ namespace idle_sleep {
 // Executes only shallow Cortex-M Sleep. STOP/STANDBY and clock-tree changes
 // are intentionally outside this API.
 bool attempt(const idle_sleep_policy::Conditions& conditions);
+// The counters are zero when the resident is built without the profiler.
 void reset_statistics(void);
 idle_sleep_policy::Snapshot statistics(void);
 const char* backend_name(void);

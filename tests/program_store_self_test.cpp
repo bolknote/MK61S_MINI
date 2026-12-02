@@ -1205,6 +1205,28 @@ static void test_cached_path_lookups_observe_mutations(void) {
   printf("path lookup cache: cold=%u warm=%u reads, replace/rename/delete/reboot PASS\n",cold,warm);
 }
 
+static void test_file_type_metadata() {
+  static constexpr char magics[][3] = {
+    "M1", "??", "F1", "B2", "T1", "M2", "f2", "I1",
+    "A1", "C1", "T2", "M3", "S1", "C2", "R1", "S2"
+  };
+  for(unsigned value = 0; value < 256; ++value) {
+    const auto type = (ProgramType) value;
+    const char* expected = value < 16 ? magics[value] : "??";
+    assert(strcmp(program_store::type_magic_text(type), expected) == 0);
+    if(value == 1 || value >= 16) continue;
+    ProgramType parsed = ProgramType::EXTERNAL_BINARY;
+    assert(program_store::type_from_magic(program_store::type_magic(type), parsed));
+    assert(parsed == type);
+    char path[storage_path::VISIBLE_NAME_SIZE];
+    snprintf(path, sizeof(path), "sample.%s", program_store::file_extension(type));
+    storage_path::FileTarget target = {};
+    assert(storage_path::file_target(program_store::ROOT_ID, path, target) ==
+           storage_path::Status::OK);
+    assert(target.type == type && strcmp(target.name, "sample") == 0);
+  }
+}
+
 static void test_paths_and_recursive_tree_operations(void) {
   fresh();
   u16 projects = program_store::INVALID_ID;
@@ -1295,6 +1317,14 @@ static void test_paths_and_recursive_tree_operations(void) {
   assert(target.type == ProgramType::IMAGE1);
   assert(storage_path::file_target(year, "missing-extension", target) ==
          storage_path::Status::INVALID);
+
+  assert(storage_path::file_target(year, "multi.part.StAtE.TxT", target) ==
+         storage_path::Status::OK);
+  assert(target.type == ProgramType::MK61_STATE && strcmp(target.name, "multi.part") == 0);
+  assert(storage_path::file_target(year, "alias.M2", target) == storage_path::Status::OK);
+  assert(target.type == ProgramType::MK61_STATE && strcmp(target.name, "alias") == 0);
+  assert(storage_path::file_target(year, "alias.t1", target) == storage_path::Status::OK);
+  assert(target.type == ProgramType::TEXT && strcmp(target.name, "alias") == 0);
 
   char path[128];
   assert(storage_path::format_directory(year, path, sizeof(path)) ==
@@ -4996,6 +5026,7 @@ int main(int argc, char** argv) {
   test_arbitrary_nested_directories();
   test_cached_path_lookups_observe_mutations();
   test_paths_and_recursive_tree_operations();
+  test_file_type_metadata();
   test_explorer_autoexec_is_a_direct_script_child();
   test_system_apps_are_resolved_only_from_system_directory();
   test_directory_depth_limit_includes_moved_subtrees();
