@@ -13,7 +13,7 @@ clang -std=c11 -O2 -Wall -Wextra -Werror -fno-builtin "${flags[@]}" \
   -Dstrcpy=mk61_test_strcpy -Dstrncpy=mk61_test_strncpy -Dstrncat=mk61_test_strncat \
   -c "$root/code/system_strings.c" -o "$work/strings.o"
 clang++ -std=c++17 -O2 -Wall -Wextra -Werror "${flags[@]}" \
-  "$root/tests/system_strings_self_test.cpp" "$work/strings.o" -o "$work/strings"
+  -DMK61_STRING_TEST_BUILD "$root/tests/system_strings_self_test.cpp" "$work/strings.o" -o "$work/strings"
 "$work/strings"
 clang++ -std=c++17 -O2 -Wall -Wextra -Werror "${flags[@]}" \
   -DMK61_USE_NATIVE_LIBC=1 -DMK61_ENABLE_LOADABLE_MODULES=1 -I"$root/code" \

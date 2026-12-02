@@ -3,10 +3,22 @@
 #endif
 #include "engine.hpp"
 #include "../mk8_codec.hpp"
+#include "../short_strings.h"
 #include <string.h>
 
 namespace urq {
 namespace {
+template<size_t N>
+void prefixed_key(char* key, const char (&prefix)[N], const char* name) {
+  static_assert(N - 1 <= 8, "prefix exceeds the measured short-copy range");
+#if defined(__ARM_ARCH_7EM__)
+  copy_string(mk61_short_stpcpy(key, prefix), name);
+#else
+  copy_string(key, prefix);
+  join_string(key, name);
+#endif
+}
+
 bool space(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 const char* skip(const char* p) { while(space(*p)) ++p; return p; }
 uint16_t trimmed(const char* p, uint16_t n) { while(n && space(p[n - 1])) --n; return n; }
@@ -484,7 +496,7 @@ bool Engine::jump(const char* name, uint8_t kind) {
     copy_string(counter, name);
   } else {
     if(strlen(name) + 6 >= sizeof(counter)) { fail(Error::LIMIT); return false; }
-    copy_string(counter, "count_"); join_string(counter, name);
+    prefixed_key(counter, "count_", name);
   }
   const double count = numeric(get(counter));
   if(!set(counter, {count + 1, nullptr, 0})) return false;
@@ -536,9 +548,9 @@ bool Engine::output(const char* raw, bool newline) {
               char target[128], key[144];
               if(strlen(base) + strlen(suffix) >= sizeof(target)) { fail(Error::LIMIT); return false; }
               copy_string(target, base); join_string(target, suffix);
-              copy_string(key, "hide_"); join_string(key, target);
+              prefixed_key(key, "hide_", target);
               if(!truth(get(key))) {
-                copy_string(key, "display_"); join_string(key, target);
+                prefixed_key(key, "display_", target);
                 const Value display = get(key);
                 if(!add_action(target, truth(display) ? stringify(display) : suffix, true)) return false;
               }

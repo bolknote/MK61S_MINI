@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "memory_word_ops.h"
 #include "memory_libc_m0.h"
+#include "short_strings_m4.inc"
 
 #ifndef MK61_APP_SHARED_RUNTIME
 #include "memory_copy_arm.h"

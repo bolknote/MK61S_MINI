@@ -279,6 +279,11 @@ ABI 6 — единственный исполняемый формат. Исто
 Пример [SERVICES](../../examples/portable-apps/SERVICES/main.c) собирается
 обычным `--source`, в том числе с `--shared-runtime`.
 
+В сборках STM32 заголовок `mk61_app.h` также объявляет `mk61_short_strrchr`,
+`mk61_short_memrchr` и `mk61_short_stpcpy`. Обе разновидности APP компонуют
+использованные функции локально. Выбор зависит от известной длины входа.
+См. [диапазоны аппаратного выигрыша на Classic F411](../../doc/measurements/classic-short-strings.md).
+
 F401 может собирать FOCAL и TinyBASIC с `--local-float-math`. Такой APP
 использует локальные `logf`, `log10f`, `expf` и `sqrtf`, а перевод значений
 между ABI `double` и локальным `float` делает сервис

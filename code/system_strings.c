@@ -1,5 +1,6 @@
 // The resident needs byte-exact ISO strings, not locale, streams or allocation.
 #include "native_libc.h"
+#include "short_strings_m4.inc"
 #if MK61_USE_NATIVE_LIBC || defined(MK61_STRING_TEST_BUILD)
 #include <stddef.h>
 #if defined(__GNUC__) && !defined(__clang__)

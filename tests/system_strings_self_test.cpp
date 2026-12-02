@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <sys/mman.h>
 #include <unistd.h>
+#include "../code/short_strings.h"
 extern "C" {
 void* mk61_test_memchr(const void*,int,size_t);
 size_t mk61_test_strlen(const char*);
@@ -26,11 +27,20 @@ static void exercise(const char* a,const char* b,size_t length,size_t n) {
   assert(sign(mk61_test_strncmp(a,b,n))==sign(std::strncmp(a,b,n)));
   for(int c:{0,1,65,127,128,255,-1,0x1234}) {
     assert(mk61_test_strchr(a,c)==std::strchr(a,c));
+    assert(mk61_short_strrchr(a,c)==std::strrchr(a,c));
     assert(mk61_test_memchr(a,c,length+1)==std::memchr(a,c,length+1));
+    const size_t count = std::min(n, length + 1);
+    const char* last = nullptr;
+    for(size_t i=0; i<count; ++i)
+      if((unsigned char)a[i] == (unsigned char)c) last = a + i;
+    assert(mk61_short_memrchr(a,c,count)==last);
   }
   char actual[1100],expected[1100];
   std::memset(actual,0xA7,sizeof(actual));std::memcpy(expected,actual,sizeof(actual));
   assert(mk61_test_strcpy(actual,a)==actual);std::strcpy(expected,a);assert(!std::memcmp(actual,expected,sizeof(actual)));
+  std::memset(actual,0xA7,sizeof(actual));
+  assert(mk61_short_stpcpy(actual,a)==actual+length);
+  assert(!std::memcmp(actual,expected,sizeof(actual)));
   std::memset(actual,0xA7,sizeof(actual));std::memcpy(expected,actual,sizeof(actual));
   assert(mk61_test_strncpy(actual,a,n)==actual);std::strncpy(expected,a,n);assert(!std::memcmp(actual,expected,sizeof(actual)));
   std::memset(actual,0xA7,sizeof(actual));std::memcpy(expected,actual,sizeof(actual));
@@ -49,11 +59,28 @@ int main() {
   const size_t page=size_t(sysconf(_SC_PAGESIZE));
   char* storage=(char*)mmap(nullptr,2*page,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
   assert(storage!=MAP_FAILED && mprotect(storage+page,page,PROT_NONE)==0);
+  assert(mk61_short_memrchr(nullptr,0,0)==nullptr);
   for(size_t n=0;n<514;++n) {
     char* s=storage+page-n-1;std::memset(s,0xFE,n);s[n]=0;
     exercise(s,s,n,n+1);
     assert(mk61_test_strnlen(storage+page-n,n)==n-!!n);
     if(n)assert(mk61_test_strncmp(s,s,n)==0);
+  }
+  char short_source[32];
+  std::memset(short_source,'A',sizeof(short_source));
+  for(size_t n=sizeof(short_source); n-- > 0;) {
+    short_source[n]=0;
+    char* dest=storage+page-n-1;
+    assert(mk61_short_stpcpy(dest,short_source)==dest+n);
+    assert(!std::memcmp(dest,short_source,n+1));
+  }
+  assert(mprotect(storage+page,page,PROT_READ|PROT_WRITE)==0 && mprotect(storage,page,PROT_NONE)==0);
+  char* first=storage+page;
+  std::memset(first,'A',32);
+  first[0]=0;
+  for(size_t n=1; n<=32; ++n) {
+    assert(mk61_short_memrchr(first,0,n)==first);
+    assert(mk61_short_memrchr(first,'B',n)==nullptr);
   }
   assert(munmap(storage,2*page)==0);
   std::puts("ISO strings: unsigned bytes, return values, bounds/padding/terminators, alignments and exact guard-page tails PASS");

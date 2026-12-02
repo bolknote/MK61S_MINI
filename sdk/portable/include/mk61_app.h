@@ -4,6 +4,7 @@
 #include "loadable_app_api.h"
 #include "app_flow.h"
 #include "loadable_app_services.h"
+#include "short_strings.h"
 
 #ifdef __cplusplus
 extern "C" {
