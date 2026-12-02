@@ -618,12 +618,17 @@ void Panel::abort_dma() {
     dma_channel_abort((unsigned)dma_tx_);dma_channel_abort((unsigned)dma_rx_);
     dma_irq_ready_=false;
 }
-bool Panel::prefill_queued_color(const mk61_service_color_frame& current,u16* pixels,unsigned buffer,unsigned block) {
+const mk61_service_color_frame* Panel::following_color_strip(const mk61_service_color_frame& current) const {
     const auto job=io_worker::following_frame(this);
     const mk61_service_color_frame* const next=job==transfer_color_slot<0>?&color_frames_[0]:
         job==transfer_color_slot<1>?&color_frames_[1]:nullptr;
-    if(!next || next->width!=Screen::WIDTH || next->height<=2*lcd::STRIP_ROWS ||
-       next->y!=current.y+current.height || std::memcmp(next->palette,current.palette,sizeof(current.palette))) return false;
+    if(!next || next->width!=Screen::WIDTH || next->y!=current.y+current.height ||
+       std::memcmp(next->palette,current.palette,sizeof(current.palette))) return nullptr;
+    return next;
+}
+bool Panel::prefill_queued_color(const mk61_service_color_frame& current,u16* pixels,unsigned buffer,unsigned block) {
+    const auto* next=following_color_strip(current);
+    if(!next || next->height<=2*lcd::STRIP_ROWS) return false;
 
     // Both snapshots remain owned by the queue. The palette lookup still
     // corresponds to the current strip and the next strip has the same palette.
@@ -902,6 +907,10 @@ bool Panel::transfer_color_rect(const mk61_service_color_frame& frame,const lcd:
         ++windows;
         return transfer_color_window(frame,tail,0,false,strips,pauses);
     }
+    if(!scroll_.offset) {
+        ++windows;
+        return transfer_color_window(frame,rect,rect.y,background,strips,pauses);
+    }
     for(unsigned first=0;first<rect.height;) {
         const unsigned count=scroll_.run(rect.y+first,rect.height-first);
         const lcd::Rect piece{rect.x,(u16)(rect.y+first),rect.width,(u16)count};
@@ -914,19 +923,27 @@ bool Panel::transfer_color_rect(const mk61_service_color_frame& frame,const lcd:
 bool Panel::transfer_color_window(const mk61_service_color_frame& frame,const lcd::Rect& rect,unsigned physical_y,
                                   bool background,u32& strips,u32& pauses) {
     io_worker::FrameDeadlineScope frame_trace(WorkerDeadlineTrace::LCD_CONTROL);
-    const unsigned right=rect.x+rect.width-1,bottom=physical_y+rect.height-1;
-    const u8 columns[]={(u8)(rect.x>>8),(u8)rect.x,(u8)(right>>8),(u8)right};
-    const u8 rows[]={(u8)(physical_y>>8),(u8)physical_y,(u8)(bottom>>8),(u8)bottom};
-    command(0x2A,columns,sizeof(columns));command(0x2B,rows,sizeof(rows));
     const bool mode3=MK61_PICOCALC_LCD_COLOR_CHAIN && chained_dma() && !background &&
         rect.width==Screen::WIDTH && lcd::Index4Pairs::supports(frame.format) &&
         frame.pixel_bytes<=COLOR_SLOT_BYTES && color_scroll_.open && !scroll_.offset;
-    if(mode3) {
+    const bool can_pair=mode3 && !color_clear_ && update_.count==1 &&
+        frame.format==(MK61_COLOR_INDEX4|MK61_COLOR_PRESERVE_OUTSIDE) &&
+        rect.y==frame.y && rect.height==frame.height && scroll_.region==lcd::Region{0,Screen::HEIGHT};
+    const bool continuing=window_continues_;
+    if(!continuing) {
+        // Extending PASET only sets an address limit. No pixels beyond this
+        // strip change until a second, adjacent FIFO job supplies their data.
+        const unsigned right=rect.x+rect.width-1,bottom=can_pair?Screen::HEIGHT-1:physical_y+rect.height-1;
+        const u8 columns[]={(u8)(rect.x>>8),(u8)rect.x,(u8)(right>>8),(u8)right};
+        const u8 rows[]={(u8)(physical_y>>8),(u8)physical_y,(u8)(bottom>>8),(u8)bottom};
+        command(0x2A,columns,sizeof(columns));command(0x2B,rows,sizeof(rows));
+    }
+    if(mode3 && !continuing) {
         // RAMWR uses mode 0. Change the idle level of SCK with CS high.
         command(0x2C);
         spi_set_format(spi1,16,SPI_CPOL_1,SPI_CPHA_1,SPI_MSB_FIRST);
         gpio_put(DC,1);gpio_put(CS,0);busy_wait_us(1);
-    } else {
+    } else if(!mode3) {
         gpio_put(DC,0);gpio_put(CS,0);busy_wait_us(1);
         const u8 ram_write=0x2C;spi_write_blocking(spi1,&ram_write,1);
         busy_wait_us(1);gpio_put(DC,1);busy_wait_us(1);
@@ -973,8 +990,13 @@ bool Panel::transfer_color_window(const mk61_service_color_frame& frame,const lc
         }
         strips+=rect.height;
     }
-    busy_wait_us(1);gpio_put(CS,1);busy_wait_us(1);
-    spi_set_format(spi1,8,SPI_CPOL_0,SPI_CPHA_0,SPI_MSB_FIRST);
+    // Both FIFO snapshots stay owned until their own job completes. Keep
+    // CS and the 16-bit pixel format only for an already queued second strip.
+    window_continues_=ok && can_pair && !continuing && following_color_strip(frame);
+    if(!window_continues_) {
+        busy_wait_us(1);gpio_put(CS,1);busy_wait_us(1);
+        spi_set_format(spi1,8,SPI_CPOL_0,SPI_CPHA_0,SPI_MSB_FIRST);
+    }
     return ok;
 }
 void Panel::transfer_queued_color(unsigned slot) {

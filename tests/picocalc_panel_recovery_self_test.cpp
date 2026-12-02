@@ -553,6 +553,51 @@ void color_queue_session(bool chain) {
     controller.run();
     std::printf("Panel fixed INDEX4 queue chain=%u: two owned slots, pixels, CRC, drain and failed-DMA retry PASS\n",chain);
 }
+void paired_wide_windows() {
+    controller=Controller{};Panel panel;
+    panel.dma_tx_=0;panel.dma_rx_=1;panel.dma_control_=2;
+    controller.colors.fill(0xa55a);
+    mk61_service_color_scroll scroll{0,320,0,0};
+    require(panel.color(MK61_COLOR_SCROLL_BEGIN,&scroll)==3,"begin dense Wide transaction");
+    std::array<u8,320*32/2> pixels{};
+    mk61_service_color_frame frame{};
+    frame.width=320;frame.pixels=pixels.data();frame.format=MK61_COLOR_INDEX4|MK61_COLOR_PRESERVE_OUTSIDE;
+    for(unsigned i=0;i<16;++i) frame.palette[i]=(u16)(0x100+i);
+    const auto index=[](unsigned y,unsigned x) { return (y*3+x/9)%16; };
+    const auto submit=[&](unsigned y,unsigned rows) {
+        frame.y=y;frame.height=rows;frame.pixel_bytes=rows*160;
+        for(unsigned row=0;row<rows;++row) for(unsigned x=0;x<320;x+=2)
+            pixels[row*160+x/2]=(u8)((index(y+row,x)<<4)|index(y+row,x+1));
+        require(panel.color(MK61_COLOR_PRESENT,&frame)==1,"queue Wide strip");
+    };
+    submit(8,32);
+    for(unsigned strip=0;strip<10;++strip) {
+        if(strip<9) submit(8+(strip+1)*32,strip==8?16:32);
+        controller.run();
+        require(controller.cs_high==(strip%2==1),"CS stays active only between two adjacent strips");
+    }
+    require(controller.count(0x2a)==5 && controller.count(0x2b)==5 && controller.count(0x2c)==5,
+            "ten dense strips use five GRAM windows");
+    require(panel.frames()==10 && controller.crc_calls==10 && !controller.pending && controller.spi_mode==0,
+            "each half publishes once and the bus is released");
+    for(unsigned y=0;y<Controller::GRAM_ROWS;++y) for(unsigned x=0;x<320;++x)
+        require(controller.colors[y*320+x]==(y>=8 && y<312?frame.palette[index(y,x)]:0xa55a),
+                "all Wide pixels and untouched GRAM rows match");
+
+    submit(8,32);submit(72,32);controller.run();
+    require(controller.cs_high,"a missing strip must close the window");
+    controller.run();
+    submit(8,32);submit(40,32);controller.run();
+    require(!controller.cs_high,"adjacent retry opens a pair");
+    controller.fail_completion=true;controller.run();
+    require(panel.frames()==13 && panel.errors()==1 && controller.cs_high && controller.spi_mode==0,
+            "failing second strip does not publish and restores command mode");
+    require(panel.color(MK61_COLOR_SCROLL_END)==0,"report second-half failure to APP");
+    submit(40,32);controller.run();
+    require(panel.frames()==14 && controller.cs_high && controller.spi_mode==0,"retry sets its own window");
+    require(panel.color(MK61_COLOR_SCROLL_END)==1,"repaired frame commits");controller.run();
+    std::puts("Wide window pairs: 10 strips / 5 windows, 480 GRAM rows, short tail, gap and second-half retry PASS");
+}
 void queued_prefill_rows() {
     controller=Controller{};Panel panel;
     auto& current=panel.color_frames_[0];
@@ -916,6 +961,7 @@ void frame_deadline_session() {
 }
 int main() {
     queued_prefill_rows();
+    paired_wide_windows();
     unsigned failed=0;
     for(auto region:{picocalc::lcd::Region{40,240},picocalc::lcd::Region{42,238},picocalc::lcd::Region{0,320}}) {
         try { recovery(region,region.top!=0); }

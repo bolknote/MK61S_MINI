@@ -162,8 +162,9 @@ private:
     lcd::Stream stream_;
     const mk61_service_color_frame* prefilled_frame_=nullptr;
     u8 prefilled_buffer_=0,prefilled_blocks_=0;
-    bool strip_crc_ready_=false;
+    bool strip_crc_ready_=false,window_continues_=false;
     u32 strip_crc_=0;
+    const mk61_service_color_frame* following_color_strip(const mk61_service_color_frame& current) const;
     bool prefill_queued_color(const mk61_service_color_frame& current,u16* pixels,unsigned buffer,unsigned block);
     bool transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_color_frame* frame=nullptr);
     bool transfer_fill(u16 color,unsigned width,unsigned height);
