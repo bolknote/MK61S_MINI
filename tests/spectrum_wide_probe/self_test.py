@@ -12,9 +12,10 @@ from unittest.mock import Mock, patch
 import zlib
 
 import capture
-from fixtures import FRAMES, ORDER, paging_table, snapshot
+from fixtures import FRAMES, ORDER, dense_snapshot, paging_table, snapshot
 from report import RECORD, V1_FIELDS, V1_RECORD, decode_trace, summarize
 from resident import BANKS, COUNTERS, ERROR_COUNTERS, GRAM, MARKER, WORDS, checksum, verify_capture
+from window_metrics import measure, qualifies_for_long
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -63,6 +64,44 @@ def test_packet():
         struct.pack_into("<I", damaged, 372, checksum(damaged[:-4]))
         must_fail(verify_capture, damaged, base)
     return bytes(packet)
+
+
+def test_window_metrics(packet):
+    base = dict.fromkeys((*COUNTERS.values(), *ERROR_COUNTERS.values()), 0)
+    split = (1350, 0, 2700, 4050, 5400, 6750, 8100, 1000, 1200, 1300, 1500, 740, 27000)
+    for i in range(len(split)):
+        base[f"LCD_SPLIT{i}"] = 0xffffff00  # Timing counters can wrap during a run.
+
+    def sample(feed, frames=600, continued=None, proof=None, m3_blocks=None, window_total=None):
+        data = bytearray(packet)
+        struct.pack_into("<I", data, 4 * WORDS.index("feed"), feed)
+        if m3_blocks is not None:
+            struct.pack_into("<I", data, 4 * WORDS.index("m3_blocks"), m3_blocks)
+        values = list(split)
+        if continued is not None:
+            values[11] = continued
+        if window_total is not None:
+            values[12] = window_total
+        for i, value in enumerate(values):
+            struct.pack_into("<I", data, (39 + i) * 4, (base[f"LCD_SPLIT{i}"] + value) & 0xffffffff)
+        data[371] = (feed == 8) if proof is None else proof
+        struct.pack_into("<I", data, 372, checksum(data[:-4]))
+        return measure(data, base, build=0x445C5E9F, feed=feed, frames=frames)
+
+    a = sample(7)
+    b = sample(8, continued=1250)
+    assert a["phases"]["lcd_window_us"] == 3 and b["continued"] == 1250
+    assert sample(8, 30000, m3_blocks=120000)["guest_frames"] == 30000
+    must_fail(lambda: sample(8, 30000))
+    must_fail(lambda: sample(8, proof=0))
+    must_fail(lambda: sample(7, proof=1))
+    must_fail(lambda: sample(7, continued=751))
+    must_fail(lambda: sample(8, window_total=26999))
+    assert not qualifies_for_long([a, b, b, a])
+    faster = dict(b, interstrip_us=a["interstrip_us"] - 50, strip_equivalent_fps=a["strip_equivalent_fps"] + 0.1)
+    assert qualifies_for_long([a, faster, faster, a])
+    assert not qualifies_for_long([a, faster, b, a])
+    assert not qualifies_for_long([a, faster, a, faster])
 
 
 def test_capture_slot(output, packet, trace):
@@ -175,7 +214,12 @@ def exercise(folder, packet, compare_bank_age=False):
 
 
 if __name__ == "__main__":
+    for frames, expected in ((600, "4f3dc0f0c0e0f76000271b8c8ac64e18a1a6c4339206ac975e94690c91ad3028"),
+                             (30000, "f617c1d84a7d42a7da89702e175b3be208902fde622a040bc7246f27746b1098")):
+        assert fixture_digest(dense_snapshot(frames)) == expected
+    packet = test_packet()
+    test_window_metrics(packet)
     for compare in (False, True):
         with tempfile.TemporaryDirectory(prefix="spectrum-wide-") as tmp:
-            exercise(Path(tmp), test_packet(), compare)
-    print("Wide bank cadence and bank retention A/B/B/A, LCD pixels, AY events and WSP4 verification PASS")
+            exercise(Path(tmp), packet, compare)
+    print("Wide bank cadence and retention, LCD window comparison, GRAM pixels, AY events and WSP4 verification PASS")

@@ -18,6 +18,7 @@ python3 "$(dirname "$0")/picocalc_psram_qpi_self_test.py"
 python3 "$(dirname "$0")/picocalc_psram_probe_self_test.py"
 python3 "$(dirname "$0")/picocalc_power_self_test.py"
 python3 "$(dirname "$0")/picocalc_panel_recovery_self_test.py"
+python3 "$(dirname "$0")/picocalc_panel_recovery_self_test.py" --contiguous-wide
 python3 "$(dirname "$0")/picocalc_lcd_dma_self_test.py"
 python3 "$(dirname "$0")/picocalc_dma_support_self_test.py"
 python3 "$(dirname "$0")/picocalc_worker_wait_self_test.py"

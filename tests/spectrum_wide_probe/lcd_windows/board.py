@@ -1,0 +1,220 @@
+"""Verify the Wide package offline, or measure it on the already-installed resident."""
+import argparse
+from contextlib import closing
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = next(parent for parent in (*HERE.parents, Path.cwd(), *Path.cwd().parents)
+            if (parent / "tests/spectrum_wide_probe/resident.py").is_file())
+sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "tests/spectrum_wide_probe"),
+                str(ROOT / "dev/lib"), str(ROOT / "ports/picocalc")]
+import hil_mk61_ai as hil
+from capture import baseline, entries
+from resident import PACKET_BYTES
+from seal_picocalc import verify
+from uf2 import validate
+from window_metrics import ORDER, measure, qualifies_for_long
+
+FOLDER = "/Programs/WDWN1201"
+APP = FOLDER + "/ZXVIDEO.APP"
+SNAP = FOLDER + "/RUN.SZX"
+NAMES = ("ZXVIDEO.APP", "AY.S3M", "48.rom", "128-0.rom", "128-1.rom")
+HOST_FILES = ("tests/hil_mk61_ai.py", "tests/spectrum_wide_probe/capture.py",
+              "tests/spectrum_wide_probe/fixtures.py", "tests/spectrum_wide_probe/resident.py",
+              "tests/spectrum_wide_probe/window_metrics.py")
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def verify_package(digest):
+    raw = (HERE / "manifest.json").read_bytes()
+    if sha256(raw) != digest:
+        raise ValueError("manifest hash mismatch")
+    m = json.loads(raw)
+    if (m["uid"] != hil.UID or m["folder"] != FOLDER or tuple(m["short_feeds"]) != ORDER or
+            m["clocks_hz"] != [125000000, 72000000, 24000000] or m["spi_mode"] != 3 or
+            (m["short_frames"], m["long_frames"], m["long_feed"]) != (600, 30000, 8)):
+        raise ValueError("wrong Wide package or test clocks")
+    expected = {"WDWN1201/" + n for n in NAMES} | {"SHORT.SZX", "LONG.SZX", "board.py", "diagnostic.patch"}
+    if set(m["sha256"]) != expected:
+        raise ValueError("wrong file list")
+    for name in sorted(expected):
+        if sha256((HERE / name).read_bytes()) != m["sha256"][name]:
+            raise ValueError("changed package file " + name)
+    if {name: sha256((ROOT / name).read_bytes()) for name in HOST_FILES} != m["host_sha256"]:
+        raise ValueError("host measurement code differs from the prepared package")
+    image = HERE.parent / "image/mk61s-picocalc-pico-h.bin"
+    binary, uf2 = image.read_bytes(), image.with_suffix(".uf2").read_bytes()
+    meta = json.loads((image.parent / "manifest.json").read_text())
+    if (sha256(uf2) != m["uf2_sha256"] or sha256(binary) != m["bin_sha256"] or
+            meta["build_id"].upper() != m["build"] or
+            verify(binary, meta["firmware_integrity"]["footer_offset"])["crc32"].upper() != m["crc"]):
+        raise ValueError("resident build, CRC, BIN or UF2 hash mismatch")
+    validate(uf2, binary)
+    return m
+
+
+def identity(status, m, idle=False):
+    expected = {"BUILD=" + m["build"], "FIRMWARE_CRC=valid", "EXPECTED=" + m["crc"],
+                "ACTUAL=" + m["crc"], "USB_DISK=0"}
+    if idle:
+        expected.update(("UI=CALCULATOR", "SERVICE=CLOSED", "RUNTIME=NONE", "RUN=0"))
+    if not expected <= set(status.split()):
+        raise ValueError("unexpected resident or foreground state")
+
+
+def select(port, feed):
+    if f"LCD_WIDE_FEED={feed}".encode() not in port.command(f"display wide-feed{feed}"):
+        raise ValueError("resident rejected window policy")
+
+
+def wait_until(port, deadline):
+    while time.monotonic() < deadline:
+        port.pump(min(.15, max(.001, deadline - time.monotonic())))
+        if b"SP STATE=PAUSED" in port.data:
+            raise ValueError("guest paused during measurement")
+
+
+def packet(port):
+    port.data.clear()
+    port.send(b"\x07")
+    data = port.wait(lambda b: b"WSP_BUSY" in b or
+                     (b"WSP4" in b and len(b) >= b.index(b"WSP4") + PACKET_BYTES), 3)
+    i = data.find(b"WSP4")
+    return data[i:i + PACKET_BYTES] if i >= 0 else None
+
+
+def back_to_calculator(port, m):
+    status = port.status()
+    identity(status, m)
+    words = set(status.split())
+    if "RUNTIME=APP" in words and f"PATH=[{APP}]" in words:
+        port.send(b"\x1e\x90")
+        time.sleep(.45)
+    elif "RUNTIME=NONE" not in words:
+        raise ValueError("another APP owns the foreground")
+    hil.leave_app(port)
+    identity(port.status(), m, idle=True)
+    port.commands()
+
+
+def run_one(port, m, feed, frames, name, out):
+    select(port, feed)
+    status = port.status()
+    identity(status, m, idle=True)
+    base = baseline(status)
+    for i in range(13):
+        base[f"LCD_SPLIT{i}"] = int(re.search(rf"\bLCD_SPLIT{i}=(\d+)\b", status)[1])
+    (out / (name + "-base.json")).write_text(json.dumps(base) + "\n")
+    port.commands()
+    port.send(f'run "{APP}"\r'.encode())
+    port.send(b"\x1e")
+    time.sleep(2)
+    status = port.status()
+    identity(status, m)
+    if not {"RUNTIME=APP", f"PATH=[{APP}]"} <= set(status.split()):
+        raise ValueError("stock ZXVIDEO did not start")
+    port.send(b"o")
+    time.sleep(1.15)
+    port.data.clear()
+    port.send(b"\r")
+    port.wait(lambda b: b"SP STATE=PLAYING" in b, 25)
+    start = time.monotonic()
+    duration = frames * .02048
+    tolerance = max(1.0, duration * .02)
+    wait_until(port, start + duration - tolerance)
+    if packet(port) is not None:
+        raise ValueError("final marker arrived ahead of the guest timing window")
+    wait_until(port, start + duration)
+    record = packet(port)
+    while record is None and time.monotonic() < start + duration + tolerance:
+        time.sleep(.08)
+        record = packet(port)
+    elapsed = time.monotonic() - start
+    if record is None or elapsed > duration + tolerance:
+        raise ValueError("missing final marker within the guest timing window")
+    (out / (name + "-packet.bin")).write_bytes(record)
+    stats = measure(record, base, build=int(m["build"], 16), feed=feed, frames=frames)
+    stats["final_marker_s"] = elapsed
+    (out / (name + ".json")).write_text(json.dumps(stats, indent=2) + "\n")
+    back_to_calculator(port, m)
+    print(name, json.dumps(stats), flush=True)
+    return stats
+
+
+def run(m, port_name, out, seconds, allow_long):
+    out.mkdir(parents=True, exist_ok=False)
+    hil.PORT = port_name
+    deadline = time.monotonic() + seconds
+    hil.wait_usb_identity(10)
+    owned = []
+    with closing(hil.Serial(deadline)) as port:
+        identity(port.status(), m, idle=True)
+        port.commands()
+        hil.identity(port)
+
+        def cleanup(p):
+            back_to_calculator(p, m)
+            p.command("fsput cancel")
+            select(p, 7)
+            if b"WDWN1201/" in entries(p, "/Programs"):
+                p.command(f'rm -r "{FOLDER}"', 30)
+            if b"WDWN1201/" in entries(p, "/Programs"):
+                raise ValueError("temporary directory still exists")
+            p.send(b"\x1e")
+            identity(p.status(), m, idle=True)
+            (out / "released.json").write_text(json.dumps(dict(cleanup=True, feed=7, build=m["build"])) + "\n")
+
+        def upload(path, source):
+            receipt = hil.upload(port, path, source.read_bytes(), out / "upload-error.txt")
+            if receipt["sha256"] != m["sha256"][source.relative_to(HERE).as_posix()]:
+                raise ValueError("SD readback mismatch for " + path)
+
+        try:
+            hil.create_owned(port, FOLDER, owned, out)
+            for name in NAMES:
+                upload(FOLDER + "/" + name, HERE / "WDWN1201" / name)
+            upload(SNAP, HERE / "SHORT.SZX")
+            short = [run_one(port, m, feed, 600, f"short-{n}", out) for n, feed in enumerate(ORDER, 1)]
+            eligible = qualifies_for_long(short)
+            (out / "gate.json").write_text(json.dumps(dict(eligible=eligible, long_allowed=allow_long)) + "\n")
+            if not (eligible and allow_long):
+                return
+            if deadline - time.monotonic() < 660:
+                raise TimeoutError("remaining window cannot fit 30,000 frames and cleanup")
+            port.command(f'rm "{SNAP}"')
+            upload(SNAP, HERE / "LONG.SZX")
+            run_one(port, m, 8, 30000, "long", out)
+        finally:
+            if owned:
+                try:
+                    cleanup(port)
+                except (OSError, TimeoutError):
+                    port.close()
+                    hil.wait_usb_identity(8)
+                    with closing(hil.Serial(deadline)) as recovered:
+                        cleanup(recovered)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sha256", required=True, help="agreed SHA-256 of manifest.json")
+    parser.add_argument("--port", help="use only in the allocated hardware window")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--seconds", type=int, default=960)
+    parser.add_argument("--allow-long", action="store_true")
+    a = parser.parse_args()
+    m = verify_package(a.sha256)
+    if a.port:
+        if a.output is None or not 1 <= a.seconds <= 1080:
+            parser.error("physical measurement needs an output directory and a bounded window")
+        run(m, a.port, a.output, a.seconds, a.allow_long)
+    else:
+        print("Offline package, UF2 payload and firmware CRC PASS", m["build"], m["crc"])

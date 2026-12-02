@@ -932,7 +932,7 @@ bool Panel::transfer_color_window(const mk61_service_color_frame& frame,const lc
     const bool continuing=window_continues_;
     if(!continuing) {
         // Extending PASET only sets an address limit. No pixels beyond this
-        // strip change until a second, adjacent FIFO job supplies their data.
+        // strip change until an adjacent FIFO job supplies their data.
         const unsigned right=rect.x+rect.width-1,bottom=can_pair?Screen::HEIGHT-1:physical_y+rect.height-1;
         const u8 columns[]={(u8)(rect.x>>8),(u8)rect.x,(u8)(right>>8),(u8)right};
         const u8 rows[]={(u8)(physical_y>>8),(u8)physical_y,(u8)(bottom>>8),(u8)bottom};
@@ -991,8 +991,9 @@ bool Panel::transfer_color_window(const mk61_service_color_frame& frame,const lc
         strips+=rect.height;
     }
     // Both FIFO snapshots stay owned until their own job completes. Keep
-    // CS and the 16-bit pixel format only for an already queued second strip.
-    window_continues_=ok && can_pair && !continuing && following_color_strip(frame);
+    // CS and the pixel format can carry over only to a compatible, queued job.
+    window_continues_=ok && can_pair && (!continuing || MK61_PICOCALC_LCD_CONTIGUOUS_WIDE) &&
+                      following_color_strip(frame);
     if(!window_continues_) {
         busy_wait_us(1);gpio_put(CS,1);busy_wait_us(1);
         spi_set_format(spi1,8,SPI_CPOL_0,SPI_CPHA_0,SPI_MSB_FIRST);

@@ -37,11 +37,11 @@ def checksum(data):
     return value
 
 
-def verify_capture(packet, base):
+def verify_capture(packet, base, *, build=0x445C5E9F, feed=7, frames=FRAMES):
     if len(packet) != PACKET_BYTES or packet[:4] != b"WSP4" or checksum(packet[:-4]) != struct.unpack_from("<I", packet, 372)[0]:
         raise ValueError("incomplete or corrupt WSP4 packet")
     p = dict(zip(WORDS, struct.unpack_from("<39I", packet), strict=True))
-    if (p["build"], p["sys_hz"], p["lcd_hz"], p["feed"]) != (0x445C5E9F, 125000000, 24000000, 7):
+    if (p["build"], p["sys_hz"], p["lcd_hz"], p["feed"]) != (build, 125000000, 24000000, feed):
         raise ValueError("unexpected resident, Pico clock, SPI clock or Wide feed")
     history = struct.unpack_from("<16I", packet, 208)
     if p["crc"] != MARKER[-1] or history not in HISTORIES:
@@ -51,15 +51,16 @@ def verify_capture(packet, base):
     for key, name in ERROR_COUNTERS.items():
         if p[key] != base[name]:
             raise ValueError(f"{name} changed during the fixture")
-    if (p["m3_audio"] != 1 or p["m3_blocks"] < FRAMES * 4 or not 0 < p["m3_us"] <= 4720 or
+    if (p["m3_audio"] != 1 or p["m3_blocks"] < frames * 4 or not 0 < p["m3_us"] <= 4720 or
             any(p[k] for k in ("m3_error", "late", "underruns", "uart_errors", "synth_underruns"))):
         raise ValueError("M3 audio path, deadline or continuity failed")
     d = {k: (p[k] - base[name]) & 0xffffffff for k, name in COUNTERS.items()}
-    if (not 0 < d["queued"] <= d["strips"] <= (FRAMES + 2) * 10 or not 0 < d["prefilled"] <= d["strips"] or
+    if (not 0 < d["queued"] <= d["strips"] <= (frames + 2) * 10 or not 0 < d["prefilled"] <= d["strips"] or
             not d["chain_bytes"] or d["chain_bytes"] != d["mode3_bytes"] or d["early_stalls"] or
             not d["strip_gaps"] or not d["frame_gaps"] or d["frame_us"] < d["close_us"]):
         raise ValueError("missing Wide DMA, queue or timing evidence")
-    return {"strip_equivalent_fps": d["strips"] / (10 * FRAMES * 0.02048),
+    return {"strips": d["strips"], "strip_gaps": d["strip_gaps"],
+            "strip_equivalent_fps": d["strips"] / (10 * frames * 0.02048),
             "interstrip_us": d["strip_us"] / d["strip_gaps"],
             "interframe_us": d["frame_us"] / d["frame_gaps"],
             "before_scroll_end_us": d["close_us"] / d["frame_gaps"],

@@ -1,0 +1,370 @@
+--- a/ports/picocalc/hardware.cpp
++++ b/ports/picocalc/hardware.cpp
+@@ -1,3 +1,4 @@
++#include <new>
+ #include "hardware.hpp"
+ #include "lcd_shell_update.hpp"
+ #include "diagnostics.hpp"
+@@ -16,6 +17,20 @@
+
+ namespace picocalc {
+ namespace {
++enum Split : unsigned { TRANSITIONS, CRC_AFTER, DISPATCH, WINDOW, START_CHAIN, FINISH_JOB, BEFORE_WINDOW,
++                        CRC_WORK, EARLY_CRC, TWO_PREFILLS, FOLLOWING, FOLLOWING_US, TOTAL };
++struct WideSplit {
++    std::atomic<u32> sum[13],longer_window;
++    u32 prev_return,prev_crc,prev_post,job_start,window_start,current_crc;
++    u32 last_bottom,last_finished,closed_at;
++    bool prev_valid,prev_early,whole;
++};
++static_assert(sizeof(WideSplit)<=128);
++alignas(4) WideSplit gaps __attribute__((section(".lcd_dma.gaps")));
++void phase_add(Split index,u32 elapsed) {
++    auto& sum=gaps.sum[index];
++    sum.store(sum.load(std::memory_order_relaxed)+elapsed,std::memory_order_relaxed);
++}
+ constexpr unsigned DC = MK61_PICOCALC_LCD_DC_PIN;
+ constexpr unsigned RESET = MK61_PICOCALC_LCD_RESET_PIN;
+ constexpr unsigned CS = PICO_DEFAULT_SPI_CSN_PIN;
+@@ -201,6 +216,9 @@
+ }
+
+ void Panel::init() {
++    new (&gaps) WideSplit{};
++    for(auto& sum:gaps.sum) sum.store(0,std::memory_order_relaxed);
++    gaps.longer_window.store(0,std::memory_order_relaxed);
+     io_worker::drain();
+     static_assert(Screen::WIDTH==lcd::WIDTH && Screen::HEIGHT==lcd::HEIGHT && Screen::BYTES==lcd::BYTES);
+     if(!dma()) {
+@@ -320,6 +338,38 @@
+ Panel::ColorChainTiming Panel::color_chain_timing() const {
+     return {color_chain_bytes_.load(std::memory_order_relaxed),color_chain_setup_us_.load(std::memory_order_relaxed),
+             color_chain_dma_us_.load(std::memory_order_relaxed),color_chain_pauses_.load(std::memory_order_relaxed)};
++}
++Panel::WideChainTiming Panel::wide_chain_timing() const {
++    WideChainTiming result{wide_feed_,wide_spi3_bytes_.load(std::memory_order_relaxed),
++        wide_interstrip_us_.load(std::memory_order_relaxed),wide_interstrip_count_.load(std::memory_order_relaxed),
++        wide_prefilled_.load(std::memory_order_relaxed),wide_early_stalls_.load(std::memory_order_relaxed),
++        wide_frame_gap_us_.load(std::memory_order_relaxed),wide_frame_gaps_.load(std::memory_order_relaxed),
++        wide_close_us_.load(std::memory_order_relaxed),{},gaps.longer_window.load(std::memory_order_relaxed)!=0};
++    for(unsigned i=0;i<13;++i) result.split[i]=gaps.sum[i].load(std::memory_order_relaxed);
++    return result;
++}
++void Panel::select_wide_feed(unsigned mode) {
++    io_worker::drain();
++    gaps.longer_window.store(0,std::memory_order_relaxed);
++    wide_feed_=mode;gaps.last_bottom=0;gaps.closed_at=0;gaps.prev_valid=false;
++}
++bool Panel::read_gram_sample(unsigned x,unsigned y,unsigned width,u8* output,unsigned size) {
++    if(!width || x>=Screen::WIDTH || width>Screen::WIDTH-x ||
++       y>=Screen::HEIGHT || io_worker::frame_pending()) return false;
++    const unsigned right=x+width-1;
++    const u8 columns[]={(u8)(x>>8),(u8)x,(u8)(right>>8),(u8)right};
++    const u8 rows[]={(u8)(y>>8),(u8)y,(u8)(y>>8),(u8)y};
++    // The LCD's read clock is slower than its write clock. Read with the
++    // ordinary command phase and restore the exact write clock before return.
++    spi_set_baudrate(spi1,6000000);
++    command(0x2A,columns,sizeof(columns));command(0x2B,rows,sizeof(rows));
++    gpio_put(DC,0);gpio_put(CS,0);busy_wait_us(1);
++    const u8 read=0x2E;spi_write_blocking(spi1,&read,1);
++    busy_wait_us(1);gpio_put(DC,1);busy_wait_us(1);
++    spi_read_blocking(spi1,0,output,size);
++    busy_wait_us(1);gpio_put(CS,1);busy_wait_us(1);
++    spi_set_baudrate(spi1,spi_hz_);
++    return true;
+ }
+ u32 Panel::color_palette(const u16* colors) {
+     if(!colors) return 0;
+@@ -716,6 +766,7 @@
+     const auto loaded=[&] {
+         return (dma_hw->ch[dma_control_].read_addr-(uintptr_t)stream_.segments)/sizeof(lcd::Segment);
+     };
++    unsigned early_stalls=0;
+     const auto resume=[&] {
+         if(dma_channel_is_busy((unsigned)dma_control_) || dma_channel_is_busy((unsigned)dma_tx_) ||
+            spi_is_busy(spi1) || spi_is_readable(spi1)) return;
+@@ -725,7 +776,7 @@
+         if(next<prepared && loaded()>=next+1) {
+             // A null trigger has stopped this descriptor. Rewind only after
+             // the previous SPI/RX data is drained, so no strip is duplicated.
+-            dma_channel_set_read_addr((unsigned)dma_control_,stream_.segments+next,true);++pauses;
++            dma_channel_set_read_addr((unsigned)dma_control_,stream_.segments+next,true);++pauses;early_stalls+=next<=2;
+         }
+     };
+     while(prepared<stream_.count) {
+@@ -744,9 +795,10 @@
+     // descriptor is published, so the CRC can run alongside the DMA tail.
+     // Publish it only after the SPI transfer succeeds.
+     if(whole_strip && dma_channel_is_busy((unsigned)dma_tx_)) {
++        const u32 crc_started=time_us_32();
+         io_worker::FrameDeadlineScope crc_trace(WorkerDeadlineTrace::LCD_CRC);
+         strip_crc_=dma_support::crc32(frame->pixels,frame->pixel_bytes+frame->tile_bytes,service);
+-        strip_crc_ready_=true;
++        strip_crc_ready_=true;gaps.current_crc=time_us_32()-crc_started;
+     }
+     const unsigned prefill_limit=whole_strip?2:0;
+     while(dma_channel_is_busy((unsigned)dma_rx_) || dma_channel_is_busy((unsigned)dma_tx_) ||
+@@ -765,14 +817,44 @@
+     }
+     while(spi_is_busy(spi1)) tight_loop_contents();
+     if(full_indexed_strip) {
+-        const u32 dma_us=time_us_32()-dma_started;
++        const u32 finished=time_us_32(),dma_us=finished-dma_started;
+         // Only core 1 writes these totals. Core 0 samples them for status.
+         const auto add=[](std::atomic<u32>& sum,u32 value) {
+             sum.store(sum.load(std::memory_order_relaxed)+value,std::memory_order_relaxed);
+         };
+         add(color_chain_bytes_,total*2);add(color_chain_setup_us_,dma_started-setup_started);
+         add(color_chain_dma_us_,dma_us);add(color_chain_pauses_,pauses-initial_pauses);
+-    }
++        add(wide_early_stalls_,early_stalls);
++        if(spi_get_hw(spi1)->cr0 & SPI_SSPCR0_SPH_BITS) add(wide_spi3_bytes_,total*2);
++        if(gaps.last_bottom==rect.y) {
++            add(wide_interstrip_us_,dma_started-gaps.last_finished);
++            add(wide_interstrip_count_,1);
++            if(gaps.prev_valid && whole_strip) {
++                phase_add(TRANSITIONS,1);
++                phase_add(TOTAL,dma_started-gaps.last_finished);
++                phase_add(CRC_AFTER,gaps.prev_post);
++                phase_add(DISPATCH,gaps.job_start-gaps.prev_return);
++                phase_add(WINDOW,setup_started-gaps.window_start);
++                phase_add(START_CHAIN,dma_started-setup_started);
++                phase_add(FINISH_JOB,gaps.prev_return-gaps.last_finished-gaps.prev_post);
++                phase_add(BEFORE_WINDOW,gaps.window_start-gaps.job_start);
++                phase_add(CRC_WORK,gaps.prev_crc);
++                phase_add(EARLY_CRC,gaps.prev_early);
++                phase_add(TWO_PREFILLS,saved_blocks==2);
++
++            }
++        }
++        // The Wide test fixture draws 320x304 starting at display row 8.
++        if(gaps.last_bottom==312 && rect.y==8) {
++            add(wide_frame_gap_us_,dma_started-gaps.last_finished);
++            add(wide_frame_gaps_,1);
++            if(gaps.closed_at) add(wide_close_us_,gaps.closed_at-gaps.last_finished);
++        }
++        if(rect.y==8) gaps.closed_at=0;
++        if(use_prefill) add(wide_prefilled_,1);
++        gaps.whole=whole_strip;
++        gaps.last_bottom=rect.y+rect.height;gaps.last_finished=finished;
++    } else gaps.last_bottom=0;
+     return true;
+ }
+ bool Panel::finish_scanline(bool service_io) {
+@@ -908,6 +990,7 @@
+         return transfer_color_window(frame,tail,0,false,strips,pauses);
+     }
+     if(!scroll_.offset) {
++        if(color_scroll_.open && rect.width==Screen::WIDTH && !background) phase_add(FOLLOWING,1);
+         ++windows;
+         return transfer_color_window(frame,rect,rect.y,background,strips,pauses);
+     }
+@@ -923,6 +1006,7 @@
+ bool Panel::transfer_color_window(const mk61_service_color_frame& frame,const lcd::Rect& rect,unsigned physical_y,
+                                   bool background,u32& strips,u32& pauses) {
+     io_worker::FrameDeadlineScope frame_trace(WorkerDeadlineTrace::LCD_CONTROL);
++    gaps.window_start=time_us_32();
+     const bool mode3=MK61_PICOCALC_LCD_COLOR_CHAIN && chained_dma() && !background &&
+         rect.width==Screen::WIDTH && lcd::Index4Pairs::supports(frame.format) &&
+         frame.pixel_bytes<=COLOR_SLOT_BYTES && color_scroll_.open && !scroll_.offset;
+@@ -930,6 +1014,7 @@
+         frame.format==(MK61_COLOR_INDEX4|MK61_COLOR_PRESERVE_OUTSIDE) &&
+         rect.y==frame.y && rect.height==frame.height && scroll_.region==lcd::Region{0,Screen::HEIGHT};
+     const bool continuing=window_continues_;
++    if(continuing) phase_add(FOLLOWING_US,1);
+     if(!continuing) {
+         // Extending PASET only sets an address limit. No pixels beyond this
+         // strip change until an adjacent FIFO job supplies their data.
+@@ -992,8 +1077,9 @@
+     }
+     // Both FIFO snapshots stay owned until their own job completes. Keep
+     // CS and the pixel format can carry over only to a compatible, queued job.
+-    window_continues_=ok && can_pair && (!continuing || MK61_PICOCALC_LCD_CONTIGUOUS_WIDE) &&
++    window_continues_=ok && can_pair && (!continuing || wide_feed_==8) &&
+                       following_color_strip(frame);
++    if(continuing && window_continues_) gaps.longer_window.store(1,std::memory_order_relaxed);
+     if(!window_continues_) {
+         busy_wait_us(1);gpio_put(CS,1);busy_wait_us(1);
+         spi_set_format(spi1,8,SPI_CPOL_0,SPI_CPHA_0,SPI_MSB_FIRST);
+@@ -1013,6 +1099,7 @@
+
+ void Panel::transfer_color(const mk61_service_color_frame& frame) {
+     const u64 start=time_us_64();
++    gaps.job_start=(u32)start;gaps.whole=false;
+     strip_crc_ready_=false;
+     // Use the palette from the queued snapshot, including the compensation
+     // for hardware pages. The lookup is shared by all INDEX4 rectangles.
+@@ -1032,15 +1119,19 @@
+         }
+     }
+     for(unsigned i=0;i<update_.count && ok;++i) ok=transfer_color_rect(frame,update_.rectangles[i],false,strips,pauses,windows);
+-    if(!ok) { prefilled_frame_=nullptr;errors_.fetch_add(1);failed_.store(true,std::memory_order_release);return; }
++    if(!ok) { gaps.prev_valid=false;prefilled_frame_=nullptr;errors_.fetch_add(1);failed_.store(true,std::memory_order_release);return; }
+     io_worker::FrameDeadlineScope publish_trace(WorkerDeadlineTrace::LCD_PUBLISH);
+     last_us_.store((u32)(time_us_64()-start),std::memory_order_relaxed);
+     last_bytes_.store(update_.bytes+border_bytes,std::memory_order_relaxed);
+     last_rectangles_.store(windows,std::memory_order_relaxed);
+     last_strips_.store(strips,std::memory_order_relaxed);last_pauses_.store(pauses,std::memory_order_relaxed);
+     { io_worker::FrameDeadlineScope crc_trace(WorkerDeadlineTrace::LCD_CRC);
++    const u32 crc_started=time_us_32();
+     const u32 crc=strip_crc_ready_?strip_crc_:
+         dma_support::crc32(frame.pixels,frame.pixel_bytes+frame.tile_bytes,[] {io_worker::service();});
++    const u32 post=strip_crc_ready_?0:time_us_32()-crc_started;
++    gaps.prev_post=post;gaps.prev_crc=strip_crc_ready_?gaps.current_crc:post;
++    gaps.prev_early=strip_crc_ready_;
+     frame_crc_.store(crc,std::memory_order_relaxed);
+     // Full TILE1 OSD updates leave completed guest strips available after pause.
+     if(frame.format!=MK61_COLOR_TILE1) {
+@@ -1049,6 +1140,10 @@
+     }
+     }
+     frames_.fetch_add(1,std::memory_order_relaxed);
++    gaps.prev_valid=gaps.whole;
++    if(gaps.whole) {
++        gaps.prev_return=time_us_32();
++    }
+ }
+
+ void Panel::transfer_color_scroll() {
+@@ -1065,6 +1160,7 @@
+         const u8 origin[]={(u8)(start>>8),(u8)start};command(0x37,origin,sizeof(origin));
+         configured_start_=start;
+     }
++    if(gaps.last_bottom==312 && !gaps.closed_at) gaps.closed_at=time_us_32();
+     if(color_scroll_.rows) {
+         scrolls_.fetch_add(1);scrolled_rows_.fetch_add(color_scroll_.rows);
+     }
+--- a/ports/picocalc/hardware.hpp
++++ b/ports/picocalc/hardware.hpp
+@@ -100,6 +100,11 @@
+     u32 chain_pauses() const { return last_pauses_.load(std::memory_order_relaxed); }
+     u32 queued_strips() const { return queued_strips_; }
+     ColorChainTiming color_chain_timing() const;
++    struct WideChainTiming { u32 mode,mode3_bytes,interstrip_us,interstrip_count,prefilled;
++        u32 early_stalls,frame_gap_us,frame_gaps,close_us; u32 split[13]; bool longer_window; };
++    WideChainTiming wide_chain_timing() const;
++    void select_wide_feed(unsigned mode);
++    bool read_gram_sample(unsigned x,unsigned y,unsigned width,u8* output,unsigned size);
+     u32 scrolls() const { return scrolls_.load(std::memory_order_relaxed); }
+     u32 scrolled_rows() const { return scrolled_rows_.load(std::memory_order_relaxed); }
+     unsigned scroll_offset() const { return scroll_.offset; }
+@@ -169,6 +174,9 @@
+     bool strip_crc_ready_=false,window_continues_=false;
+     u32 strip_crc_=0;
+     const mk61_service_color_frame* following_color_strip(const mk61_service_color_frame& current) const;
++    unsigned wide_feed_=7;
++    std::atomic<u32> wide_spi3_bytes_{0},wide_interstrip_us_{0},wide_interstrip_count_{0},wide_prefilled_{0};
++    std::atomic<u32> wide_early_stalls_{0},wide_frame_gap_us_{0},wide_frame_gaps_{0},wide_close_us_{0};
+     bool prefill_queued_color(const mk61_service_color_frame& current,u16* pixels,unsigned buffer,unsigned block);
+     bool transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_color_frame* frame=nullptr);
+     bool transfer_fill(u16 color,unsigned width,unsigned height);
+--- a/ports/picocalc/main.cpp
++++ b/ports/picocalc/main.cpp
+@@ -156,6 +156,67 @@
+     const auto fault=keyboard.battery_fault();
+     std::printf(format,(unsigned long)keyboard.battery_unknown_reads(),(unsigned long)keyboard.selection_restarts(),
+         fault.phase,fault.reg,fault.value,fault.selected,fault.count,(unsigned long)fault.selection_us,(unsigned long)fault.at_us);
++}
++// Diagnostic packet. The timestamp and counters precede GRAM reads and
++// publication, so the reporting path is outside the timed playback interval.
++struct WideProbe {
++    u32 words[52];
++    u32 strip_crc[16];
++    u8 gram[3][33];
++    u8 longer_window;
++    u32 integrity;
++};
++static_assert(sizeof(WideProbe)==376);
++__attribute__((noinline,section(".input_diagnostics")))
++bool capture_wide_probe(WideProbe& result) {
++    picocalc::Panel::ColorHistory h;
++    if(std::strcmp(services.path(),"/Programs/WDWN1201/ZXVIDEO.APP") ||
++       !services.running() || !panel.color_active() ||
++       panel.frame_crc()!=0x34129171 || !panel.color_history(h) ||
++       h.frames<picocalc::Panel::ColorHistory::CAPACITY) return false;
++
++    const auto chain=panel.color_chain_timing();
++    const auto phase=panel.wide_chain_timing();
++    result.longer_window=phase.longer_window;
++    const auto audio=picocalc::m3_audio::statistics();
++    const auto synth=picocalc::audio_stream::synth_statistics();
++    const auto io=picocalc::io_worker::statistics();
++    const u32 words[]={
++        0x34505357u,MK61_PICOCALC_BUILD_ID,clock_get_hz(clk_sys),panel.spi_hz(),phase.mode,
++        chain.bytes,chain.setup_us,chain.dma_us,chain.pauses,phase.mode3_bytes,
++        phase.interstrip_us,phase.interstrip_count,h.frames,panel.frame_crc(),panel.queued_strips(),
++        panel.errors(),picocalc::dma_support::statistics().timeouts,io.i2c_timeouts,io.i2c_aborts,
++        physical_keys,picocalc::psram::statistics().errors,synth.coprocessor,static_cast<u32>(audio.error),
++        audio.blocks,audio.max_render_us,audio.late_blocks,audio.underruns,audio.uart_errors,
++        audio.unload_failures,synth.fallbacks,synth.underruns,phase.prefilled,
++        phase.early_stalls,phase.frame_gap_us,phase.frame_gaps,phase.close_us,
++        audio.max_step_us,audio.max_idle_gap_us,audio.max_tx_us
++    };
++    static_assert(sizeof(result.words)==sizeof(words)+sizeof(phase.split));
++    for(unsigned i=0;i<13;++i) result.words[39+i]=phase.split[i];
++    for(unsigned i=0;i<sizeof(words)/sizeof(*words);++i) result.words[i]=words[i];
++    for(unsigned i=0;i<16;++i) result.strip_crc[i]=h.crc[(h.frames+i)%16];
++    constexpr unsigned positions[][2]={{0,8},{149,136},{304,311}};
++    for(unsigned i=0;i<3;++i)
++        if(!panel.read_gram_sample(positions[i][0],positions[i][1],16,result.gram[i],sizeof(result.gram[i])))
++            return false;
++
++    u32 hash=2166136261u;
++    const auto* bytes=reinterpret_cast<const u8*>(&result);
++    for(unsigned i=0;i<sizeof(result)-sizeof(result.integrity);++i) hash=(hash^bytes[i])*16777619u;
++    result.integrity=hash;
++    return true;
++}
++__attribute__((noinline,section(".input_diagnostics")))
++void report_wide_probe() {
++    WideProbe result{};
++    if(!capture_wide_probe(result)) {
++        static constexpr char busy[]="WSP_BUSY\n";
++        stdio_put_string(busy,sizeof(busy)-1,false,false);
++        return;
++    }
++    const auto* bytes=reinterpret_cast<const u8*>(&result);
++    stdio_put_string(reinterpret_cast<const char*>(bytes),sizeof(result),false,false);
+ }
+ __attribute__((noinline,section(".input_diagnostics")))
+ void report_color_history() {
+@@ -309,6 +370,14 @@
+     const auto chain=panel.color_chain_timing();
+     std::printf("LCD_CHAIN_BYTES=%lu LCD_CHAIN_SETUP_US=%lu LCD_CHAIN_DMA_US=%lu LCD_CHAIN_STALLS=%lu\n",
+         (unsigned long)chain.bytes,(unsigned long)chain.setup_us,(unsigned long)chain.dma_us,(unsigned long)chain.pauses);
++    const auto wide=panel.wide_chain_timing();
++    std::printf("LCD_WIDE_FEED=%u LCD_WIDE_SPI3_BYTES=%lu LCD_WIDE_GAP_US=%lu LCD_WIDE_GAPS=%lu LCD_WIDE_PREFILLED=%lu\n",
++                wide.mode,(unsigned long)wide.mode3_bytes,(unsigned long)wide.interstrip_us,
++                (unsigned long)wide.interstrip_count,(unsigned long)wide.prefilled);
++    std::printf("LCD_WIDE_EARLY_STALLS=%lu LCD_WIDE_FRAME_GAP_US=%lu LCD_WIDE_FRAME_GAPS=%lu LCD_WIDE_CLOSE_US=%lu\n",
++                (unsigned long)wide.early_stalls,(unsigned long)wide.frame_gap_us,(unsigned long)wide.frame_gaps,(unsigned long)wide.close_us);
++    for(unsigned i=0;i<13;++i) std::printf("LCD_SPLIT%u=%lu ",i,(unsigned long)wide.split[i]);
++    std::putchar('\n');
+     std::printf("LCD_EXTERNAL=%u LCD_CLOCK_FALLBACKS=%lu UI_PARTIAL=%lu LCD_RESPONSE_COUNT=%lu LCD_RESPONSE_US=%lu LCD_RESPONSE_MAX_US=%lu\n",
+         panel.external_power(),(unsigned long)panel.clock_fallbacks(),(unsigned long)screen.partial_renders(),
+         (unsigned long)panel.responses(),(unsigned long)panel.response_us(),(unsigned long)panel.response_max_us());
+@@ -521,6 +590,9 @@
+     int c = picocalc::console::read(exclusive,sleep_clocks.usb_available());
+     if(c>=0 && picocalc::console::input_usb()) c=remote_screen.receive((u8)c,(u32)(now/1000));
+     if(c<0 || !picocalc::console::accept(c,exclusive)) return false;
++    if(c == 7 && terminal.raw() && picocalc::console::input_usb()) {
++        report_wide_probe();return false;
++    }
+     if(c == 5) { report(math_failures); return false; }
+     terminal.input_source(picocalc::console::input_usb());
+     c=terminal.receive((u8)c);
+@@ -610,6 +682,14 @@
+                 for(;;) tight_loop_contents();
+             }
+             if(id==CMD_DISPLAY) {
++                if(std::strlen(args)==10 && !std::memcmp(args,"wide-feed",9) && args[9]>='7' && args[9]<='8') {
++                    if(services.active() || m61_text::active() || picocalc::files::usb_active() ||
++                       remote_screen.attached() || !calculator.idle() || core_61::is_RUN()) return false;
++                    const unsigned mode=args[9]-'0';
++                    panel.select_wide_feed(mode);
++                    std::printf("LCD_WIDE_FEED=%u\n",mode);
++                    return true;
++                }
+                 if(!std::strcmp(args,"buffers")) {
+                     if(services.active() || m61_text::active() || picocalc::files::usb_active() ||
+                        remote_screen.attached() || !calculator.idle() || core_61::is_RUN()) return false;
