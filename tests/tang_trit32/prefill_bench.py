@@ -60,9 +60,16 @@ def main():
     source=a.dataset.resolve()
     oracle=json.loads((source/"oracles.json").read_bytes())["packed"]
     rtl=ROOT/"ports/tangnano20k"
+    tools=a.tools.resolve()
+    with (build/"cdc.log").open("w") as log:
+        subprocess.run([tools/"iverilog","-g2012","-DTANG_SIM","-s","one_trit_cdc_tb",
+                        f"-Pone_trit_cdc_tb.LANES={a.lanes}","-o","cdc.vvp",
+                        HERE/"one_trit_cdc_tb.v",rtl/"dot_cdc.v",rtl/"one_trit_dot32.v"],
+                       cwd=build,stdout=log,stderr=subprocess.STDOUT,check=True)
+        subprocess.run([tools/"vvp","cdc.vvp"],cwd=build,stdout=log,stderr=subprocess.STDOUT,check=True)
     files="model attention softmax silu matrix_scale fp32 fp_add fp_divsqrt exp32 dot_cdc one_trit_dot32 sdram_cdc".split()
     with (build/"build.log").open("w") as log:
-        subprocess.run([a.tools.resolve()/"verilator","--binary","--timing","-Wno-fatal","-DTANG_SIM",
+        subprocess.run([tools/"verilator","--binary","--timing","-Wno-fatal","-DTANG_SIM",
                         "-j","2","--Mdir","obj","--top-module","model_check",f"-GLANES={a.lanes}",
                         HERE/"prefill_bench.sv",*[rtl/(s+".v") for s in files],
                         a.hardfloat.resolve()/"source/HardFloat_primitives.v"],cwd=build,

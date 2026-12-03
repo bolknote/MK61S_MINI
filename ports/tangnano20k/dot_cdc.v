@@ -76,11 +76,14 @@ module tang_dot_cdc #(
     output wire [LANES*15-1:0] sums,
     output wire [14:0] test_sum,
     input wire ternary,
-    input wire [31:0] first_weights
+    input wire [31:0] first_weights,
+    input wire single_position
 );
     localparam [LANE_BITS-1:0] LAST_LANE = LANE_BITS'(LANES-1);
     localparam [LANE_BITS+5:0] TEST_ADDRESS = {LANE_BITS+6{1'b1}};
-    localparam COMMAND_BITS = TERNARY_FFN != 0 ? 72 : 39;
+    localparam SHORT_SINGLE = TRIT_DOT == 2 && LANES == 4;
+    localparam PAYLOAD_BITS = TERNARY_FFN != 0 ? 72 : 39;
+    localparam COMMAND_BITS = PAYLOAD_BITS;
 
     wire [COMMAND_BITS-1:0] command;
     wire have_command, command_valid;
@@ -88,7 +91,7 @@ module tang_dot_cdc #(
     reg command_pending;
     reg result_pending;
     wire launch_command;
-    reg active, testing;
+    reg active, testing, issue_single;
     reg [LANE_BITS-1:0] issue_lane;
     reg [5:0] vector_address;
     reg [31:0] active_weights, active_first_weights, fetched_weights;
@@ -101,7 +104,7 @@ module tang_dot_cdc #(
     wire quartered = active_ternary && !PACKED_TRIT_INPUT;
     wire first_quarter = !quartered || issue_quarter == 0;
     wire last_quarter = !quartered || issue_quarter == 3;
-    wire issue_last = active && (testing || (issue_lane == LAST_LANE && last_quarter));
+    wire issue_last = active && (testing || ((issue_single || issue_lane == LAST_LANE) && last_quarter));
     wire issue_penultimate = active && !testing && (quartered ?
         issue_lane == LAST_LANE && issue_quarter == 2 : LANES > 1 && issue_lane == LAST_LANE-1'b1);
     // Fetch the next command a lane early, allowing a register after the
@@ -110,10 +113,18 @@ module tang_dot_cdc #(
                (!active || issue_last || issue_penultimate);
     // Encode the diagnostic address before the CDC. In the DSP domain
     // the captured address only needs an enable, with no bit-set logic.
-    wire [5:0] command_address = test ? TEST_ADDRESS[5:0] : read_address;
+    // Packed trits address 32 coordinates at once. Their low address bits
+    // are unused; park weight bit zero there so both command formats can
+    // carry the scalar flag in the same bit without widening the BRAM FIFO.
+    wire [5:0] command_address = test ? TEST_ADDRESS[5:0] :
+        SHORT_SINGLE && ternary ? {read_address[5:1],first_weights[0]} : read_address;
+    wire [31:0] command_first_weights = SHORT_SINGLE ?
+        {first_weights[31:1],single_position && !test} : first_weights;
+    wire [31:0] staged_first_weights = 32'(staged_command >> 39);
+    wire [PAYLOAD_BITS-1:0] payload = PAYLOAD_BITS'({ternary && !test,command_first_weights,test,weights,command_address});
     tang_dot_fifo #(.WIDTH(COMMAND_BITS)) commands (
         .write_clk(clk), .write_resetn(resetn), .push(test || request),
-        .write_data(COMMAND_BITS'({ternary && !test,first_weights,test,weights,command_address})), .read_clk(fast_clk),
+        .write_data(payload), .read_clk(fast_clk),
         .read_resetn(fast_resetn), .pop(pop), .available(have_command),
         .valid(command_valid), .read_data(command)
     );
@@ -123,7 +134,7 @@ module tang_dot_cdc #(
         reg [4:0] outstanding;
         reg drained, change_format, dispatch;
         always @(posedge fast_clk) begin
-            if (command_valid) change_format <= command[COMMAND_BITS-1] != active_ternary;
+            if (command_valid) change_format <= command[PAYLOAD_BITS-1] != active_ternary;
             dispatch <= fast_resetn && command_pending && !dispatch && (drained || !change_format);
             if (!fast_resetn) begin
                 outstanding <= 0;
@@ -145,9 +156,11 @@ module tang_dot_cdc #(
         else if (launch_command) begin
             active <= 1;
             testing <= staged_command[38];
+            issue_single <= SHORT_SINGLE && staged_first_weights[0];
             active_weights <= staged_command[37:6];
-            active_ternary <= TERNARY_FFN != 0 && staged_command[COMMAND_BITS-1];
-            active_first_weights <= 32'(staged_command >> 39);
+            active_ternary <= TERNARY_FFN != 0 && staged_command[PAYLOAD_BITS-1];
+            active_first_weights <= SHORT_SINGLE ?
+                {staged_first_weights[31:1],staged_command[0]} : staged_first_weights;
             issue_lane <= staged_command[38] ? TEST_ADDRESS[LANE_BITS+5:6] : 0;
             issue_quarter <= 0;
             vector_address <= staged_command[5:0];
@@ -262,6 +275,13 @@ module tang_dot_cdc #(
     always @(posedge fast_clk)
         if (retire_lane) earlier_sums <= PREVIOUS_BITS'({lane_sum,earlier_sums} >> 15);
     wire [LANES*15-1:0] collected_sums = LANES == 1 ? lane_sum : {lane_sum,earlier_sums};
+    // A single-position command retires its first and last lane together.
+    // Full packets already have lane zero in the low end of the shift register.
+    reg first_result;
+    always @(posedge fast_clk) begin
+        if (!fast_resetn) first_result <= 1;
+        else if (retire_lane) first_result <= retire_last;
+    end
 
     wire result_valid, result_test;
     wire [LANES*15-1:0] received_sums;
@@ -270,8 +290,9 @@ module tang_dot_cdc #(
     always @(posedge fast_clk) begin
         result_pending <= fast_resetn && retire_lane && retire_last;
         result_packet <= {retire_test,collected_sums};
+        if (SHORT_SINGLE && first_result) result_packet[14:0] <= lane_sum;
     end
-    tang_dot_fifo #(.WIDTH(LANES*15+1)) results (
+    tang_dot_fifo #(.WIDTH(LANES*15+1), .STREAM_READ(SHORT_SINGLE)) results (
         .write_clk(fast_clk), .write_resetn(fast_resetn), .push(result_pending),
         .write_data(result_packet), .read_clk(clk), .read_resetn(resetn),
         .pop(1'b1), .available(), .valid(result_valid), .read_data({result_test,received_sums})

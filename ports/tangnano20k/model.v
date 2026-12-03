@@ -127,7 +127,10 @@ module tang_model #(
     reg candidate_is_larger, magnitude_is_larger;
     reg [31:0] ext_word;
     wire signed [16:0] integer_sum [0:PREFILL_LANES-1];
-    localparam SCALE_RAM_STYLE = TERNARY_FFN ? "block" : "auto";
+    // The scaler already tags each FP32 operand a cycle before it returns.
+    // Use those tags to address block RAM in the four-position packed model.
+    localparam SYNC_SCALES = TERNARY_FFN || (PACKED_TRIT_FFN && PREFILL_LANES == 4);
+    localparam SCALE_RAM_STYLE = SYNC_SCALES ? "block" : "auto";
     (* ram_style = SCALE_RAM_STYLE *) reg [31:0] matrix_accumulator [0:PREFILL_LANES-1];
     reg [31:0] lane_checksums [0:PREFILL_LANES-1];
     reg [31:0] hash_input, hash_output;
@@ -255,7 +258,7 @@ module tang_model #(
     wire scale_accumulated;
     wire [31:0] matrix_activation_scale, matrix_previous_sum;
     wire [LANE_BITS+3:0] scale_address = {scale_activation_lane,group_number[3:0]};
-    generate if (TERNARY_FFN) begin: scale_memory
+    generate if (SYNC_SCALES) begin: scale_memory
         reg [31:0] read_scale, read_sum;
         always @(posedge clk) begin
             read_scale <= act_scale[scale_address];
@@ -280,7 +283,7 @@ module tang_model #(
     generate for (dot_lane=0;dot_lane<PREFILL_LANES;dot_lane=dot_lane+1) begin: pack_sums
         assign packed_integer_sums[17*dot_lane+:17] = integer_sum[dot_lane];
     end endgenerate
-    tang_matrix_scale #(.LANES(PREFILL_LANES), .SYNC_INPUTS(TERNARY_FFN)) scale (
+    tang_matrix_scale #(.LANES(PREFILL_LANES), .SYNC_INPUTS(SYNC_SCALES)) scale (
         .clk(clk), .resetn(resetn), .start(begin_matrix_scale),
         .first_lane(lane), .last_lane(scale_last_lane), .integer_sums(packed_integer_sums), .weight_scale(scale_weight),
         .activation_lane(scale_activation_lane), .previous_lane(scale_previous_lane),
@@ -414,13 +417,23 @@ module tang_model #(
     // Both formats share the activation RAM. A packed FFN group has one
     // 64-bit entry per 32 coordinates. The DSP reads four entries per group.
     generate if (PACKED_TRIT_FFN) begin: pack_activations
-        reg [61:0] previous_trits;
-        wire [63:0] group_trits = {quant_negative && trit_nonzero, trit_nonzero, previous_trits};
-        always @(posedge clk) if (state[QUANT_STORE]) previous_trits <= group_trits[63:2];
-        assign activation_write = state[QUANT_STORE] && i[2:0] == 7 &&
-                                  (!ternary_matrix || i[4:3] == 3);
-        assign activation_write_index = {lane,ternary_matrix ? {2'b0,group_number[3:0]} : {group_number[3:0],i[4:3]}};
-        assign activation_write_data = ternary_matrix ? group_trits : pack_next;
+        // Register the packed write before the activation BSRAM. All words
+        // finish quantizing before the first SDRAM weight request can return.
+        reg [63:0] packed_trits;
+        reg write_word, write_trits;
+        reg [LANE_BITS+5:0] write_index;
+        always @(posedge clk) begin
+            write_word <= resetn && state[QUANT_STORE] && i[2:0] == 7 &&
+                          (!ternary_matrix || i[4:3] == 3);
+            if (state[QUANT_STORE]) begin
+                packed_trits <= {quant_negative && trit_nonzero,trit_nonzero,packed_trits[63:2]};
+                write_index <= {lane,ternary_matrix ? {2'b0,group_number[3:0]} : {group_number[3:0],i[4:3]}};
+                write_trits <= ternary_matrix;
+            end
+        end
+        assign activation_write = write_word;
+        assign activation_write_index = write_index;
+        assign activation_write_data = write_trits ? packed_trits : pack;
     end else begin
         assign activation_write = state[QUANT_STORE] && i[2:0] == 7;
         assign activation_write_index = {lane,group_number[3:0],i[4:3]};

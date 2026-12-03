@@ -63,7 +63,8 @@ module model_check #(parameter LANES = 2);
         .clk(clk), .resetn(resetn), .fast_clk(dsp), .fast_resetn(resetn),
         .write_activation(weights_write), .write_address(activation_address), .write_data(activations),
         .request(dot), .test(1'b0), .weights(weight_word), .first_weights(first_weights), .read_address(dot_address), .test_activations(64'b0),
-        .ready(dot_ready), .test_ready(), .sums(dot_results), .test_sum(), .ternary(dot_ternary)
+        .ready(dot_ready), .test_ready(), .sums(dot_results), .test_sum(), .ternary(dot_ternary),
+        .single_position(count == 1)
     );
 
     task automatic batch(input integer at, n, generation);

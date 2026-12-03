@@ -17,7 +17,7 @@ module tang_ternary_self_test #(parameter TRIT_DOT=0);
         .clk(clk), .resetn(resetn), .fast_clk(fast_clk), .fast_resetn(resetn),
         .write_activation(write_activation), .write_address(write_address), .write_data(write_data),
         .request(request), .test(test), .ternary(ternary), .weights(weights), .first_weights(first_weights),
-        .read_address(read_address),
+        .read_address(read_address), .single_position(1'b0),
         .test_activations(test_activations), .ready(ready), .test_ready(test_ready),
         .sums(sums), .test_sum(test_sum)
     );

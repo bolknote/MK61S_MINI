@@ -110,7 +110,7 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
                     "--placer-heap-cell-placement-timeout", "500"]
     if seed is None and packed_datapath:
         if four_packed:
-            seed = 19
+            seed = 1
         elif timing_108:
             seed = 23
         elif batched_54:

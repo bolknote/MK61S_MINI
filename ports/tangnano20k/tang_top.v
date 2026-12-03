@@ -85,6 +85,8 @@ module tang_top #(
     wire [15:0] model_first_prediction;
     wire [PREFILL_LANES*16-1:0] model_tokens;
     wire [2:0] model_count;
+    reg single_position;
+    always @(posedge clk) if (model_start) single_position <= model_count == 1;
     wire [4:0] model_allowed;
     wire [10:0] model_seek;
     wire [5:0] dot_activation_index;
@@ -185,7 +187,7 @@ module tang_top #(
             .request(model_dot), .test(test_dot_valid && !model_busy), .weights(dot_weights),
             .read_address(dot_activation_index), .test_activations(test_dot_activations),
             .ready(dot_ready[0]), .test_ready(diagnostic_ready), .sums(dot_results), .test_sum(diagnostic_result),
-            .ternary(model_ternary), .first_weights(model_first_weights)
+            .ternary(model_ternary), .first_weights(model_first_weights), .single_position(single_position)
         );
     end else begin: direct_dsp
         assign dsp_locked = 1;
