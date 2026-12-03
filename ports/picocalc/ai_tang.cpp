@@ -27,6 +27,9 @@ constexpr std::uint32_t ALLOWED_ADDRESS = 0x7fffc0, MAX_IMAGE_BYTES = 0x220000;
 constexpr std::uint32_t SECOND_ALLOWED = 0x7ff000;
 constexpr std::uint32_t DRAFT_FEATURE = 1u << 8;
 constexpr std::uint32_t PACKAGE_MAGIC = 0x314b544d; // "MTK1" in little endian
+constexpr std::uint32_t TERNARY_PACKAGE_MAGIC = 0x324b544d; // "MTK2"
+constexpr std::uint32_t PACKED_W3A3_PACKAGE_MAGIC = 0x344b544d; // "MTK4"
+constexpr std::uint32_t W3A3_PACKAGE_MAGIC = 0x334b544d; // "MTK3"
 constexpr std::uint32_t PREFIX_ADDRESS = 0x7fe000, PREFIX_MAGIC = 0x31504b54;
 constexpr unsigned KV_BYTES_PER_POSITION = 512, MAX_LAYERS = 10;
 constexpr unsigned PREFIX_HEADER_BYTES = 16 + 4 * MAX_LAYERS;
@@ -224,13 +227,23 @@ struct Backend::State {
     struct ReleaseReader { ~ReleaseReader() { files::release_read_cursor(); } } reader;
     if ((size & 3) || size > MAX_IMAGE_BYTES ||
         !files::read_range(image_path, size, block, 16, got) || got != 16 ||
-        word(block) != PACKAGE_MAGIC || word(block + 4) != package_crc ||
+        word(block + 4) != package_crc ||
         word(block + 8) != package_bytes) return ModelStatus::FORMAT;
+    const auto magic = word(block);
+    unsigned feature;
+    switch (magic) {
+      case PACKAGE_MAGIC: feature = 0; break;
+      case TERNARY_PACKAGE_MAGIC: feature = 2; break;
+      case W3A3_PACKAGE_MAGIC: feature = 3; break;
+      case PACKED_W3A3_PACKAGE_MAGIC: feature = 4; break;
+      default: return ModelStatus::FORMAT;
+    }
     image_crc = word(block + 12);
     std::uint32_t result[3];
     if (!pump.poll()) return ModelStatus::CANCELLED;
-    if (!wire.open() || !wire.call(FEATURES, 0, nullptr, 0, 3, result, 25000, pump) ||
-        result[0] != PACKAGE_MAGIC || result[1] < 1 || result[1] > MAX_LANES ||
+    if (!wire.open() || !wire.call(FEATURES, feature,
+                                  nullptr, 0, 3, result, 25000, pump) ||
+        result[0] != magic || result[1] < 1 || result[1] > MAX_LANES ||
         result[2] != MAX_ALLOWED) return ModelStatus::IO;
     lanes = result[1];
     if (wire.call(FEATURES, 1, nullptr, 0, 3, result, 25000, pump))

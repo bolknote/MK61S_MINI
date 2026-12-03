@@ -130,6 +130,7 @@ MK61_PREFILL_CODE ModelStatus Model::prefill_pair(const std::uint16_t (&tokens)[
     Tensor tensor_info{};
     if(!tensor(index,tensor_info)) return ModelStatus::IO;
     const auto &t=tensor_info;
+    const auto quantize = trit_inputs(index) ? quantize_trit_group : quantize_int8_group;
     const bool lut=ex.lut8 && t.bits==4 && t.grid==256 && t.cols==128;
     auto kernel=ex.kernel==LinearKernel::SRAM?linear_batch_sram:linear_batch_flash;
     if(lut) kernel=ex.kernel==LinearKernel::SRAM?linear_batch_lut8_sram:linear_batch_lut8_flash;
@@ -142,7 +143,7 @@ MK61_PREFILL_CODE ModelStatus Model::prefill_pair(const std::uint16_t (&tokens)[
         ++m.activation_preparations;
         v.lut_ready=false;
         for(unsigned g=0;g<t.cols/32;++g) {
-          if(!quantize_int8_group(inputs[i]+32*g,const_cast<float *>(shape.activation_scales)[g],
+          if(!quantize(inputs[i]+32*g,const_cast<float *>(shape.activation_scales)[g],
                 const_cast<std::int8_t *>(shape.quant)+32*g,
                 const_cast<std::int32_t *>(shape.quant_sums)[g])) return ModelStatus::NUMERIC;
         }

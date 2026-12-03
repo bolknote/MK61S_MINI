@@ -150,7 +150,7 @@ ModelStatus Model::open(Memory package, bool verify) {
   config_ = {};
   if (package.size < 128 || !read(0, header_, 128))
     return ModelStatus::IO;
-  if (std::memcmp(header_, "M61AI01\0", 8) || header_[2] != 1 ||
+  if (std::memcmp(header_, "M61AI01\0", 8) || (header_[2] != 1 && header_[2] != 2) ||
       header_[3] != package.size ||
       ~crc(reinterpret_cast<const std::uint8_t *>(header_), 124) != header_[31])
     return ModelStatus::FORMAT;
@@ -208,7 +208,7 @@ ModelStatus Model::open(Memory package, bool verify) {
         cols = c.intermediate;
         break;
       }
-    if (t.rows != rows || t.cols != cols ||
+    if (t.rows != rows || t.cols != cols || (trit_inputs(i) && t.bits != 4) ||
         !extent(t.data, t.bytes, package.size) ||
         !extent(t.scale, t.scales, package.size))
       return ModelStatus::FORMAT;
@@ -448,7 +448,7 @@ ModelStatus Model::forward(std::uint16_t token, bool output,
                            void *policy) {
   if (!workspace_ || bound_ < workspace_bytes())
     return ModelStatus::MEMORY;
-  if (token >= config_.vocab)
+  if (token >= config_.vocab || (header_[2] == 2 && arithmetic != Arithmetic::INT8))
     return ModelStatus::FORMAT;
   if (position_ >= config_.context)
     return ModelStatus::CONTEXT;
@@ -567,10 +567,11 @@ ModelStatus Model::forward(std::uint16_t token, bool output,
     }
     if (integer && prepare) {
       lut8_ready=false;
+      const auto quantize = trit_inputs(index) ? quantize_trit_group : quantize_int8_group;
       for (unsigned g = 0; g < t.cols / 32; ++g) {
         // Keep the exact group sums separate from the shared LUT storage.
         auto &sum = reinterpret_cast<std::int32_t *>(input_sums)[g];
-        if (!quantize_int8_group(input + 32 * g, activation_scales[g], quant + 32 * g, sum)) {
+        if (!quantize(input + 32 * g, activation_scales[g], quant + 32 * g, sum)) {
           status = ModelStatus::NUMERIC;
           return false;
         }

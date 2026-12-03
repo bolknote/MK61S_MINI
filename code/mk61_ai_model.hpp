@@ -167,6 +167,9 @@ private:
   ComputeMetrics compute_metrics_{};
   bool read(std::uint32_t offset, void *out, unsigned bytes) const;
   bool tensor(unsigned index, Tensor &out) const;
+  bool trit_inputs(unsigned index) const {
+    return header_[2] == 2 && index >= 2 && (index - 2) % 11 >= 8;
+  }
   unsigned descriptor_bytes() const { return (2 + 11 * config_.layers) * sizeof(Tensor); }
   unsigned rotary_bytes() const { return config_.head_dim * sizeof(float); }
   unsigned layer_norm_values() const { return 2 * (config_.hidden + config_.head_dim); }

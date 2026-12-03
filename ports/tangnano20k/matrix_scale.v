@@ -3,7 +3,8 @@
 // preserving the two rounded products and the accumulation order in each row.
 module tang_matrix_scale #(
     parameter LANES = 6,
-    parameter LANE_BITS = LANES <= 2 ? 1 : $clog2(LANES)
+    parameter LANE_BITS = LANES <= 2 ? 1 : $clog2(LANES),
+    parameter SYNC_INPUTS = 0
 ) (
     input wire clk, resetn, start,
     input wire [LANE_BITS-1:0] first_lane, last_lane,
@@ -41,7 +42,9 @@ module tang_matrix_scale #(
     reg [LANE_BITS:0] multiply_tags [0:8];
     reg [LANE_BITS-1:0] add_tags [0:8];
     wire activation_return = multiply_tags[8][LANE_BITS];
-    assign activation_lane = multiply_tags[8][LANE_BITS-1:0];
+    wire [LANE_BITS-1:0] returned_lane = multiply_tags[8][LANE_BITS-1:0];
+    // Prime the synchronous memories a cycle ahead of each product return.
+    assign activation_lane = SYNC_INPUTS ? multiply_tags[7][LANE_BITS-1:0] : returned_lane;
     assign previous_lane = activation_lane;
     // Weight products finish after all integer lanes have issued. The FP
     // units capture these handoffs, so a second input register is redundant.
@@ -79,9 +82,9 @@ module tang_matrix_scale #(
             weight_operand <= magnitude_to_shift == 0 ? 32'b0 :
                 {negative[1],8'd143-{3'b0,shift},normalized[15:0],7'b0};
         end
-        multiply_tags[0] <= {activation_start, activation_start ? activation_lane : weight_lane};
+        multiply_tags[0] <= {activation_start, activation_start ? returned_lane : weight_lane};
         for (i=1; i<9; i=i+1) multiply_tags[i] <= multiply_tags[i-1];
-        add_tags[0] <= activation_lane;
+        add_tags[0] <= returned_lane;
         for (i=1; i<9; i=i+1) add_tags[i] <= add_tags[i-1];
 
         done <= 0;

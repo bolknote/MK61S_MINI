@@ -1,5 +1,5 @@
-// One request at a time. Weights request five consecutive words (including
-// the scale), and attention requests all 32 coordinates of a K or V vector.
+// One request at a time. Weights request five Q4 or three ternary words
+// (including the scale), and attention requests all 32 K or V coordinates.
 // Fetch aligned SDRAM bursts and retain the trailing line for the next request.
 module tang_sdram_cdc (
     input wire clk, resetn, sdram_clk, sdram_resetn,

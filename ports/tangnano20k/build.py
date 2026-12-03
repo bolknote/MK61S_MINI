@@ -12,7 +12,8 @@ HERE = Path(__file__).resolve().parent
 
 
 def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, prefill_lanes=4, seed=None,
-          sdram_divider=None, dsp_clock=None, sdram_from_dsp=False, dsp_sdram_divider=3):
+          sdram_divider=None, dsp_clock=None, sdram_from_dsp=False, dsp_sdram_divider=3, ternary_ffn=False,
+          trit_dot=False, trit_activations=False, packed_trit_ffn=False):
     output.mkdir(parents=True, exist_ok=True)
 
     def run(tool, args, log):
@@ -26,6 +27,10 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
     rtl = [HERE / file for file in ("uart.v", "link.v", "schedule.v", "sdram.v", "q4_dot.v", "tang_top.v")]
     if dsp_clock:
         rtl += [HERE / "dot_cdc.v"]
+    if trit_dot:
+        rtl += [HERE / "trit_dot32.v"]
+    if packed_trit_ffn:
+        rtl += [HERE / "one_trit_dot32.v"]
     if sdram_from_dsp:
         rtl += [HERE / "sdram_cdc.v"]
     flags = ""
@@ -60,13 +65,15 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
             inputs.append(Path("hardfloat-source") / part.relative_to(source))
     sources = " ".join(f'"{part}"' for part in inputs)
     divider = sdram_divider or (2 if half_sdram_clock else 1)
-    batched_54 = (sdram_from_dsp and hardfloat is not None and clock in (102, 108) and prefill_lanes == 6
+    packed_datapath = prefill_lanes == 6 or ternary_ffn or trit_activations
+    batched_54 = (sdram_from_dsp and hardfloat is not None and packed_datapath
+                  and (clock in (102, 108) or (ternary_ffn and clock == 72))
                   and dsp_clock == 54 * dsp_sdram_divider)
     timing_108 = batched_54 and clock == 108 and dsp_clock == 216
     lut_mapping = "-nowidelut " if batched_54 else ""
     synthesis = f'synth_gowin {lut_mapping}-family gw2a -top tang_top'
     scalar_fp_hierarchy = "tang_fp32 " if timing_108 else ""
-    if hardfloat is not None and prefill_lanes == 6:
+    if hardfloat is not None and packed_datapath:
         # Short carry chains consume too many packing sites with two FP32
         # lanes. Keep the hard carries in the fast Q4 DSP clock domain.
         alu_width = 16 if timing_108 else 10
@@ -77,7 +84,9 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
     run("yosys", ["-Q", "-T", "-p", f'read_verilog -sv {flags} {sources}; chparam -set CLOCK_HZ {clock*1000000} '
         f'-set SDR_PHASE "{phase:04b}" -set SDRAM_DIVIDER {divider} '
         f'-set PREFILL_LANES {prefill_lanes} -set DSP_CLOCK_HZ {(dsp_clock or 0)*1000000} '
-        f'-set SDRAM_FROM_DSP {int(sdram_from_dsp)} -set DSP_SDRAM_DIVIDER {dsp_sdram_divider} tang_top; '
+        f'-set SDRAM_FROM_DSP {int(sdram_from_dsp)} -set DSP_SDRAM_DIVIDER {dsp_sdram_divider} '
+        f'-set TERNARY_FFN {int(ternary_ffn)} -set TRIT_DOT {2 if packed_trit_ffn else int(trit_dot)} '
+        f'-set TRIT_ACTIVATIONS {int(trit_activations)} tang_top; '
         f'setattr -mod -set keep_hierarchy 1 {scalar_fp_hierarchy}tang_exp32 tang_fp_add tang_fp_divsqrt '
         'tang_attention tang_link_control tang_model tang_sdram_cdc; '
         f'{synthesis}; '
@@ -87,15 +96,22 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
     routing = ["--json", "tang.json", "--write", "tang-routed.json", "--device",
         "GW2AR-LV18QN88C8/I7", "--vopt", "family=GW2A-18C", "--vopt", "cst=tang.cst",
         "--freq", str(clock), "--report", "timing.json", "--detailed-timing-report"]
-    if timing_108:
+    four_packed = timing_108 and packed_trit_ffn and prefill_lanes == 4
+    if four_packed:
+        # This netlist fits when the placer groups compatible FF control sets.
+        routing += ["--threads", "2", "--placer-heap-cell-placement-timeout", "40000",
+                    "--placer-heap-beta", "0.90", "--placer-heap-timingweight", "28"]
+    elif timing_108:
         routing += ["--threads", "2", "--placer-heap-cell-placement-timeout", "1600",
                     "--placer-heap-beta", "0.86", "--placer-heap-timingweight", "28",
                     "--placer-heap-no-ctrl-set"]
     elif batched_54:
         routing += ["--threads", "2", "--placer-heap-no-ctrl-set",
                     "--placer-heap-cell-placement-timeout", "500"]
-    if seed is None and prefill_lanes == 6:
-        if timing_108:
+    if seed is None and packed_datapath:
+        if four_packed:
+            seed = 19
+        elif timing_108:
             seed = 23
         elif batched_54:
             seed = 7 if dsp_sdram_divider == 4 else 3
@@ -148,14 +164,28 @@ def main():
     parser.add_argument("--seed", type=int, help="Override the placement seed")
     parser.add_argument("--dsp-clock", type=int, choices=(162, 189, 198, 216, 243, 252, 270))
     parser.add_argument("--hardfloat", type=Path, help="Berkeley HardFloat Release 1 root to include the transformer sequencer")
+    parser.add_argument("--ternary-ffn", action="store_true", help="Support two-bit gate, up and down matrices alongside Q4")
+    parser.add_argument("--trit-dot", action="store_true", help="Use balanced-ternary accumulation for 32-weight FFN groups")
+    parser.add_argument("--trit-activations", action="store_true", help="Support v2 MKA with ternary FFN inputs and weights in the Q4 carrier")
+    parser.add_argument("--packed-trit-ffn", action="store_true",
+                        help="Support both v2 DSP images and packed W3/A3 groups with the 32-trit dot unit")
     args = parser.parse_args()
     if args.sdram_from_dsp and not args.dsp_clock:
         parser.error("--sdram-from-dsp requires --dsp-clock")
     if args.dsp_sdram_divider != 3 and not args.sdram_from_dsp:
         parser.error("--dsp-sdram-divider requires --sdram-from-dsp")
+    if args.ternary_ffn and not (args.hardfloat and args.dsp_clock):
+        parser.error("--ternary-ffn requires --hardfloat and --dsp-clock")
+    if args.trit_dot and not args.ternary_ffn:
+        parser.error("--trit-dot requires --ternary-ffn")
+    if args.trit_activations and not args.hardfloat:
+        parser.error("--trit-activations requires --hardfloat")
+    if args.packed_trit_ffn and (not args.hardfloat or not args.dsp_clock or args.ternary_ffn):
+        parser.error("--packed-trit-ffn requires --hardfloat and --dsp-clock and is incompatible with --ternary-ffn")
     build(args.tools.resolve(), args.output.resolve(), args.clock, args.phase,
           args.hardfloat.resolve() if args.hardfloat else None, args.half_sdram_clock, args.prefill_lanes, args.seed,
-          args.sdram_divider, args.dsp_clock, args.sdram_from_dsp, args.dsp_sdram_divider)
+          args.sdram_divider, args.dsp_clock, args.sdram_from_dsp, args.dsp_sdram_divider, args.ternary_ffn,
+          args.trit_dot, args.trit_activations or args.packed_trit_ffn, args.packed_trit_ffn)
 
 
 if __name__ == "__main__":

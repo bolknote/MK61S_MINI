@@ -20,6 +20,7 @@ SDRAM_BYTES = 8 * 1024 * 1024
 CONTEXT = 1024
 MAX_PREFILL_LANES = 6
 PUT, GET, CRC, DOT, ID, FORWARD, RESET, PREFILL = range(1, 9)
+FEATURES = 10
 PROFILE = 12
 HEADER = struct.Struct("<BBHI")
 
@@ -220,6 +221,12 @@ def main():
             print(json.dumps(link.profile(), indent=2))
         elif args.command == "load":
             contents = args.image.read_bytes()
+            if contents.startswith(b"TNG3") and link.call(FEATURES, 2)[0] != 0x324B544D:
+                raise ValueError("This Tang bitstream does not support ternary FFN")
+            if contents.startswith(b"TNG4") and link.call(FEATURES, 3)[0] != 0x334B544D:
+                raise ValueError("This Tang bitstream does not support ternary FFN activations")
+            if contents.startswith(b"TNG5") and link.call(FEATURES, 4)[0] != 0x344B544D:
+                raise ValueError("This Tang bitstream does not support packed W3/A3 groups")
             start = time.perf_counter()
             link.write(0, contents)
             link.verify(0, contents)

@@ -322,7 +322,20 @@ int main(int argc, char **argv) {
       assert(candidate.model.compute_metrics().prefetches == 0 || candidate.overlapped > 0);
     }
   };
-  for (unsigned mode = 0; mode < 4; ++mode) compare(Arithmetic(mode), 2, true);
+  const bool trit_ffn = bytes.at(8) == 2;  // MKA version, validated by Model::open.
+  const auto matrix_mode = trit_ffn ? Arithmetic::INT8 : Arithmetic::LUT_FLOAT32;
+  for (unsigned mode = 0; mode < 4; ++mode) {
+    const auto arithmetic = Arithmetic(mode);
+    if (trit_ffn && arithmetic != Arithmetic::INT8) {
+      control.model.reset();
+      candidate.model.reset();
+      assert(control.forward(tokens[0], arithmetic, left) == ModelStatus::FORMAT);
+      assert(candidate.forward(tokens[0], arithmetic, right) == ModelStatus::FORMAT);
+      assert(!control.model.position() && !candidate.model.position());
+    } else {
+      compare(arithmetic, 2, true);
+    }
+  }
   if(candidate.lut8) {
     // Unconverted files retain direct dispatch. The switch can also be
     // disabled on a hybrid package for independent numerical comparison.
@@ -336,7 +349,7 @@ int main(int argc, char **argv) {
     }
   }
   assert(candidate.model.compute_metrics().worker_jobs < control.model.compute_metrics().worker_jobs);
-  compare(Arithmetic::LUT_FLOAT32, 64, false);
+  compare(matrix_mode, 64, false);
   unsigned context_checked=64;
   if(candidate.model.config().context>=256) {
     const unsigned length=candidate.lut8?candidate.model.config().context:256;
@@ -363,12 +376,12 @@ int main(int argc, char **argv) {
   for (bool refuse : {false, true}) {
     control.model.reset();candidate.model.reset();candidate.refuse = refuse;
     control.configure(false, true);candidate.configure(true, true);
-    assert(control.forward(tokens[0], Arithmetic::LUT_FLOAT32, left, nullptr, true, sparse) == ModelStatus::OK);
-    assert(candidate.forward(tokens[0], Arithmetic::LUT_FLOAT32, right, nullptr, true, sparse) == ModelStatus::OK);
+    assert(control.forward(tokens[0], matrix_mode, left, nullptr, true, sparse) == ModelStatus::OK);
+    assert(candidate.forward(tokens[0], matrix_mode, right, nullptr, true, sparse) == ModelStatus::OK);
     assert(left == right && control.model.compute_metrics().checksum == candidate.model.compute_metrics().checksum);
   }
   candidate.refuse = false;control.configure(false);candidate.configure(true);
-  const auto fault_mode=candidate.lut8?Arithmetic::INT8:Arithmetic::LUT_FLOAT32;
+  const auto fault_mode=candidate.lut8?Arithmetic::INT8:matrix_mode;
   for (int boundary : {0, 1, 20, 100}) {
     candidate.model.reset();candidate.cancel_after = boundary;
     assert(candidate.forward(tokens[0], fault_mode, right) == ModelStatus::CANCELLED);

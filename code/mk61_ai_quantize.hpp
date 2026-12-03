@@ -84,6 +84,23 @@ inline bool group(const float *input, float &scale, std::int8_t *output,
 }
 }
 
+inline bool quantize_trit_group(const float *input, float &scale, std::int8_t *output,
+                                std::int32_t &sum) {
+  std::uint32_t maximum = 0;
+  for (unsigned j = 0; j < 32; ++j)
+    maximum = std::max(maximum, quantize_detail::bits(input[j]) & 0x7fffffffU);
+  if (maximum >= 0x7f800000U) return false;
+  scale = math::mul(quantize_detail::value(maximum), 0.5f);
+  const float cutoff = math::mul(scale, 0.5f);
+  sum = 0;
+  for (unsigned j = 0; j < 32; ++j) {
+    const float x = input[j];
+    output[j] = x != 0.0f && std::fabs(x) >= cutoff ? (x < 0.0f ? -1 : 1) : 0;
+    sum += output[j];
+  }
+  return true;
+}
+
 #if MK61_AI_FAST_MATH && defined(PICO_ON_DEVICE)
 bool quantize_int8_group(const float *input, float &scale, std::int8_t *output,
                          std::int32_t &sum);

@@ -6,7 +6,10 @@ module tang_top #(
     parameter PREFILL_LANES = 4,
     parameter DSP_CLOCK_HZ = 0,
     parameter SDRAM_FROM_DSP = 0,
-    parameter DSP_SDRAM_DIVIDER = 3
+    parameter DSP_SDRAM_DIVIDER = 3,
+    parameter TERNARY_FFN = 0,
+    parameter TRIT_DOT = 0,
+    parameter TRIT_ACTIVATIONS = 0
 ) (
     input wire clock27, host_rx,
     output wire host_tx, led_n,
@@ -69,7 +72,8 @@ module tang_top #(
     wire diagnostic_ready;
     wire [14:0] diagnostic_result;
     wire model_start, model_reset, model_output, model_busy, model_done, model_req, model_wr, model_burst, model_dot;
-    wire [31:0] model_result, model_checksum, model_cycles, model_data, model_weights;
+    wire model_ternary;
+    wire [31:0] model_result, model_checksum, model_cycles, model_data, model_weights, model_first_weights;
     wire [127:0] model_profile;
     wire [PREFILL_LANES*64-1:0] model_activations;
     wire [PREFILL_LANES*32-1:0] model_checksums;
@@ -92,7 +96,9 @@ module tang_top #(
 `else
     localparam MODEL_ENABLED = 0;
 `endif
-    tang_link_control #(.CLOCK_HZ(CLOCK_HZ), .MODEL_ENABLED(MODEL_ENABLED), .PREFILL_LANES(PREFILL_LANES)) transport (
+    tang_link_control #(.CLOCK_HZ(CLOCK_HZ), .MODEL_ENABLED(MODEL_ENABLED), .PREFILL_LANES(PREFILL_LANES),
+                        .TERNARY_FFN(TERNARY_FFN), .TRIT_ACTIVATIONS(TRIT_ACTIVATIONS),
+                        .PACKED_TRIT_FFN(TRIT_DOT == 2)) transport (
         .clk(clk), .resetn(link_resetn), .host_input(host_byte), .pico_input(pico_byte),
         .host_available(host_ready), .pico_available(pico_ready), .host_tx_busy(host_busy), .pico_tx_busy(pico_busy),
         .host_pop(host_pop), .pico_pop(pico_pop), .host_push(host_push), .pico_push(pico_push),
@@ -109,7 +115,8 @@ module tang_top #(
         .model_profile(model_profile)
     );
 `ifdef TANG_MODEL
-    tang_model #(.PREFILL_LANES(PREFILL_LANES)) model (
+    tang_model #(.PREFILL_LANES(PREFILL_LANES), .TERNARY_FFN(TERNARY_FFN),
+                 .TRIT_ACTIVATIONS(TRIT_ACTIVATIONS), .PACKED_TRIT_FFN(TRIT_DOT == 2)) model (
         .clk(clk), .resetn(model_resetn), .start(model_start), .rewind(model_reset),
         .tokens(model_tokens), .token_count(model_count), .output_logits(model_output), .verify_pair(model_verify_pair), .busy(model_busy), .done(model_done),
         .allowed_count(model_allowed), .allowed_second(model_allowed_second), .seek_position(model_seek),
@@ -123,7 +130,8 @@ module tang_top #(
         .dot_valid(model_dot), .dot_weights(model_weights), .dot_activations(model_activations),
         .dot_activation_index(dot_activation_index), .activation_write(quantized_write),
         .activation_write_index(quantized_address), .activation_write_data(quantized_data),
-        .dot_ready(dot_ready[0] && model_busy), .dot_results(dot_results)
+        .dot_ready(dot_ready[0] && model_busy), .dot_results(dot_results), .dot_ternary(model_ternary),
+        .dot_first_weights(model_first_weights)
     );
 `else
     assign model_busy = 0;
@@ -142,7 +150,9 @@ module tang_top #(
     assign model_addr = 0;
     assign model_data = 0;
     assign model_dot = 0;
+    assign model_ternary = 0;
     assign model_weights = 0;
+    assign model_first_weights = 0;
     assign model_activations = 0;
     assign dot_activation_index = 0;
     assign quantized_write = 0;
@@ -169,12 +179,13 @@ module tang_top #(
         reg [7:0] fast_reset_pipe = 0;
         always @(posedge fast_clk) fast_reset_pipe <= locked && dsp_locked ? {fast_reset_pipe[6:0], 1'b1} : 0;
         if (PREFILL_LANES > 1) assign dot_ready[PREFILL_LANES-1:1] = 0;
-        tang_dot_cdc #(.LANES(PREFILL_LANES)) dot (
+        tang_dot_cdc #(.LANES(PREFILL_LANES), .TERNARY_FFN(TERNARY_FFN || TRIT_DOT == 2), .TRIT_DOT(TRIT_DOT)) dot (
             .clk(clk), .resetn(core_memory_resetn), .fast_clk(fast_clk), .fast_resetn(fast_reset_pipe[7]),
             .write_activation(quantized_write), .write_address(quantized_address), .write_data(quantized_data),
             .request(model_dot), .test(test_dot_valid && !model_busy), .weights(dot_weights),
             .read_address(dot_activation_index), .test_activations(test_dot_activations),
-            .ready(dot_ready[0]), .test_ready(diagnostic_ready), .sums(dot_results), .test_sum(diagnostic_result)
+            .ready(dot_ready[0]), .test_ready(diagnostic_ready), .sums(dot_results), .test_sum(diagnostic_result),
+            .ternary(model_ternary), .first_weights(model_first_weights)
         );
     end else begin: direct_dsp
         assign dsp_locked = 1;
