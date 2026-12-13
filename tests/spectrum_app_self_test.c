@@ -689,6 +689,7 @@ static void extended_frames(void) {
         overlap.next=SPECTRUM_WIDE_STRIPS;
         state.cpu.port_out(&state.cpu,0x7ffd,0x10);
         state.frames+=empty?1:16;overlap.pending=SPECTRUM_VIDEO_WIDE;
+        wide_publish_bank(&overlap);
         video_end_busy=true;
         const unsigned io=video_psram_ops;
         pentagon.strips[0][0].bottom=1;
@@ -734,11 +735,16 @@ static void extended_frames(void) {
         overlap.next=SPECTRUM_WIDE_STRIPS;overlap.pending=SPECTRUM_VIDEO_WIDE;
         state.frames=16;video_end_busy=true;
         assert(video_present(&overlap,canvas) && !overlap.prefetched);
-        overlap.alternate_age=1;
+        state.frames=15;
+        state.cpu.port_out(&state.cpu,0x7ffd,0x10);
+        wide_publish_bank(&overlap);
+        state.frames=16;
+        state.cpu.port_out(&state.cpu,0x7ffd,0x18);
+        wide_publish_bank(&overlap);
         pentagon.strips[0][0].bottom=1;
         assert(video_present(&overlap,canvas) && !overlap.prefetched);
         pentagon.strips[0][0].bottom=0;
-        assert(video_present(&overlap,canvas) && overlap.prefetched && !overlap.alternate_age);
+        assert(video_present(&overlap,canvas) && overlap.prefetched && !overlap.alternate_ttl);
         assert(overlap.saved.address==RASTER_BASE && overlap.saved.previous==shown && overlap.saved.frames==15);
         assert(wide_prepare_first(&overlap,canvas) && overlap.ready);
         video_end_busy=false;

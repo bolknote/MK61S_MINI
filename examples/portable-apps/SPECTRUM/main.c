@@ -13,7 +13,7 @@
 #define SPECTRUM_WIDE_OBSERVE(...) ((void)0)
 #endif
 #ifndef SPECTRUM_WIDE_RETAIN_TWO_FRAMES
-#define SPECTRUM_WIDE_RETAIN_TWO_FRAMES 0
+#define SPECTRUM_WIDE_RETAIN_TWO_FRAMES 1
 #endif
 
 static const mk61_app_services* services;
@@ -88,7 +88,7 @@ typedef struct {
     bool active,ready,clear,pages,selected,transaction,repainted,packed;
 #if SPECTRUM_HAS_PENTAGON
     uint32_t ready_guard_us,capture_guard_us;
-    uint8_t alternate_age; // One bit shifts toward zero for each guest frame since publication.
+    uint8_t alternate_ttl; // Remaining Wide publications, including the frame that selected the bank.
     bool clipped,gap_right,prefetched;
     spectrum_wide_gap gaps[SPECTRUM_WIDE_STRIPS];
 #endif
@@ -508,7 +508,7 @@ static bool pentagon_capture(video_output* out,uint8_t* work) {
         // Larger ones use the batched native snapshot and keep their clipping.
         out->packed=rows<=(mode==SPECTRUM_VIDEO_WIDE?WIDE_PACKED_ROWS:16u);
     }
-    out->alternate_age=0;out->saved.previous=0;
+    out->alternate_ttl=0;out->saved.previous=0;
     if(wide && shown!=address && out->transaction && out->valid[0] && !out->clear) {
         out->saved.previous=shown;
         out->saved.previous_frames=out->saved.frames;
@@ -536,34 +536,34 @@ static bool pentagon_capture(video_output* out,uint8_t* work) {
     return true;
 }
 
-static inline unsigned wide_published_bit(void) { return SPECTRUM_WIDE_RETAIN_TWO_FRAMES?4u:2u; }
+static inline unsigned wide_history(void) { return SPECTRUM_WIDE_RETAIN_TWO_FRAMES?3u:2u; }
 
 static inline void wide_publish_bank(video_output* out) {
-    if(out->pending==SPECTRUM_VIDEO_WIDE &&
-       out->saved.previous==(bank_memory.paging&8?WIDE_REFERENCE:RASTER_BASE))
-        out->alternate_age=wide_published_bit();
-    else out->alternate_age>>=1;
+    if(out->pending!=SPECTRUM_VIDEO_WIDE) out->alternate_ttl=0;
+    else if(out->saved.previous==(bank_memory.paging&8?WIDE_REFERENCE:RASTER_BASE))
+        out->alternate_ttl=wide_history();
+    else if(out->alternate_ttl) --out->alternate_ttl;
 }
 
 static void prefetch_wide(video_output* out) {
-    if(out->prefetched || out->pending!=SPECTRUM_VIDEO_WIDE || !out->saved.previous) return;
-    unsigned age=out->alternate_age==(wide_published_bit()>>1);
-    // Each capture or accepted prefetch clears the history. Every retained
-    // publication therefore follows the frame that already owns the LCD.
-    if(SPECTRUM_WIDE_RETAIN_TWO_FRAMES && out->alternate_age==1) age=2;
-    const unsigned page=((bank_memory.paging>>3)&1)^(age!=0);
-    const uint32_t address=page?WIDE_REFERENCE:RASTER_BASE;
+    if(out->prefetched || !out->alternate_ttl) return;
+    const unsigned age=wide_history()-out->alternate_ttl;
+    const uint32_t address=out->saved.previous;
+    const unsigned page=address==WIDE_REFERENCE;
     const spectrum_pentagon_changes* changes=machine.pentagon_video;
-    if(address!=out->saved.previous || !changes || changes->mode!=SPECTRUM_VIDEO_WIDE ||
-       (changes->repaint&(1u<<page))) return;
-    for(unsigned strip=0;strip<SPECTRUM_WIDE_STRIPS;++strip)
-        if(changes->strips[page][strip].bottom) return;
+    // A two-frame-old selection only fills a redundant repeat. A write to
+    // either bank gives the newest guest screen priority over that selection.
+    const unsigned mask=age==2?3u:(1u<<page);
+    if(!changes || changes->mode!=SPECTRUM_VIDEO_WIDE || (changes->repaint&mask)) return;
+    for(unsigned bank=0;bank<2;++bank) if(mask&(1u<<bank))
+        for(unsigned strip=0;strip<SPECTRUM_WIDE_STRIPS;++strip)
+            if(changes->strips[bank][strip].bottom) return;
 
     // The resident owns the remaining strips. Latch the clean alternate
     // with the FLASH phase of the completed guest frame that selected it.
     out->saved.previous=out->saved.address;out->saved.address=address;
     out->saved.previous_frames=out->saved.frames;out->saved.frames=machine.frames-age;
-    out->alternate_age=0;out->pending=0;out->prefetched=true;
+    out->alternate_ttl=0;out->pending=0;out->prefetched=true;
     SPECTRUM_WIDE_OBSERVE(prefetch,out->saved.frames,page);
 }
 
@@ -594,7 +594,7 @@ static __attribute__((noinline)) void video_begin(video_output* out,unsigned mod
     }
     if(!mode) return;
 #if SPECTRUM_HAS_PENTAGON
-    out->alternate_age=0;
+    out->alternate_ttl=0;
 #endif
     out->next=0;out->ready=out->selected=out->repainted=false;out->active=true;
 }

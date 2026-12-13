@@ -46,6 +46,9 @@ def comparison(m):
     if m["experiment"] == "irq-refill":
         from handoff_metrics import IRQ_ORDER, measure as handoff_measure, qualifies_for_long as handoff_gate
         return IRQ_ORDER, handoff_measure, partial(handoff_gate, order=IRQ_ORDER)
+    if m["experiment"] == "frame-prefetch":
+        from handoff_metrics import FRAME_ORDER, measure as handoff_measure, frame_qualifies
+        return FRAME_ORDER, handoff_measure, frame_qualifies
     raise ValueError("unrecognized Wide experiment")
 
 
@@ -57,10 +60,19 @@ def verify_package(digest):
     expected = {"WDWN1201/" + n for n in NAMES} | {"SHORT.SZX", "LONG.SZX", "board.py", "diagnostic.patch"}
     if "experiment" in m:
         expected.update(("handoff.patch", "handoff_metrics.py"))
-    if m.get("experiment") in ("third-group", "irq-refill"):
+    if m.get("experiment") in ("third-group", "irq-refill", "frame-prefetch"):
         expected.add("third_group.patch")
-    if m.get("experiment") == "irq-refill":
+    if m.get("experiment") in ("irq-refill", "frame-prefetch"):
         expected.update(("irq_refill.patch", "wide_dma_trace.hpp", "irq_metrics.py"))
+    if m.get("experiment") == "frame-prefetch":
+        from handoff_metrics import FRAME_APPS
+        expected.add("CANDIDATE.APP")
+        if (tuple(m["short_apps"]) != FRAME_APPS or m["long_app"] != "candidate" or
+                m["sha256"]["CANDIDATE.APP"] == m["sha256"]["WDWN1201/ZXVIDEO.APP"]):
+            raise ValueError("unexpected Wide APP comparison")
+    elif "short_apps" in m or "long_app" in m:
+        raise ValueError("unexpected APP replacement")
+    if m.get("experiment") == "irq-refill":
         if m.get("diagnostic_feeds") != [10, 10]:
             raise ValueError("unexpected reproduction sequence")
     elif "diagnostic_feeds" in m:
@@ -157,12 +169,12 @@ def finish_record(ports, port, m, deadline, verified):
                 raise
 
 
-def run_one(port, m, feed, frames, name, out, *, finish=None):
+def run_one(port, m, feed, frames, name, out, *, finish=None, app=None):
     select(port, feed)
     status = port.status()
     identity(status, m, idle=True)
     base = baseline(status)
-    irq = m.get("experiment") == "irq-refill"
+    irq = m.get("experiment") in ("irq-refill", "frame-prefetch")
     if irq:
         import irq_metrics
     trace_bytes = irq_metrics.TRACE_BYTES if irq else 0
@@ -204,6 +216,8 @@ def run_one(port, m, feed, frames, name, out, *, finish=None):
         (out / (name + "-irq.bin")).write_bytes(trace)
     _, measure_run, _ = comparison(m)
     stats = dict(feed=feed, guest_frames=frames)
+    if app is not None:
+        stats.update(app=app, app_sha256=m["sha256"][app_source(app)])
     try:
         if irq:
             stats.update(irq_metrics.inspect(trace, record, base, feed))
@@ -229,8 +243,14 @@ def run_one(port, m, feed, frames, name, out, *, finish=None):
     return stats
 
 
+def app_source(app):
+    return {"control": "WDWN1201/ZXVIDEO.APP", "candidate": "CANDIDATE.APP"}[app]
+
+
 def run(m, port_name, out, seconds, allow_long):
     order, _, qualifies = comparison(m)
+    compare_apps = m.get("experiment") == "frame-prefetch"
+    restore = 8 if compare_apps else order[0]
     out.mkdir(parents=True, exist_ok=False)
     hil.PORT = port_name
     deadline = time.monotonic() + seconds
@@ -238,9 +258,21 @@ def run(m, port_name, out, seconds, allow_long):
     owned = []
     with ExitStack() as ports:
         port = ports.enter_context(closing(hil.Serial(deadline)))
-        identity(port.status(), m, idle=True)
+        status = port.status()
+        identity(status, m, idle=True)
         port.commands()
         hil.identity(port)
+        if compare_apps:
+            if "POWER_MODE=SLEEP_USB" in status.split():
+                port.send(b"\x1e")
+                time.sleep(.8)
+                status = port.status()
+                identity(status, m, idle=True)
+                port.commands()
+            required = {"PANEL_INIT=1", "KBD=OK", "SD=OK", "SLEEP=0", "PSRAM=OK", "MODE=QPI",
+                        "BYTES=8388608", "SYS_HZ=125000000", "LCD_WIDE_FEED=8"}
+            if not required <= set(status.split()) or not re.search(r"\bSECTORS=[1-9]\d*", status):
+                raise ValueError("Wide resident, SD or panel is not ready")
 
         def finish(name, verified):
             nonlocal port
@@ -252,7 +284,7 @@ def run(m, port_name, out, seconds, allow_long):
         def cleanup(p):
             back_to_calculator(p, m)
             p.command("fsput cancel")
-            select(p, order[0])
+            select(p, restore)
             if b"WDWN1201/" in entries(p, "/Programs"):
                 p.command(f'rm -r "{FOLDER}"', 30)
             if b"WDWN1201/" in entries(p, "/Programs"):
@@ -260,14 +292,25 @@ def run(m, port_name, out, seconds, allow_long):
             p.send(b"\x1e")
             final = p.status()
             identity(final, m, idle=True)
-            if f"LCD_WIDE_FEED={order[0]}" not in final.split():
+            if f"LCD_WIDE_FEED={restore}" not in final.split():
                 raise ValueError("Wide selector was not restored")
-            (out / "released.json").write_text(json.dumps(dict(cleanup=True, feed=order[0], build=m["build"])) + "\n")
+            (out / "released.json").write_text(json.dumps(dict(cleanup=True, feed=restore, build=m["build"])) + "\n")
 
         def upload(path, source):
             receipt = hil.upload(port, path, source.read_bytes(), out / "upload-error.txt")
             if receipt["sha256"] != m["sha256"][source.relative_to(HERE).as_posix()]:
                 raise ValueError("SD readback mismatch for " + path)
+
+        # WSP4 is bound to the exact path of ZXVIDEO.APP. Change the
+        # verified file only after F10, within our own temporary directory.
+        active = "control"
+
+        def switch(app):
+            nonlocal active
+            if app != active:
+                port.command(f'rm "{APP}"')
+                upload(APP, HERE / app_source(app))
+                active = app
 
         try:
             hil.create_owned(port, FOLDER, owned, out)
@@ -276,18 +319,24 @@ def run(m, port_name, out, seconds, allow_long):
             upload(SNAP, HERE / "SHORT.SZX")
             probes = [run_one(port, m, feed, 600, f"probe-{n}", out, finish=finish)
                       for n, feed in enumerate(m.get("diagnostic_feeds", ()), 1)]
-            short = [run_one(port, m, feed, 600, f"short-{n}", out, finish=finish)
-                     for n, feed in enumerate(order, 1)]
+            short = []
+            for n, feed in enumerate(order, 1):
+                if compare_apps:
+                    switch(m["short_apps"][n-1])
+                short.append(run_one(port, m, feed, 600, f"short-{n}", out, finish=finish,
+                                     app=active if compare_apps else None))
             eligible = all("rejection" not in stats for stats in probes + short) and qualifies(short)
             (out / "gate.json").write_text(json.dumps(dict(eligible=eligible, long_allowed=allow_long)) + "\n")
             if not (eligible and allow_long):
                 return
             if deadline - time.monotonic() < 660:
                 raise TimeoutError("remaining window cannot fit 30,000 frames and cleanup")
+            if compare_apps:
+                switch(m["long_app"])
             port.command(f'rm "{SNAP}"')
             upload(SNAP, HERE / "LONG.SZX")
             print("Short comparison PASS. Starting 30,000 guest frames.", flush=True)
-            run_one(port, m, order[1], 30000, "long", out, finish=finish)
+            run_one(port, m, order[1], 30000, "long", out, finish=finish, app=active if compare_apps else None)
         finally:
             if owned:
                 try:

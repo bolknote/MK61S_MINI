@@ -33,29 +33,49 @@ static bool wide_host_present(const mk61_service_color_frame* f) {
     return true;
 }
 
-static void wide_host_check_history(unsigned limit,uint32_t source) {
+static void wide_host_check_history(unsigned limit,uint32_t source,unsigned alternate) {
     spectrum_pentagon_changes changes={.mode=SPECTRUM_VIDEO_WIDE};
     spectrum state={.pentagon_video=&changes};
     spectrum_app_state app={0};
     active_machine=&state;active_app=&app;
     retain_two_frames=limit==2;
+    const uint32_t bases[]={RASTER_BASE,WIDE_REFERENCE};
+    const unsigned shown=alternate^1;
     video_output queued={.mode=SPECTRUM_VIDEO_WIDE,.pending=SPECTRUM_VIDEO_WIDE,
-        .saved={.address=RASTER_BASE,.previous=WIDE_REFERENCE,.frames=source-2}};
+        .saved={.address=bases[shown],.previous=bases[alternate],.frames=source-2}};
     for(unsigned age=0;age<=3;++age) {
-        state.frames=source+age;bank_memory.paging=age?0:8;
+        state.frames=source+age;bank_memory.paging=(age?shown:alternate)<<3;
         wide_publish_bank(&queued);
         video_output v=queued;
-        changes.strips[1][SPECTRUM_WIDE_STRIPS-1].bottom=1;
+        changes.strips[alternate][SPECTRUM_WIDE_STRIPS-1].bottom=1;
         prefetch_wide(&v);assert(!v.prefetched);
-        changes.strips[1][SPECTRUM_WIDE_STRIPS-1].bottom=0;
-        changes.repaint=2;prefetch_wide(&v);assert(!v.prefetched);changes.repaint=0;
+        changes.strips[alternate][SPECTRUM_WIDE_STRIPS-1].bottom=0;
+        changes.repaint=1u<<alternate;prefetch_wide(&v);assert(!v.prefetched);changes.repaint=0;
+        if(age==2) {
+            // A newer change in the currently displayed bank must also win.
+            changes.strips[shown][0].bottom=1;
+            prefetch_wide(&v);assert(!v.prefetched);
+            changes.strips[shown][0].bottom=0;
+            changes.repaint=1u<<shown;prefetch_wide(&v);assert(!v.prefetched);changes.repaint=0;
+        }
         prefetch_wide(&v);
         assert(v.prefetched==(age<=limit));
         if(v.prefetched) {
             assert(v.saved.frames==source && v.saved.previous_frames==source-2);
-            assert(v.saved.address==WIDE_REFERENCE && v.saved.previous==RASTER_BASE && !v.alternate_age);
+            assert(v.saved.address==bases[alternate] && v.saved.previous==bases[shown] && !v.alternate_ttl);
         }
     }
+    bank_memory.paging=alternate<<3;
+    wide_publish_bank(&queued);
+    assert(queued.alternate_ttl);
+    queued.pending=SPECTRUM_VIDEO_16C;
+    wide_publish_bank(&queued);
+    assert(!queued.alternate_ttl);
+    queued.pending=SPECTRUM_VIDEO_WIDE;
+    bank_memory.paging=shown<<3;
+    wide_publish_bank(&queued);
+    prefetch_wide(&queued);
+    assert(!queued.prefetched);
     active_machine=NULL;active_app=NULL;
 }
 static void wide_host_finish(void) {
@@ -64,8 +84,8 @@ static void wide_host_finish(void) {
     FILE* panel=fopen(name,"wb");assert(panel);
     assert(fwrite(wide_panel,1,sizeof(wide_panel),panel)==sizeof(wide_panel) && !fclose(panel));
     wide_trace.totals.finished=1;
-    for(unsigned limit=1;limit<=2;++limit) {
-        wide_host_check_history(limit,15);           // FLASH changes on guest frame 16.
-        wide_host_check_history(limit,UINT32_MAX);   // The guest frame counter wraps.
+    for(unsigned limit=1;limit<=2;++limit) for(unsigned bank=0;bank<2;++bank) {
+        wide_host_check_history(limit,15,bank);           // FLASH changes on guest frame 16.
+        wide_host_check_history(limit,UINT32_MAX,bank);   // The guest frame counter wraps.
     }
 }

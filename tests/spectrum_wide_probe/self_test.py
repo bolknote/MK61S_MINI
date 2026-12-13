@@ -2,6 +2,7 @@
 """Exercise the actual four-launch APP through the native resident ABI fixture."""
 from contextlib import ExitStack, closing
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -170,6 +171,26 @@ def test_window_metrics(packet):
             failed[i] = dict(failed[i], **{key: not failed[i][key]})
             assert not gate(failed, handoff_metrics.IRQ_ORDER)
 
+    a = dict(trial, app="control", interframe_us=9200, strip_equivalent_fps=12.8)
+    b = dict(trial, app="candidate", interframe_us=6500, strip_equivalent_fps=13.2)
+    paired = [a, b, b, dict(a, interframe_us=8000, strip_equivalent_fps=13.0)]
+    gate = handoff_metrics.frame_qualifies
+    assert gate(paired) and not gate(paired[:-1])
+    for i in range(4):
+        for key in ("dma_restarts", "irq_nulls", "irq_restarts", "early_stalls", "irq_verified",
+                    "irq_rendered", "dma_adoptions", "app", "guest_frames", "feed"):
+            failed = paired.copy()
+            failed[i] = dict(failed[i], **{key: not failed[i][key]})
+            assert not gate(failed)
+        failed = paired.copy()
+        failed[i] = dict(failed[i], rejection="CRC")
+        assert not gate(failed)
+    for i in (1, 2):
+        for key in ("interframe_us", "strip_equivalent_fps"):
+            failed = paired.copy()
+            failed[i] = dict(failed[i], **{key: paired[3][key]})
+            assert not gate(failed)
+
 
 def test_irq_trace(packet):
     base = {"LCD_CHAIN_STALLS": 0xffffffff, "LCD_WIDE_EARLY_STALLS": 0xffffffff}
@@ -230,6 +251,53 @@ def test_post_marker_exit():
         must_fail(board.finish_record, ports, foreign, m, 30, False)
         foreign.send.assert_not_called()
     third.close.assert_called_once()
+
+
+def test_app_comparison(folder):
+    # The resident samples one fixed pathname. Verify both transitions, the
+    # re-upload for the long run, and the final idle selector independently.
+    payloads = {board.app_source("candidate"): b"B", "SHORT.SZX": b"short", "LONG.SZX": b"long"}
+    for name in board.NAMES:
+        payloads["WDWN1201/" + name] = name.encode()
+    (folder / "WDWN1201").mkdir()
+    for name, data in payloads.items():
+        (folder / name).write_bytes(data)
+    m = dict(experiment="frame-prefetch", short_apps=handoff_metrics.FRAME_APPS, long_app="candidate",
+             build="1234ABCD", crc="DEADBEEF", sha256={k: board.sha256(v) for k, v in payloads.items()})
+    idle = ("BUILD=1234ABCD EXPECTED=DEADBEEF ACTUAL=DEADBEEF FIRMWARE_CRC=valid USB_DISK=0 "
+            "RUNTIME=NONE SERVICE=CLOSED UI=CALCULATOR RUN=0 LCD_WIDE_FEED=8 "
+            "PANEL_INIT=1 KBD=OK SD=OK SLEEP=0 PSRAM=OK MODE=QPI BYTES=8388608 SYS_HZ=125000000 SECTORS=1")
+    for stop in (False, True):
+        uploaded, launches = {}, []
+
+        def upload(port, path, data, fault):
+            uploaded[path] = data
+            return {"sha256": board.sha256(data)}
+
+        def run_one(port, manifest, feed, frames, name, out, *, finish, app):
+            assert feed == 11 and uploaded[board.APP] == payloads[board.app_source(app)]
+            assert uploaded[board.SNAP] == (b"short" if frames == 600 else b"long")
+            launches.append((app, frames))
+            return dict(app=app, feed=feed, guest_frames=frames, irq_verified=True, irq_rendered=1,
+                        dma_adoptions=1, dma_restarts=int(stop and name == "short-4"), early_stalls=0,
+                        irq_nulls=0, irq_restarts=0, interframe_us=6 if app == "candidate" else 9,
+                        strip_equivalent_fps=13 if app == "candidate" else 12)
+
+        out = folder / ("stop" if stop else "pass")
+        with patch.dict(sys.modules, handoff_metrics=handoff_metrics), patch.object(board, "HERE", folder), \
+                patch.object(board, "hil") as hil, patch.object(board, "run_one", run_one), \
+                patch.object(board, "select") as select, patch.object(board, "entries", side_effect=[{b"WDWN1201/"}, set()]):
+            port = hil.Serial.return_value
+            port.status.return_value = idle
+            hil.upload.side_effect = upload
+            hil.create_owned.side_effect = lambda p, path, owned, output: owned.append(path)
+            with patch.object(board, "print", create=True):
+                board.run(m, "mock", out, 970, True)
+            select.assert_called_once_with(port, 8)
+            port.close.assert_called_once()
+            assert json.loads((out / "released.json").read_text())["cleanup"]
+        expected = [(a, 600) for a in handoff_metrics.FRAME_APPS]
+        assert launches == expected + ([] if stop else [("candidate", 30000)])
 
 
 def test_capture_slot(output, packet, trace):
@@ -349,6 +417,8 @@ if __name__ == "__main__":
     test_window_metrics(packet)
     test_irq_trace(packet)
     test_post_marker_exit()
+    with tempfile.TemporaryDirectory(prefix="spectrum-wide-apps-") as tmp:
+        test_app_comparison(Path(tmp))
     for compare in (False, True):
         with tempfile.TemporaryDirectory(prefix="spectrum-wide-") as tmp:
             exercise(Path(tmp), packet, compare)

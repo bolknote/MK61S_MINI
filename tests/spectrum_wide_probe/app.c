@@ -8,6 +8,9 @@ static unsigned retain_two_frames;
 #ifdef SPECTRUM_WIDE_PROBE_HOST
 static void wide_host_loaded(void);
 #endif
+#else
+// Keep the original REPEAT/ALTERN comparison on its one-frame policy.
+#define SPECTRUM_WIDE_RETAIN_TWO_FRAMES 0
 #endif
 static inline uint32_t pacing_clock_us(void);
 #define wide_now pacing_clock_us

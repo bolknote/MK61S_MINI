@@ -7,6 +7,8 @@ from window_metrics import PHASES
 ORDER = (8, 9, 9, 8)
 THIRD_ORDER = (8, 10, 10, 8)
 IRQ_ORDER = (8, 11, 11, 8)
+FRAME_APPS = ("control", "candidate", "candidate", "control")
+FRAME_ORDER = (11,) * len(FRAME_APPS)
 
 
 def measure(packet, base, *, build, feed, frames, diagnose_stalls=False):
@@ -55,5 +57,20 @@ def qualifies_for_long(runs, order=ORDER):
     first, trial1, trial2, last = runs
     return all(r["dma_adoptions"] > 0 and
                r["interstrip_us"] < min(first["interstrip_us"], last["interstrip_us"]) and
+               r["strip_equivalent_fps"] > max(first["strip_equivalent_fps"], last["strip_equivalent_fps"])
+               for r in (trial1, trial2))
+
+
+def frame_qualifies(runs):
+    """Compare two APPs on the same IRQ producer, measuring frame boundaries."""
+    if tuple(r.get("app") for r in runs) != FRAME_APPS:
+        return False
+    for r in runs:
+        if ("rejection" in r or r.get("guest_frames") != 600 or r.get("feed") != 11 or
+                not r.get("irq_verified") or r.get("irq_rendered", 0) <= 0 or r.get("dma_adoptions", 0) <= 0 or
+                any(r.get(k) != 0 for k in ("dma_restarts", "early_stalls", "irq_nulls", "irq_restarts"))):
+            return False
+    first, trial1, trial2, last = runs
+    return all(r["interframe_us"] < min(first["interframe_us"], last["interframe_us"]) and
                r["strip_equivalent_fps"] > max(first["strip_equivalent_fps"], last["strip_equivalent_fps"])
                for r in (trial1, trial2))
