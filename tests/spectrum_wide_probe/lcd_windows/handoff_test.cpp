@@ -19,6 +19,10 @@ struct Screen { static constexpr unsigned WIDTH=lcd::WIDTH, HEIGHT=lcd::HEIGHT, 
 #define private public
 #include "hardware.hpp"
 #undef private
+#ifdef TEST_IRQ_REFILL
+#include "wide_dma_trace.hpp"
+namespace picocalc::wide_dma { State state{}; }
+#endif
 
 namespace picocalc {
 namespace {
@@ -35,6 +39,8 @@ struct Mock {
     unsigned starts=0, resumes=0, aborts=0, configures=0, services=0, windows=0;
     bool selected=false;
     bool drain_before_trigger=false;
+    unsigned skip_irq=0;
+    unsigned site=6;
     u64 usec=0;
     std::vector<u16> wire;
     void fetch() {
@@ -43,6 +49,15 @@ struct Mock {
         control.read_addr+=sizeof(lcd::Segment);
         pixels=reinterpret_cast<const u16*>(segment.source);
         registers.ch[tx].transfer_count=pixels?segment.count:0;
+#ifdef TEST_IRQ_REFILL
+        auto& irq=wide_dma::state;
+        if(!irq.mask.load()) return;
+        const unsigned loaded=(control.read_addr-reinterpret_cast<uintptr_t>(irq.segments))/sizeof(lcd::Segment);
+        if(skip_irq) { --skip_irq; return; }
+        irq.interrupt((1u<<ctrl)|(pixels?0u:1u<<tx),loaded,
+                      [&]{return static_cast<u32>(++usec);},
+                      [&]{return (static_cast<u32>(usec-50)<<4)|site;});
+#endif
     }
     void progress(unsigned words) {
         while(words && registers.ch[tx].transfer_count) {
@@ -138,8 +153,15 @@ bool Panel::finish_scanline(bool) { assert(false); return false; }
 bool Panel::transfer_fill(u16,unsigned,unsigned) { assert(false); return false; }
 #include "chain.inc"
 
-static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispatch,bool wrap,bool race=false) {
+static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispatch,bool wrap,bool race=false,
+                  unsigned skip_irq=0) {
     registers={}; mock={}; mock.usec=wrap?0xfffffff0u:1000u;
+    mock.skip_irq=skip_irq;
+#ifdef TEST_IRQ_REFILL
+    wide_dma::state.reset();
+    mock.site=rotation==0?6:rotation==1?3:12;
+    wide_dma::state.audio.store(wide_dma::ENGINE);
+#endif
     Panel panel;
     panel.dma_tx_=tx; panel.dma_rx_=rx; panel.dma_control_=ctrl;
     panel.wide_feed_=mode; panel.color_scroll_.open=true; panel.update_.count=1;
@@ -173,7 +195,7 @@ static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispa
     if(mode>=9) panel.start_queued_chain();
     assert(mock.starts==(mode>=9));
     mock.progress(dispatch);
-    const unsigned rows=mode==10?9:mode==9?6:0;
+    const unsigned rows=mode==11?(skip_irq==2?6:height):mode==10?9:mode==9?6:0;
     const unsigned prefix=std::min(rows,height)*Screen::WIDTH;
     assert(mock.wire.size()==(race?1920u:std::min(dispatch,prefix)));
     mock.usec+=dispatch; gaps.job_start=time_us_32(); gaps.window_start=time_us_32();
@@ -189,7 +211,21 @@ static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispa
         assert(mock.wire[i]==next.palette[nibble]);
     }
     assert(gaps.sum[TRANSITIONS]==1 && gaps.sum[TWO_PREFILLS]==1);
-    assert(gaps.longer_window.load()==(mode==10?6u:mode==9?2u:0u));
+    assert(gaps.longer_window.load()==(mode==11 && skip_irq!=2?14u:mode==10?6u:mode>=9?2u:0u));
+#ifdef TEST_IRQ_REFILL
+    const auto& irq=wide_dma::state;
+    const auto& r=irq.report;
+    assert(!irq.mask.load() && !irq.producing.load() && r.controls);
+    assert(r.nulls==pauses && r.restarts==pauses && !r.unmatched);
+    assert(r.rendered==(mode==11 && skip_irq!=2?(height+2)/3-2:0));
+    assert(bool(r.max_render_us)==bool(r.rendered));
+    if(pauses) {
+        const auto& e=r.events[0];
+        assert(e.site==mock.site && r.sites[e.site]==1 && e.age>=49 && e.age<=51);
+        assert(e.audio==(mock.site==6?wide_dma::ENGINE:wide_dma::NONE));
+        assert(e.delay>0 && e.descriptor==(race?2:rows/3));
+    }
+#endif
     u32 total=0;
     for(unsigned i=CRC_AFTER;i<=BEFORE_WINDOW;++i) total+=gaps.sum[i];
     assert(total==gaps.sum[TOTAL]);
@@ -198,6 +234,9 @@ static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispa
 // publication, RAMWR/CS boundaries and changing the palette between strips.
 static void queued(unsigned mode,bool change_palette,bool delayed) {
     registers={}; mock={}; following=nullptr;
+#ifdef TEST_IRQ_REFILL
+    wide_dma::state.reset();
+#endif
     gaps.prev_valid=false; gaps.last_bottom=0; gaps.longer_window=0;
     for(auto& sum:gaps.sum) sum=0;
     Panel panel;
@@ -232,26 +271,45 @@ static void queued(unsigned mode,bool change_palette,bool delayed) {
         const bool armed=mode>=9 && i<9 && !(change_palette && i==3);
         assert(panel.chain_prestarted_==armed);
         auto count=mock.wire.size();
-        mock.progress(delayed?2800:120);
-        unsigned sent=delayed?(mode==10?2800u:1920u):120u;
+        const unsigned advance=mode==11?4400:2800;
+        mock.progress(delayed?advance:120);
+        unsigned sent=delayed?(mode>=10?advance:1920u):120u;
         assert(mock.wire.size()-count==(armed?sent:0u));
     }
     assert(mock.wire==expected && mock.starts==10 && !mock.aborts);
     assert(mock.windows==(change_palette?2u:1u) && !mock.selected);
     assert(mock.resumes==(delayed && mode==9?(change_palette?8u:9u):0u));
-    assert(gaps.longer_window==(mode==10?7u:mode==9?3u:1u));
+    assert(gaps.longer_window==(mode==11?15u:mode==10?7u:mode==9?3u:1u));
+#ifdef TEST_IRQ_REFILL
+    const auto& r=wide_dma::state.report;
+    assert(!r.unmatched && r.nulls==mock.resumes && r.restarts==mock.resumes);
+    assert(r.rendered==(mode==11?9*9+4:0));
+#endif
 }
 
 }
 int main(int argc,char** argv) {
     const bool third=argc==2 && !std::strcmp(argv[1],"--third-group");
+#ifdef TEST_IRQ_REFILL
+    assert(third);
+    const unsigned last_mode=11;
+#else
     const unsigned last_mode=third?10:9;
+#endif
     unsigned cases=0;
     for(unsigned mode=8;mode<=last_mode;++mode) for(unsigned rotation=0;rotation<3;++rotation)
         for(unsigned height:{7u,8u,9u,10u,16u,31u,32u}) {
             for(unsigned dispatch:{0u,1u,959u,960u,961u,1919u,1920u,1921u,2879u,2880u,2881u,8000u})
                 for(bool wrap:{false,true}) {picocalc::check(mode,rotation,height,dispatch,wrap); ++cases;}
             if(mode==10) {picocalc::check(mode,rotation,height,0,true,true); ++cases;}
+            if(mode==11) {
+                // One coalesced completion is recoverable. Losing both
+                // deadlines must still produce a real, attributed restart.
+                for(unsigned missed:{1u,2u}) {
+                    picocalc::check(mode,rotation,height,8000,true,false,missed);
+                    ++cases;
+                }
+            }
         }
     for(unsigned mode=8;mode<=last_mode;++mode) for(bool changed:{false,true}) for(bool delayed:{false,true})
         picocalc::queued(mode,changed,delayed);

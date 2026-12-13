@@ -16,7 +16,7 @@ from fixtures import dense_snapshot
 from board import HOST_FILES
 
 
-def build(work, sdk, revision, toolchain, handoff=False, third_group=False):
+def build(work, sdk, revision, toolchain, handoff=False, third_group=False, irq_refill=False):
     source = work / "source"
     source.mkdir(parents=True, exist_ok=False)
     paths = ("code", "ports/picocalc", "third_party", "tools", "dev", "sdk",
@@ -30,10 +30,13 @@ def build(work, sdk, revision, toolchain, handoff=False, third_group=False):
         if archive.wait():
             raise RuntimeError("git archive failed")
     subprocess.run(["patch", "-p1", "-F", "0", "-i", str(HERE / "diagnostic.patch")], cwd=source, check=True)
-    if handoff or third_group:
+    if handoff or third_group or irq_refill:
         subprocess.run(["patch", "-p1", "-F", "0", "-i", str(HERE / "handoff.patch")], cwd=source, check=True)
-    if third_group:
+    if third_group or irq_refill:
         subprocess.run(["patch", "-p1", "-F", "0", "-i", str(HERE / "third_group.patch")], cwd=source, check=True)
+    if irq_refill:
+        subprocess.run(["patch", "-p1", "-F", "0", "-i", str(HERE / "irq_refill.patch")], cwd=source, check=True)
+        shutil.copyfile(HERE / "wide_dma_trace.hpp", source / "ports/picocalc/wide_dma_trace.hpp")
     command = [sys.executable, source / "tools/firmware/picocalc/build_picocalc.py", "--sdk", sdk,
                "--build-path", work / "arm", "--output-dir", work / "image", "--lcd-spi-hz", "24000000",
                "--ai-psram-late-read"]
@@ -53,10 +56,10 @@ def build(work, sdk, revision, toolchain, handoff=False, third_group=False):
         command.extend(["--source", source / path])
     subprocess.run(command, cwd=source, check=True)
     sound = build_release_sound(work / "m3-arm", toolchain)
-    return bundle(work, commit, Path(sound["package"]), handoff, third_group)
+    return bundle(work, commit, Path(sound["package"]), handoff, third_group, irq_refill)
 
 
-def bundle(work, commit, sound, handoff=False, third_group=False):
+def bundle(work, commit, sound, handoff=False, third_group=False, irq_refill=False):
     package = work / "package"
     sd = package / "WDWN1201"
     sd.mkdir(parents=True, exist_ok=False)
@@ -65,10 +68,12 @@ def bundle(work, commit, sound, handoff=False, third_group=False):
     for name in ("48.rom", "128-0.rom", "128-1.rom"):
         shutil.copyfile(work / "source/third_party/spectrum-rom" / name, sd / name)
     files = ("board.py", "diagnostic.patch")
-    if handoff or third_group:
+    if handoff or third_group or irq_refill:
         files += ("handoff.patch", "handoff_metrics.py")
-    if third_group:
+    if third_group or irq_refill:
         files += ("third_group.patch",)
+    if irq_refill:
+        files += ("irq_refill.patch", "wide_dma_trace.hpp", "irq_metrics.py")
     for name in files:
         shutil.copyfile(HERE / name, package / name)
     for name, frames in (("SHORT", 600), ("LONG", 30000)):
@@ -82,7 +87,11 @@ def bundle(work, commit, sound, handoff=False, third_group=False):
                     host_sha256={p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in HOST_FILES},
                     clocks_hz=[125000000, 72000000, 24000000], spi_mode=3, short_feeds=[7, 8, 8, 7],
                     short_frames=600, long_feed=8, long_frames=30000)
-    if handoff or third_group:
+    if irq_refill:
+        from handoff_metrics import IRQ_ORDER
+        manifest.update(experiment="irq-refill", diagnostic_feeds=[10, 10],
+                        short_feeds=IRQ_ORDER, long_feed=IRQ_ORDER[1])
+    elif handoff or third_group:
         from handoff_metrics import ORDER, THIRD_ORDER
         feeds = THIRD_ORDER if third_group else ORDER
         manifest.update(experiment="third-group" if third_group else "dma-handoff",
@@ -101,9 +110,10 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--dma-handoff", action="store_true", help="compare early DMA start with contiguous windows")
     modes.add_argument("--third-group", action="store_true", help="publish a third block immediately after DMA start")
+    modes.add_argument("--irq-refill", action="store_true", help="trace feed 10 and compare 8/11/11/8")
     args = parser.parse_args()
     output = args.output.resolve()
     digest = build(output, args.sdk.resolve(), args.ref, args.toolchain.resolve() if args.toolchain else None,
-                   args.dma_handoff, args.third_group)
+                   args.dma_handoff, args.third_group, args.irq_refill)
     subprocess.run([sys.executable, output / "package/board.py", "--sha256", digest], cwd=ROOT, check=True)
     print("Manifest SHA-256", digest)

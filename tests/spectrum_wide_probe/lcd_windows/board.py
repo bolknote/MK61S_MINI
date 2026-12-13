@@ -43,6 +43,9 @@ def comparison(m):
     if m["experiment"] == "third-group":
         from handoff_metrics import THIRD_ORDER, measure as handoff_measure, qualifies_for_long as handoff_gate
         return THIRD_ORDER, handoff_measure, partial(handoff_gate, order=THIRD_ORDER)
+    if m["experiment"] == "irq-refill":
+        from handoff_metrics import IRQ_ORDER, measure as handoff_measure, qualifies_for_long as handoff_gate
+        return IRQ_ORDER, handoff_measure, partial(handoff_gate, order=IRQ_ORDER)
     raise ValueError("unrecognized Wide experiment")
 
 
@@ -54,8 +57,14 @@ def verify_package(digest):
     expected = {"WDWN1201/" + n for n in NAMES} | {"SHORT.SZX", "LONG.SZX", "board.py", "diagnostic.patch"}
     if "experiment" in m:
         expected.update(("handoff.patch", "handoff_metrics.py"))
-    if m.get("experiment") == "third-group":
+    if m.get("experiment") in ("third-group", "irq-refill"):
         expected.add("third_group.patch")
+    if m.get("experiment") == "irq-refill":
+        expected.update(("irq_refill.patch", "wide_dma_trace.hpp", "irq_metrics.py"))
+        if m.get("diagnostic_feeds") != [10, 10]:
+            raise ValueError("unexpected reproduction sequence")
+    elif "diagnostic_feeds" in m:
+        raise ValueError("unexpected diagnostic sequence")
     if set(m["sha256"]) != expected:
         raise ValueError("wrong file list")
     for name in sorted(expected):
@@ -100,13 +109,14 @@ def wait_until(port, deadline):
             raise ValueError("guest paused during measurement")
 
 
-def packet(port):
+def packet(port, trace_bytes=0):
+    size = PACKET_BYTES + trace_bytes
     port.data.clear()
     port.send(b"\x07")
     data = port.wait(lambda b: b"WSP_BUSY" in b or
-                     (b"WSP4" in b and len(b) >= b.index(b"WSP4") + PACKET_BYTES), 3)
+                     (b"WSP4" in b and len(b) >= b.index(b"WSP4") + size), 3)
     i = data.find(b"WSP4")
-    return data[i:i + PACKET_BYTES] if i >= 0 else None
+    return data[i:i + size] if i >= 0 else None
 
 
 def back_to_calculator(port, m):
@@ -128,7 +138,11 @@ def run_one(port, m, feed, frames, name, out):
     status = port.status()
     identity(status, m, idle=True)
     base = baseline(status)
-    if m.get("experiment") == "third-group":
+    irq = m.get("experiment") == "irq-refill"
+    if irq:
+        import irq_metrics
+    trace_bytes = irq_metrics.TRACE_BYTES if irq else 0
+    if irq or m.get("experiment") == "third-group":
         base["LCD_CHAIN_STALLS"] = int(re.search(r"\bLCD_CHAIN_STALLS=(\d+)\b", status)[1])
     for i in range(13):
         base[f"LCD_SPLIT{i}"] = int(re.search(rf"\bLCD_SPLIT{i}=(\d+)\b", status)[1])
@@ -150,26 +164,36 @@ def run_one(port, m, feed, frames, name, out):
     duration = frames * .02048
     tolerance = max(1.0, duration * .02)
     wait_until(port, start + duration - tolerance)
-    if packet(port) is not None:
+    if packet(port, trace_bytes) is not None:
         raise ValueError("final marker arrived ahead of the guest timing window")
     wait_until(port, start + duration)
-    record = packet(port)
+    record = packet(port, trace_bytes)
     while record is None and time.monotonic() < start + duration + tolerance:
         time.sleep(.08)
-        record = packet(port)
+        record = packet(port, trace_bytes)
     elapsed = time.monotonic() - start
     if record is None or elapsed > duration + tolerance:
         raise ValueError("missing final marker within the guest timing window")
+    record, trace = record[:PACKET_BYTES], record[PACKET_BYTES:]
     (out / (name + "-packet.bin")).write_bytes(record)
+    if irq:
+        (out / (name + "-irq.bin")).write_bytes(trace)
     _, measure_run, _ = comparison(m)
+    stats = dict(feed=feed, guest_frames=frames)
     try:
-        stats = measure_run(record, base, build=int(m["build"], 16), feed=feed, frames=frames)
+        if irq:
+            stats.update(irq_metrics.inspect(trace, record, base, feed))
+            if feed == 10:
+                # Only the two unscored reproduction runs may have stops.
+                measure_run = partial(measure_run, diagnose_stalls=True)
+                stats["diagnostic"] = True
+        stats.update(measure_run(record, base, build=int(m["build"], 16), feed=feed, frames=frames))
     except ValueError as exc:
         # Keep the second pair in the same SD session on a rejected short
         # measurement. A transport or timing failure still stops the series.
-        if m.get("experiment") != "third-group" or frames != 600:
+        if (not irq and m.get("experiment") != "third-group") or frames != 600:
             raise
-        stats = dict(feed=feed, guest_frames=frames, rejection=str(exc))
+        stats["rejection"] = str(exc)
     stats["final_marker_s"] = elapsed
     (out / (name + ".json")).write_text(json.dumps(stats, indent=2) + "\n")
     back_to_calculator(port, m)
@@ -214,8 +238,10 @@ def run(m, port_name, out, seconds, allow_long):
             for name in NAMES:
                 upload(FOLDER + "/" + name, HERE / "WDWN1201" / name)
             upload(SNAP, HERE / "SHORT.SZX")
+            probes = [run_one(port, m, feed, 600, f"probe-{n}", out)
+                      for n, feed in enumerate(m.get("diagnostic_feeds", ()), 1)]
             short = [run_one(port, m, feed, 600, f"short-{n}", out) for n, feed in enumerate(order, 1)]
-            eligible = all("rejection" not in stats for stats in short) and qualifies(short)
+            eligible = all("rejection" not in stats for stats in probes + short) and qualifies(short)
             (out / "gate.json").write_text(json.dumps(dict(eligible=eligible, long_allowed=allow_long)) + "\n")
             if not (eligible and allow_long):
                 return

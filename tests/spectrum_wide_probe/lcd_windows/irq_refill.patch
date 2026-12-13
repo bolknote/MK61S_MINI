@@ -1,0 +1,183 @@
+--- a/ports/picocalc/dma_support.cpp
++++ b/ports/picocalc/dma_support.cpp
+@@ -20,4 +20,8 @@
+ #include "pico/stdlib.h"
+ #include <atomic>
++#include "wide_dma_trace.hpp"
++namespace picocalc::wide_dma {
++State state __attribute__((section(".scratch_y.wide_dma_state"))){};
++}
+ namespace picocalc::dma_support {
+ namespace {
+@@ -27,5 +31,16 @@
+ int crc_channel[2]{-1,-1};
+ void irq0() { const u32 bits=dma_hw->ints0 & masks[0].load();dma_hw->ints0=bits;__sev(); }
+-void irq1() { const u32 bits=dma_hw->ints1 & masks[1].load();dma_hw->ints1=bits;__sev(); }
++__attribute__((section(".scratch_y.wide_dma_irq")))
++void irq1() {
++    const u32 bits=dma_hw->ints1 & masks[1].load();
++    dma_hw->ints1=bits;
++    auto& s=wide_dma::state;
++    if(bits & s.mask.load(std::memory_order_acquire)) {
++        const auto cursor=dma_hw->ch[s.control].read_addr;
++        const unsigned loaded=(cursor-reinterpret_cast<uintptr_t>(s.segments))/sizeof(lcd::Segment);
++        s.interrupt(bits,loaded,[]{ return time_us_32(); },wide_dma::worker_mark);
++    }
++    __sev();
++}
+ }
+ void enable_irq(unsigned channel) {
+--- a/ports/picocalc/hardware.cpp
++++ b/ports/picocalc/hardware.cpp
+@@ -1,2 +1,3 @@
++#include "wide_dma_trace.hpp"
+ #include <new>
+ #include "hardware.hpp"
+@@ -351,4 +352,5 @@
+ void Panel::select_wide_feed(unsigned mode) {
+     io_worker::drain();
++    wide_dma::state.reset();
+     gaps.longer_window.store(0,std::memory_order_relaxed);
+     wide_feed_=mode;gaps.last_bottom=0;gaps.closed_at=0;gaps.prev_valid=false;
+@@ -659,4 +661,5 @@
+ }
+ void Panel::abort_dma() {
++    wide_dma::state.disarm();
+     // Stop the control channel first: an in-flight chain must not restart a
+     // data channel after its abort. Disable both before draining transactions.
+@@ -737,4 +740,7 @@
+     stream_.reset(rect);
+     const unsigned free_slot=publish_prefilled(prefilled_blocks_);
++    wide_dma::state.arm(dma_tx_,dma_control_,stream_,free_slot,f.pixels,
++        index4_pairs_.packed_words(),f.height,chain_buffer(0),chain_buffer(1),chain_buffer(2),
++        wide_feed_==11);
+     prestart_us_=start_chain_dma(f.width*f.height,true);
+     gaps.prestart_setup_us=prestart_us_-setup;
+@@ -806,4 +812,8 @@
+     while(prepared<2 && prepared<stream_.count) descriptor(prepared++);
+     const unsigned total=rect.width*rect.height;
++    if(!prestarted && full_indexed_strip)
++        wide_dma::state.arm(dma_tx_,dma_control_,stream_,slot,frame->pixels,
++            index4_pairs_.packed_words(),frame->height,chain_buffer(0),chain_buffer(1),chain_buffer(2),
++            wide_feed_==11 && whole_strip);
+     const u32 dma_started=prestarted?prestart_us_:start_chain_dma(total,full_indexed_strip);
+     const u32 setup_us=prestarted?gaps.prestart_setup_us:dma_started-setup_started;
+@@ -822,4 +832,5 @@
+             // A null trigger has stopped this descriptor. Rewind only after
+             // the previous SPI/RX data is drained, so no strip is duplicated.
++            if(full_indexed_strip) wide_dma::state.restart(next,time_us_32());
+             dma_channel_set_read_addr((unsigned)dma_control_,stream_.segments+next,true);
+             ++pauses;
+@@ -827,4 +838,15 @@
+         }
+     };
++    if(wide_feed_==11 && whole_strip) {
++        // This is the only writer during an IRQ-fed strip. On a missed
++        // deadline it relinquishes the ring to the normal resume path.
++        auto& irq=wide_dma::state;
++        while(irq.producing.load(std::memory_order_acquire)) {
++            if(time_us_64()>=limit) { abort_dma();return false; }
++            io_worker::wait_for_progress();
++        }
++        prepared=irq.published;
++        slot=irq.slot;
++    }
+     while(prepared<stream_.count) {
+         // A slot is reusable once DMA has loaded the descriptor that follows
+@@ -864,4 +886,5 @@
+     }
+     while(spi_is_busy(spi1)) tight_loop_contents();
++    wide_dma::state.disarm();
+     if(full_indexed_strip) {
+         const u32 finished=time_us_32(),dma_us=finished-dma_started;
+@@ -896,5 +919,6 @@
+                 phase_add(TWO_PREFILLS,wide_feed_>=9?prestarted:saved_blocks==2);
+                 if(prestarted) {
+-                    const u32 proof=saved_blocks==3?6u:2u;
++                    const u32 proof=wide_feed_==11 && wide_dma::state.published==stream_.count?
++                        14u:saved_blocks==3?6u:2u;
+                     gaps.longer_window.store(gaps.longer_window.load(std::memory_order_relaxed)|proof,
+                                              std::memory_order_relaxed);
+--- a/ports/picocalc/io_worker.cpp
++++ b/ports/picocalc/io_worker.cpp
+@@ -1,2 +1,3 @@
++#include "wide_dma_trace.hpp"
+ #include "io_worker.hpp"
+ #include "io_queue.hpp"
+@@ -463,2 +464,8 @@
+ void note_audio_deadline(){deadline_trace.audio_fault(time_us_32());}
+ }
++
++namespace picocalc::wide_dma {
++uint32_t worker_mark() {
++    return io_worker::deadline_trace.mark.load(std::memory_order_acquire);
++}
++}
+--- a/ports/picocalc/lcd_index4_pairs.hpp
++++ b/ports/picocalc/lcd_index4_pairs.hpp
+@@ -15,4 +15,6 @@
+         return (format & ~MK61_COLOR_PRESERVE_OUTSIDE) == MK61_COLOR_INDEX4;
+     }
++
++    const uint32_t* packed_words() const { return words_; }
+
+     void refresh(const uint16_t* colors) {
+--- a/ports/picocalc/m3_audio.cpp
++++ b/ports/picocalc/m3_audio.cpp
+@@ -1,2 +1,3 @@
++#include "wide_dma_trace.hpp"
+ #include "m3_audio.hpp"
+ #include "m3_tx.hpp"
+@@ -263,4 +264,5 @@
+     const uint32_t idle_gap=c->service_end?begin-c->service_end:0;
+     if(idle_gap>c->trace_gap)c->trace_gap=idle_gap;
++    wide_dma::state.audio.store(wide_dma::RECEIVE,std::memory_order_relaxed);
+     pump(*c);
+     const uint32_t now=time_us_32();
+@@ -275,12 +277,16 @@
+     // Packet preparation can take hundreds of microseconds; doing it with
+     // only part of a request in the FIFO starves UART TX and delays M3 INIT.
++    wide_dma::state.audio.store(wide_dma::SEND,std::memory_order_relaxed);
+     tx(*c);
+     const uint32_t sent=time_us_32();
+     if(c->streaming && !c->control.load(std::memory_order_relaxed) &&
+        (!c->engine.wire.pending || c->transmitter.queued())) {
++        wide_dma::state.audio.store(wide_dma::ENGINE,std::memory_order_relaxed);
+         c->engine.step(now);
+     }
+     const uint32_t stepped=time_us_32();
++    wide_dma::state.audio.store(wide_dma::FLUSH,std::memory_order_relaxed);
+     tx(*c);
++    wide_dma::state.audio.store(wide_dma::NONE,std::memory_order_relaxed);
+     c->service_end=time_us_32();
+     const uint32_t trace_pump=now-begin,trace_step=stepped-sent,trace_tx=(sent-now)+(c->service_end-stepped);
+--- a/ports/picocalc/main.cpp
++++ b/ports/picocalc/main.cpp
+@@ -1,2 +1,3 @@
++#include "wide_dma_trace.hpp"
+ #include "calculator.hpp"
+ #include "hardware.hpp"
+@@ -218,4 +219,11 @@
+     const auto* bytes=reinterpret_cast<const u8*>(&result);
+     stdio_put_string(reinterpret_cast<const char*>(bytes),sizeof(result),false,false);
++    // The final screen is idle. No logging or USB from the DMA IRQ.
++    auto& irq=picocalc::wide_dma::state.report;
++    const auto* data=reinterpret_cast<const u8*>(&irq);
++    u32 hash=2166136261u;
++    for(unsigned i=0;i<sizeof(irq)-sizeof(irq.checksum);++i) hash=(hash^data[i])*16777619u;
++    irq.checksum=hash;
++    stdio_put_string(reinterpret_cast<const char*>(data),sizeof(irq),false,false);
+ }
+ __attribute__((noinline,section(".input_diagnostics")))
+@@ -684,8 +692,9 @@
+             if(id==CMD_DISPLAY) {
+                 const bool third_group=std::strcmp(args,"wide-feed10")==0;
+-                if(third_group || (std::strlen(args)==10 && !std::memcmp(args,"wide-feed",9) && args[9]>='7' && args[9]<='9')) {
++                const bool irq_refill=std::strcmp(args,"wide-feed11")==0;
++                if(irq_refill || third_group || (std::strlen(args)==10 && !std::memcmp(args,"wide-feed",9) && args[9]>='7' && args[9]<='9')) {
+                     if(services.active() || m61_text::active() || picocalc::files::usb_active() ||
+                        remote_screen.attached() || !calculator.idle() || core_61::is_RUN()) return false;
+-                    const unsigned mode=third_group?10u:args[9]-'0';
++                    const unsigned mode=irq_refill?11u:third_group?10u:args[9]-'0';
+                     panel.select_wide_feed(mode);
+                     std::printf("LCD_WIDE_FEED=%u\n",mode);

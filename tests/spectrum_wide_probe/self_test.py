@@ -16,7 +16,7 @@ from fixtures import FRAMES, ORDER, dense_snapshot, paging_table, snapshot
 from report import RECORD, V1_FIELDS, V1_RECORD, decode_trace, summarize
 from resident import BANKS, COUNTERS, ERROR_COUNTERS, GRAM, MARKER, WORDS, checksum, verify_capture
 from window_metrics import measure, qualifies_for_long
-from lcd_windows import handoff_metrics
+from lcd_windows import handoff_metrics, irq_metrics
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -144,6 +144,53 @@ def test_window_metrics(packet):
     must_fail(lambda: handoff(10, 7))
     must_fail(lambda: handoff(8, 1))
 
+    base["LCD_CHAIN_STALLS"] = 0
+    refill = handoff(11, 15)
+    must_fail(lambda: handoff(11, 7))
+    assert handoff(11, 15, frames=30000, blocks=120000)["guest_frames"] == 30000
+    def trace(feed, rendered=0):
+        blob = bytearray(irq_metrics.TRACE_BYTES)
+        struct.pack_into("<4s3I", blob, 0, b"WDQ1", 15000, rendered, 51 if rendered else 0)
+        struct.pack_into("<I", blob, len(blob)-4, checksum(blob[:-4]))
+        return irq_metrics.inspect(blob, packet, base, feed)
+
+    must_fail(trace, 11)
+    must_fail(trace, 8, 1)
+    trial = dict(refill, **trace(11, 12500))
+    trial.update(interstrip_us=control["interstrip_us"] - 30,
+                 strip_equivalent_fps=control["strip_equivalent_fps"] + 0.1)
+    control.update(trace(8))
+    paired = [control, trial, trial, control]
+    gate = handoff_metrics.qualifies_for_long
+    assert gate(paired, handoff_metrics.IRQ_ORDER)
+    for i in range(4):
+        for key in ("dma_restarts", "irq_nulls", "early_stalls", "irq_verified", "irq_rendered"):
+            failed = paired.copy()
+            failed[i] = dict(failed[i], **{key: not failed[i][key]})
+            assert not gate(failed, handoff_metrics.IRQ_ORDER)
+
+
+def test_irq_trace(packet):
+    base = {"LCD_CHAIN_STALLS": 0xffffffff, "LCD_WIDE_EARLY_STALLS": 0xffffffff}
+    blob = bytearray(irq_metrics.TRACE_BYTES)
+    struct.pack_into("<4s6I", blob, 0, b"WDQ1", 15000, 0, 0, 1, 1, 0)
+    struct.pack_into("<I", blob, 28 + 6*4, 1)
+    struct.pack_into("<6I", blob, 92, 0xfffffff0, 6, 250, 3, 3, 400)
+    def parse(data):
+        struct.pack_into("<I", data, len(data)-4, checksum(data[:-4]))
+        return irq_metrics.inspect(data, packet, base, 10)
+    result = parse(blob)
+    assert result["stop_sites"] == {"m3": 1}
+    assert result["stop_events"] == [dict(at_us=0xfffffff0, site="m3", scope_us=250,
+                                           audio="engine", group=4, restart_us=400)]
+    for offset in (0, 16, 20, 24, 28, 96, 104, 108):
+        damaged = bytearray(blob)
+        damaged[offset] ^= 0x80
+        must_fail(parse, damaged)
+    must_fail(irq_metrics.inspect, blob[:-1], packet, base, 10)
+    blob[-1] ^= 1
+    must_fail(irq_metrics.inspect, blob, packet, base, 10)
+
 
 def test_capture_slot(output, packet, trace):
     output.mkdir()
@@ -260,6 +307,7 @@ if __name__ == "__main__":
         assert fixture_digest(dense_snapshot(frames)) == expected
     packet = test_packet()
     test_window_metrics(packet)
+    test_irq_trace(packet)
     for compare in (False, True):
         with tempfile.TemporaryDirectory(prefix="spectrum-wide-") as tmp:
             exercise(Path(tmp), packet, compare)

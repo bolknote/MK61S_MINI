@@ -37,7 +37,9 @@ def checksum(data):
     return value
 
 
-def verify_capture(packet, base, *, build=0x445C5E9F, feed=7, frames=FRAMES):
+def verify_capture(packet, base, *, build=0x445C5E9F, feed=7, frames=FRAMES, diagnose_stalls=False):
+    if diagnose_stalls and (feed, frames) != (10, 600):
+        raise ValueError("only a short feed 10 reproduction may contain stops")
     if len(packet) != PACKET_BYTES or packet[:4] != b"WSP4" or checksum(packet[:-4]) != struct.unpack_from("<I", packet, 372)[0]:
         raise ValueError("incomplete or corrupt WSP4 packet")
     p = dict(zip(WORDS, struct.unpack_from("<39I", packet), strict=True))
@@ -56,7 +58,8 @@ def verify_capture(packet, base, *, build=0x445C5E9F, feed=7, frames=FRAMES):
         raise ValueError("M3 audio path, deadline or continuity failed")
     d = {k: (p[k] - base[name]) & 0xffffffff for k, name in COUNTERS.items()}
     if (not 0 < d["queued"] <= d["strips"] <= (frames + 2) * 10 or not 0 < d["prefilled"] <= d["strips"] or
-            not d["chain_bytes"] or d["chain_bytes"] != d["mode3_bytes"] or d["early_stalls"] or
+            not d["chain_bytes"] or d["chain_bytes"] != d["mode3_bytes"] or
+            (d["early_stalls"] and not diagnose_stalls) or
             not d["strip_gaps"] or not d["frame_gaps"] or d["frame_us"] < d["close_us"]):
         raise ValueError("missing Wide DMA, queue or timing evidence")
     return {"strips": d["strips"], "strip_gaps": d["strip_gaps"],
