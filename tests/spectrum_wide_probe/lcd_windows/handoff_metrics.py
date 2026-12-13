@@ -1,14 +1,15 @@
 """Verify the WSP4 evidence for DMA starting before the worker takes its next strip."""
 import struct
 
-from resident import verify_capture
+from resident import WORDS, verify_capture
 from window_metrics import PHASES
 
 ORDER = (8, 9, 9, 8)
+THIRD_ORDER = (8, 10, 10, 8)
 
 
 def measure(packet, base, *, build, feed, frames):
-    if feed not in ORDER or frames not in (600, 30000):
+    if feed not in (8, 9, 10) or frames not in (600, 30000):
         raise ValueError("unexpected Wide DMA comparison")
     result = verify_capture(packet, base, build=build, feed=feed, frames=frames)
     counters = struct.unpack_from("<13I", packet, 39 * 4)
@@ -22,16 +23,28 @@ def measure(packet, base, *, build, feed, frames):
         raise ValueError("missing CRC, prefill or GRAM window evidence")
     # Bit 0 proves that a window spanned three jobs. Bit 1 is set only when
     # transfer_chain adopted the very same DMA already running on its behalf.
-    if packet[371] != (3 if feed == 9 else 1) or (feed == 9 and prepared_or_adopted > continued):
+    # Bit 2 proves the successor actually took over three published groups.
+    if packet[371] != {8: 1, 9: 3, 10: 7}[feed] or (feed >= 9 and prepared_or_adopted > continued):
         raise ValueError("unexpected early DMA adoption or contiguous window evidence")
+    if feed == 10 or "LCD_CHAIN_STALLS" in base:
+        # A fourth-group stop misses the old two-group cutoff. Check the
+        # full per-run delta, including the terminal block, with wraparound.
+        if "LCD_CHAIN_STALLS" not in base:
+            raise ValueError("missing baseline for DMA restarts")
+        stalls = struct.unpack_from("<I", packet, WORDS.index("stalls") * 4)[0]
+        result["dma_restarts"] = (stalls - base["LCD_CHAIN_STALLS"]) & 0xffffffff
+        if result["dma_restarts"]:
+            raise ValueError("Wide DMA chain restarted")
     result.update(feed=feed, guest_frames=frames, transitions=transitions, continued=continued,
-                  dma_adoptions=prepared_or_adopted if feed == 9 else 0,
+                  dma_adoptions=prepared_or_adopted if feed >= 9 else 0,
                   phases={k: v / transitions for k, v in zip(PHASES, split[1:7], strict=True)})
     return result
 
 
-def qualifies_for_long(runs):
-    if tuple(r["feed"] for r in runs) != ORDER or any(r["guest_frames"] != 600 for r in runs):
+def qualifies_for_long(runs, order=ORDER):
+    if tuple(r["feed"] for r in runs) != order or any(r["guest_frames"] != 600 for r in runs):
+        return False
+    if order == THIRD_ORDER and any(r.get("dma_restarts") != 0 for r in runs):
         return False
     first, trial1, trial2, last = runs
     return all(r["dma_adoptions"] > 0 and

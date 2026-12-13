@@ -1,6 +1,7 @@
 """Verify the Wide package offline, or measure it on the already-installed resident."""
 import argparse
 from contextlib import closing
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -39,6 +40,9 @@ def comparison(m):
     if m["experiment"] == "dma-handoff":
         import handoff_metrics
         return handoff_metrics.ORDER, handoff_metrics.measure, handoff_metrics.qualifies_for_long
+    if m["experiment"] == "third-group":
+        from handoff_metrics import THIRD_ORDER, measure as handoff_measure, qualifies_for_long as handoff_gate
+        return THIRD_ORDER, handoff_measure, partial(handoff_gate, order=THIRD_ORDER)
     raise ValueError("unrecognized Wide experiment")
 
 
@@ -50,6 +54,8 @@ def verify_package(digest):
     expected = {"WDWN1201/" + n for n in NAMES} | {"SHORT.SZX", "LONG.SZX", "board.py", "diagnostic.patch"}
     if "experiment" in m:
         expected.update(("handoff.patch", "handoff_metrics.py"))
+    if m.get("experiment") == "third-group":
+        expected.add("third_group.patch")
     if set(m["sha256"]) != expected:
         raise ValueError("wrong file list")
     for name in sorted(expected):
@@ -122,6 +128,8 @@ def run_one(port, m, feed, frames, name, out):
     status = port.status()
     identity(status, m, idle=True)
     base = baseline(status)
+    if m.get("experiment") == "third-group":
+        base["LCD_CHAIN_STALLS"] = int(re.search(r"\bLCD_CHAIN_STALLS=(\d+)\b", status)[1])
     for i in range(13):
         base[f"LCD_SPLIT{i}"] = int(re.search(rf"\bLCD_SPLIT{i}=(\d+)\b", status)[1])
     (out / (name + "-base.json")).write_text(json.dumps(base) + "\n")
@@ -154,7 +162,14 @@ def run_one(port, m, feed, frames, name, out):
         raise ValueError("missing final marker within the guest timing window")
     (out / (name + "-packet.bin")).write_bytes(record)
     _, measure_run, _ = comparison(m)
-    stats = measure_run(record, base, build=int(m["build"], 16), feed=feed, frames=frames)
+    try:
+        stats = measure_run(record, base, build=int(m["build"], 16), feed=feed, frames=frames)
+    except ValueError as exc:
+        # Keep the second pair in the same SD session on a rejected short
+        # measurement. A transport or timing failure still stops the series.
+        if m.get("experiment") != "third-group" or frames != 600:
+            raise
+        stats = dict(feed=feed, guest_frames=frames, rejection=str(exc))
     stats["final_marker_s"] = elapsed
     (out / (name + ".json")).write_text(json.dumps(stats, indent=2) + "\n")
     back_to_calculator(port, m)
@@ -183,7 +198,10 @@ def run(m, port_name, out, seconds, allow_long):
             if b"WDWN1201/" in entries(p, "/Programs"):
                 raise ValueError("temporary directory still exists")
             p.send(b"\x1e")
-            identity(p.status(), m, idle=True)
+            final = p.status()
+            identity(final, m, idle=True)
+            if f"LCD_WIDE_FEED={order[0]}" not in final.split():
+                raise ValueError("Wide selector was not restored")
             (out / "released.json").write_text(json.dumps(dict(cleanup=True, feed=order[0], build=m["build"])) + "\n")
 
         def upload(path, source):
@@ -197,7 +215,7 @@ def run(m, port_name, out, seconds, allow_long):
                 upload(FOLDER + "/" + name, HERE / "WDWN1201" / name)
             upload(SNAP, HERE / "SHORT.SZX")
             short = [run_one(port, m, feed, 600, f"short-{n}", out) for n, feed in enumerate(order, 1)]
-            eligible = qualifies(short)
+            eligible = all("rejection" not in stats for stats in short) and qualifies(short)
             (out / "gate.json").write_text(json.dumps(dict(eligible=eligible, long_allowed=allow_long)) + "\n")
             if not (eligible and allow_long):
                 return
@@ -205,6 +223,7 @@ def run(m, port_name, out, seconds, allow_long):
                 raise TimeoutError("remaining window cannot fit 30,000 frames and cleanup")
             port.command(f'rm "{SNAP}"')
             upload(SNAP, HERE / "LONG.SZX")
+            print("Short comparison PASS. Starting 30,000 guest frames.", flush=True)
             run_one(port, m, order[1], 30000, "long", out)
         finally:
             if owned:

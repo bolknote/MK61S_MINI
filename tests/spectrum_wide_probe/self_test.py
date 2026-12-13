@@ -123,6 +123,27 @@ def test_window_metrics(packet):
                    dict(strip_equivalent_fps=control["strip_equivalent_fps"])):
         assert not handoff_metrics.qualifies_for_long([control, fast, dict(fast, **change), control])
 
+    must_fail(lambda: handoff(10, 7))
+    base["LCD_CHAIN_STALLS"] = 0
+    triple = handoff(10, 7)
+    assert triple["dma_adoptions"] == split[9] and triple["dma_restarts"] == 0
+    assert handoff(10, 7, frames=30000, blocks=120000)["guest_frames"] == 30000
+    must_fail(lambda: handoff(10, 3))
+    control = handoff(8, 1)
+    triple.update(interstrip_us=control["interstrip_us"] - 30,
+                  strip_equivalent_fps=control["strip_equivalent_fps"] + 0.1)
+    paired = [control, triple, triple, control]
+    assert handoff_metrics.qualifies_for_long(paired, handoff_metrics.THIRD_ORDER)
+    for i in range(4):
+        failed = paired.copy()
+        failed[i] = dict(failed[i], dma_restarts=1)
+        assert not handoff_metrics.qualifies_for_long(failed, handoff_metrics.THIRD_ORDER)
+    # One late restart, even if the early counter is still zero, must reject
+    # both a candidate and a control. This case also exercises counter wrap.
+    base["LCD_CHAIN_STALLS"] = 0xffffffff
+    must_fail(lambda: handoff(10, 7))
+    must_fail(lambda: handoff(8, 1))
+
 
 def test_capture_slot(output, packet, trace):
     output.mkdir()

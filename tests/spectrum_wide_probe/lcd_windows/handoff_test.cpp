@@ -34,6 +34,7 @@ struct Mock {
     const u16* pixels=nullptr;
     unsigned starts=0, resumes=0, aborts=0, configures=0, services=0, windows=0;
     bool selected=false;
+    bool drain_before_trigger=false;
     u64 usec=0;
     std::vector<u16> wire;
     void fetch() {
@@ -83,7 +84,14 @@ bool dma_channel_is_busy(unsigned id) { return registers.ch[id].transfer_count!=
 bool spi_is_busy(Spi*) { return false; }
 bool spi_is_readable(Spi*) { return false; }
 Spi* spi_get_hw(Spi* ptr) { return ptr; }
-void __dmb() { std::atomic_signal_fence(std::memory_order_seq_cst); }
+void __dmb() {
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    if(mock.drain_before_trigger && mock.starts) {
+        // The channel sees the third count before its trigger address.
+        mock.drain_before_trigger=false;
+        mock.progress(2*lcd::STRIP_ROWS*Screen::WIDTH);
+    }
+}
 u64 time_us_64() { return ++mock.usec; }
 u32 time_us_32() { return static_cast<u32>(time_us_64()); }
 void tight_loop_contents() { assert(false); }
@@ -130,7 +138,7 @@ bool Panel::finish_scanline(bool) { assert(false); return false; }
 bool Panel::transfer_fill(u16,unsigned,unsigned) { assert(false); return false; }
 #include "chain.inc"
 
-static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispatch,bool wrap) {
+static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispatch,bool wrap,bool race=false) {
     registers={}; mock={}; mock.usec=wrap?0xfffffff0u:1000u;
     Panel panel;
     panel.dma_tx_=tx; panel.dma_rx_=rx; panel.dma_control_=ctrl;
@@ -161,24 +169,27 @@ static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispa
     gaps.prev_valid=true; gaps.last_bottom=next.y; gaps.last_finished=time_us_32();
     gaps.prev_post=0; gaps.prev_return=time_us_32(); gaps.longer_window=0;
     for(auto& sum:gaps.sum) sum=0;
-    if(mode==9) panel.start_queued_chain();
-    assert(mock.starts==(mode==9));
+    mock.drain_before_trigger=race;
+    if(mode>=9) panel.start_queued_chain();
+    assert(mock.starts==(mode>=9));
     mock.progress(dispatch);
-    assert(mock.wire.size()==(mode==9?std::min(dispatch,2*lcd::STRIP_ROWS*Screen::WIDTH):0));
+    const unsigned rows=mode==10?9:mode==9?6:0;
+    const unsigned prefix=std::min(rows,height)*Screen::WIDTH;
+    assert(mock.wire.size()==(race?1920u:std::min(dispatch,prefix)));
     mock.usec+=dispatch; gaps.job_start=time_us_32(); gaps.window_start=time_us_32();
     following=nullptr;
     u32 pauses=0;
     assert(panel.transfer_chain({0,next.y,next.width,next.height},pauses,&next));
     assert(mock.starts==1 && mock.configures==(mode==8) && !mock.aborts);
-    assert(pauses==unsigned(mode==9 && dispatch>=2*lcd::STRIP_ROWS*Screen::WIDTH));
-    assert(mock.resumes==pauses && mock.services>0);
+    assert(pauses==unsigned(race || (mode>=9 && height>rows && dispatch>=prefix)));
+    assert(mock.resumes==pauses && panel.wide_early_stalls_==pauses && panel.color_chain_pauses_==pauses);
     assert(mock.wire.size()==unsigned(next.width)*height);
     for(unsigned i=0;i<mock.wire.size();++i) {
         const unsigned nibble=(i&1)?pixels[i/2]&15:pixels[i/2]>>4;
         assert(mock.wire[i]==next.palette[nibble]);
     }
     assert(gaps.sum[TRANSITIONS]==1 && gaps.sum[TWO_PREFILLS]==1);
-    assert((gaps.longer_window.load()&2)==(mode==9?2u:0u));
+    assert(gaps.longer_window.load()==(mode==10?6u:mode==9?2u:0u));
     u32 total=0;
     for(unsigned i=CRC_AFTER;i<=BEFORE_WINDOW;++i) total+=gaps.sum[i];
     assert(total==gaps.sum[TOTAL]);
@@ -218,26 +229,33 @@ static void queued(unsigned mode,bool change_palette,bool delayed) {
         panel.transfer_queued_color(i%2);
         assert(!panel.failed_ && panel.frames_==i+1 && panel.color_history_.frames==i+1);
         assert(panel.frame_crc_==checksum[i] && panel.color_history_.crc[i]==checksum[i]);
-        const bool armed=mode==9 && i<9 && !(change_palette && i==3);
+        const bool armed=mode>=9 && i<9 && !(change_palette && i==3);
         assert(panel.chain_prestarted_==armed);
         auto count=mock.wire.size();
         mock.progress(delayed?2800:120);
-        assert(mock.wire.size()-count==(armed?(delayed?1920u:120u):0u));
+        unsigned sent=delayed?(mode==10?2800u:1920u):120u;
+        assert(mock.wire.size()-count==(armed?sent:0u));
     }
     assert(mock.wire==expected && mock.starts==10 && !mock.aborts);
     assert(mock.windows==(change_palette?2u:1u) && !mock.selected);
     assert(mock.resumes==(delayed && mode==9?(change_palette?8u:9u):0u));
-    assert(gaps.longer_window==(mode==9?3u:1u));
+    assert(gaps.longer_window==(mode==10?7u:mode==9?3u:1u));
 }
 
 }
-int main() {
+int main(int argc,char** argv) {
+    const bool third=argc==2 && !std::strcmp(argv[1],"--third-group");
+    const unsigned last_mode=third?10:9;
     unsigned cases=0;
-    for(unsigned mode:{8u,9u}) for(unsigned rotation=0;rotation<3;++rotation)
-        for(unsigned height:{7u,16u,31u,32u}) for(unsigned dispatch:{0u,1u,959u,960u,961u,1919u,1920u,1921u,8000u})
-            for(bool wrap:{false,true}) {picocalc::check(mode,rotation,height,dispatch,wrap); ++cases;}
-    for(unsigned mode:{8u,9u}) for(bool changed:{false,true}) for(bool delayed:{false,true})
+    for(unsigned mode=8;mode<=last_mode;++mode) for(unsigned rotation=0;rotation<3;++rotation)
+        for(unsigned height:{7u,8u,9u,10u,16u,31u,32u}) {
+            for(unsigned dispatch:{0u,1u,959u,960u,961u,1919u,1920u,1921u,2879u,2880u,2881u,8000u})
+                for(bool wrap:{false,true}) {picocalc::check(mode,rotation,height,dispatch,wrap); ++cases;}
+            if(mode==10) {picocalc::check(mode,rotation,height,0,true,true); ++cases;}
+        }
+    for(unsigned mode=8;mode<=last_mode;++mode) for(bool changed:{false,true}) for(bool delayed:{false,true})
         picocalc::queued(mode,changed,delayed);
-    std::puts("PASS: 8 ten-strip FIFO sequences, RGB565 output, CRC publication and CS/palette boundaries");
+    std::printf("PASS: %u ten-strip FIFO sequences, RGB565 output, CRC publication and CS/palette boundaries\n",
+                4*(last_mode-7));
     std::printf("PASS: %u DMA handoffs, RGB565 pixel order, split timing, late-dispatch recovery and clock wrap\n",cases);
 }

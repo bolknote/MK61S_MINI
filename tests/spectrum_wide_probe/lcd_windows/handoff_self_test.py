@@ -16,13 +16,16 @@ def extract(source, first, after):
     return source[source.index(first):source.index(after)]
 
 
-def run(work, patched):
+def run(work, patched, third_group):
     if patched is None:
         patched = work / "ports/picocalc"
         patched.mkdir(parents=True)
         for name in ("hardware.cpp", "hardware.hpp", "main.cpp"):
             shutil.copyfile(ROOT / "ports/picocalc" / name, patched / name)
-        for name in ("diagnostic.patch", "handoff.patch"):
+        patches = ["diagnostic.patch", "handoff.patch"]
+        if third_group:
+            patches.append("third_group.patch")
+        for name in patches:
             subprocess.run(["patch", "-p1", "-F", "0", "-i", HERE / name], cwd=work, check=True)
     source = (patched / "hardware.cpp").read_text()
     gaps = extract(source, "enum Split :", "constexpr unsigned DC")
@@ -41,12 +44,13 @@ def run(work, patched):
                     "-fsanitize=address,undefined", "-DMK61_PICOCALC_LCD_COLOR_CHAIN=1",
                     "-I" + str(work), "-I" + str(patched), "-I" + str(ROOT / "ports/picocalc"),
                     "-I" + str(ROOT / "code"), HERE / "handoff_test.cpp", "-o", binary], check=True)
-    subprocess.run([binary], check=True)
+    subprocess.run([binary, *(["--third-group"] if third_group else [])], check=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--patched", type=Path, help="already patched ports/picocalc directory from the ARM build")
+    parser.add_argument("--third-group", action="store_true", help="exercise immediate third-block publication")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        run(Path(work), args.patched.resolve() if args.patched else None)
+        run(Path(work), args.patched.resolve() if args.patched else None, args.third_group)

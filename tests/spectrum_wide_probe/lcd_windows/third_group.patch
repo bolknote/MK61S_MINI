@@ -1,0 +1,106 @@
+--- a/ports/picocalc/hardware.cpp
++++ b/ports/picocalc/hardware.cpp
+@@ -720,16 +720,34 @@
+     return dma_started;
+ }
++// A count with a null trigger is safe. DMA must see the address only once
++// the corresponding RGB565 pixels and the count have both been written.
++static inline void publish_segment(lcd::Segment& dest,const lcd::Segment& src) {
++    dest.count=src.count;
++    __dmb();
++    dest.source=src.source;
++    __dmb();
++}
+ void Panel::start_queued_chain() {
+     // The current strip has retired, SPI is still in pixel mode and the
+     // worker FIFO owns the successor. Its first two RGB565 blocks are ready.
+-    // The third descriptor stays a null trigger until the successor takes over.
+     if(!window_continues_ || !prefilled_frame_ || prefilled_blocks_!=2) return;
+     const auto& f=*prefilled_frame_;
++    const lcd::Rect rect{f.x,f.y,f.width,f.height};
+     const u32 setup=time_us_32();
+-    stream_.reset({f.x,f.y,f.width,f.height});
+-    publish_prefilled(prefilled_blocks_);
++    stream_.reset(rect);
++    const unsigned free_slot=publish_prefilled(prefilled_blocks_);
+     prestart_us_=start_chain_dma(f.width*f.height,true);
+     gaps.prestart_setup_us=prestart_us_-setup;
+     chain_prestarted_=true;
++    if(wide_feed_==10) {
++        // The last DMA of the previous strip released this slot. Publish
++        // rows 6..8 while rows 0..5 transmit, before returning to the worker.
++        // Stream::prepare clips the last block of a seven- or eight-row strip.
++        io_worker::FrameDeadlineScope trace(WorkerDeadlineTrace::LCD_PREPARE);
++        const auto third=lcd::Stream::prepare(rect,2,chain_buffer(free_slot),
++            [&](unsigned row,u16* out) { index4_pairs_.line(f,rect,row,out); });
++        publish_segment(stream_.segments[2],third);
++        prefilled_blocks_=3;
++    }
+ }
+ bool Panel::transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_color_frame* frame) {
+@@ -756,6 +774,8 @@
+     const bool use_prefill=whole_strip && prefilled_frame_==frame;
+     const unsigned saved_blocks=use_prefill?prefilled_blocks_:0;
+-    if(prestarted && (!use_prefill || saved_blocks!=2)) {abort_dma();return false;}
+-    unsigned slot=prestarted?(prefilled_buffer_+saved_blocks)%3:use_prefill?publish_prefilled(saved_blocks):0;
++    if(prestarted && (!use_prefill || saved_blocks!=(wide_feed_==10?3u:2u))) {abort_dma();return false;}
++    unsigned slot=0;
++    if(prestarted) slot=(prefilled_buffer_+saved_blocks)%3;
++    else if(use_prefill) slot=publish_prefilled(saved_blocks);
+     prefilled_frame_=nullptr;prefilled_blocks_=0;
+     const auto service=[] { io_worker::service(); };
+@@ -777,8 +797,5 @@
+             });
+         if(++slot==depth) slot=0;
+-        // Count first, trigger address last; a DMA race can only cause a
+-        // harmless null/zero-count stop, subsequently resumed at the wire cursor.
+-        stream_.segments[index].count=next.count;__dmb();
+-        stream_.segments[index].source=next.source;__dmb();
++        publish_segment(stream_.segments[index],next);
+     };
+     // Keep two blocks ready at kickoff. In a wide strip, publish each new
+@@ -805,5 +822,7 @@
+             // A null trigger has stopped this descriptor. Rewind only after
+             // the previous SPI/RX data is drained, so no strip is duplicated.
+-            dma_channel_set_read_addr((unsigned)dma_control_,stream_.segments+next,true);++pauses;early_stalls+=next<=2;
++            dma_channel_set_read_addr((unsigned)dma_control_,stream_.segments+next,true);
++            ++pauses;
++            early_stalls+=next<=(prestarted?saved_blocks:2u);
+         }
+     };
+@@ -875,8 +894,10 @@
+                 phase_add(CRC_WORK,gaps.prev_crc);
+                 phase_add(EARLY_CRC,gaps.prev_early);
+-                // Mode 9 counts actual DMA adoptions instead of prepared pairs.
+-                phase_add(TWO_PREFILLS,wide_feed_==9?prestarted:saved_blocks==2);
+-                if(prestarted) gaps.longer_window.store(gaps.longer_window.load(std::memory_order_relaxed)|2u,
+-                                                       std::memory_order_relaxed);
++                phase_add(TWO_PREFILLS,wide_feed_>=9?prestarted:saved_blocks==2);
++                if(prestarted) {
++                    const u32 proof=saved_blocks==3?6u:2u;
++                    gaps.longer_window.store(gaps.longer_window.load(std::memory_order_relaxed)|proof,
++                                             std::memory_order_relaxed);
++                }
+
+             }
+@@ -1181,5 +1202,5 @@
+     if(gaps.whole) {
+         gaps.prev_return=time_us_32();
+-        if(wide_feed_==9) start_queued_chain();
++        if(wide_feed_>=9) start_queued_chain();
+     }
+ }
+--- a/ports/picocalc/main.cpp
++++ b/ports/picocalc/main.cpp
+@@ -683,8 +683,9 @@
+             }
+             if(id==CMD_DISPLAY) {
+-                if(std::strlen(args)==10 && !std::memcmp(args,"wide-feed",9) && args[9]>='7' && args[9]<='9') {
++                const bool third_group=std::strcmp(args,"wide-feed10")==0;
++                if(third_group || (std::strlen(args)==10 && !std::memcmp(args,"wide-feed",9) && args[9]>='7' && args[9]<='9')) {
+                     if(services.active() || m61_text::active() || picocalc::files::usb_active() ||
+                        remote_screen.attached() || !calculator.idle() || core_61::is_RUN()) return false;
+-                    const unsigned mode=args[9]-'0';
++                    const unsigned mode=third_group?10u:args[9]-'0';
+                     panel.select_wide_feed(mode);
+                     std::printf("LCD_WIDE_FEED=%u\n",mode);
