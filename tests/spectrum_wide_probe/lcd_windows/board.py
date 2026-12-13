@@ -1,6 +1,6 @@
 """Verify the Wide package offline, or measure it on the already-installed resident."""
 import argparse
-from contextlib import closing
+from contextlib import ExitStack, closing
 from functools import partial
 import hashlib
 import json
@@ -119,21 +119,45 @@ def packet(port, trace_bytes=0):
     return data[i:i + size] if i >= 0 else None
 
 
-def back_to_calculator(port, m):
-    status = port.status()
-    identity(status, m)
-    words = set(status.split())
-    if "RUNTIME=APP" in words and f"PATH=[{APP}]" in words:
+def back_to_calculator(port, m, *, verified=False):
+    # A fresh, verified WSP4 is emitted only by this APP at the final marker.
+    # Send F10 before requesting the much longer native status while audio
+    # is live. An unverified packet or reconnected CDC needs an ownership check.
+    if not verified:
+        status = port.status()
+        identity(status, m)
+        words = set(status.split())
+        verified = "RUNTIME=APP" in words and f"PATH=[{APP}]" in words
+        if not verified and "RUNTIME=NONE" not in words:
+            raise ValueError("another APP owns the foreground")
+    if verified:
         port.send(b"\x1e\x90")
         time.sleep(.45)
-    elif "RUNTIME=NONE" not in words:
-        raise ValueError("another APP owns the foreground")
     hil.leave_app(port)
-    identity(port.status(), m, idle=True)
+    idle = port.status()
+    identity(idle, m, idle=True)
     port.commands()
+    return idle
 
 
-def run_one(port, m, feed, frames, name, out):
+def finish_record(ports, port, m, deadline, verified):
+    # Only exit may be retried. Never replay a measured run after a CDC drop.
+    for attempt in range(3):
+        try:
+            if attempt:
+                hil.wait_usb_identity(8)
+                port = ports.enter_context(closing(hil.Serial(deadline)))
+            idle = back_to_calculator(port, m, verified=verified and not attempt)
+            if attempt:
+                hil.identity(port)
+            return port, idle, attempt
+        except (OSError, TimeoutError):
+            port.close()
+            if attempt == 2:
+                raise
+
+
+def run_one(port, m, feed, frames, name, out, *, finish=None):
     select(port, feed)
     status = port.status()
     identity(status, m, idle=True)
@@ -196,7 +220,11 @@ def run_one(port, m, feed, frames, name, out):
         stats["rejection"] = str(exc)
     stats["final_marker_s"] = elapsed
     (out / (name + ".json")).write_text(json.dumps(stats, indent=2) + "\n")
-    back_to_calculator(port, m)
+    verified = "rejection" not in stats
+    if finish is None:
+        back_to_calculator(port, m, verified=verified)
+    else:
+        finish(name, verified)
     print(name, json.dumps(stats), flush=True)
     return stats
 
@@ -208,10 +236,18 @@ def run(m, port_name, out, seconds, allow_long):
     deadline = time.monotonic() + seconds
     hil.wait_usb_identity(10)
     owned = []
-    with closing(hil.Serial(deadline)) as port:
+    with ExitStack() as ports:
+        port = ports.enter_context(closing(hil.Serial(deadline)))
         identity(port.status(), m, idle=True)
         port.commands()
         hil.identity(port)
+
+        def finish(name, verified):
+            nonlocal port
+            port, idle, reconnects = finish_record(ports, port, m, deadline, verified)
+            # Keep post-marker audio transitions separate from in-run deltas.
+            after = dict(cdc_reconnects=reconnects, m3_fallbacks=baseline(idle)["M3_FALLBACKS"])
+            (out / (name + "-exit.json")).write_text(json.dumps(after) + "\n")
 
         def cleanup(p):
             back_to_calculator(p, m)
@@ -238,9 +274,10 @@ def run(m, port_name, out, seconds, allow_long):
             for name in NAMES:
                 upload(FOLDER + "/" + name, HERE / "WDWN1201" / name)
             upload(SNAP, HERE / "SHORT.SZX")
-            probes = [run_one(port, m, feed, 600, f"probe-{n}", out)
+            probes = [run_one(port, m, feed, 600, f"probe-{n}", out, finish=finish)
                       for n, feed in enumerate(m.get("diagnostic_feeds", ()), 1)]
-            short = [run_one(port, m, feed, 600, f"short-{n}", out) for n, feed in enumerate(order, 1)]
+            short = [run_one(port, m, feed, 600, f"short-{n}", out, finish=finish)
+                     for n, feed in enumerate(order, 1)]
             eligible = all("rejection" not in stats for stats in probes + short) and qualifies(short)
             (out / "gate.json").write_text(json.dumps(dict(eligible=eligible, long_allowed=allow_long)) + "\n")
             if not (eligible and allow_long):
@@ -250,7 +287,7 @@ def run(m, port_name, out, seconds, allow_long):
             port.command(f'rm "{SNAP}"')
             upload(SNAP, HERE / "LONG.SZX")
             print("Short comparison PASS. Starting 30,000 guest frames.", flush=True)
-            run_one(port, m, order[1], 30000, "long", out)
+            run_one(port, m, order[1], 30000, "long", out, finish=finish)
         finally:
             if owned:
                 try:

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the actual four-launch APP through the native resident ABI fixture."""
+from contextlib import ExitStack, closing
 import hashlib
 import os
 from pathlib import Path
@@ -8,7 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 import zlib
 
 import capture
@@ -16,7 +17,7 @@ from fixtures import FRAMES, ORDER, dense_snapshot, paging_table, snapshot
 from report import RECORD, V1_FIELDS, V1_RECORD, decode_trace, summarize
 from resident import BANKS, COUNTERS, ERROR_COUNTERS, GRAM, MARKER, WORDS, checksum, verify_capture
 from window_metrics import measure, qualifies_for_long
-from lcd_windows import handoff_metrics, irq_metrics
+from lcd_windows import board, handoff_metrics, irq_metrics
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -192,6 +193,45 @@ def test_irq_trace(packet):
     must_fail(irq_metrics.inspect, blob, packet, base, 10)
 
 
+def test_post_marker_exit():
+    m = dict(build="1234ABCD", crc="DEADBEEF")
+    status = "BUILD=1234ABCD EXPECTED=DEADBEEF ACTUAL=DEADBEEF FIRMWARE_CRC=valid USB_DISK=0"
+    idle = status + " RUNTIME=NONE SERVICE=CLOSED UI=CALCULATOR RUN=0"
+    app = status + " RUNTIME=APP PATH=[" + board.APP + "]"
+    with patch.object(board, "time"), patch.object(board, "hil") as hil, ExitStack() as ports:
+        clean = Mock()
+        clean.status.return_value = idle
+        assert board.finish_record(ports, clean, m, 30, True) == (clean, idle, 0)
+        assert clean.method_calls[0] == call.send(b"\x1e\x90")
+        clean.status.assert_called_once()
+
+        # A saved report was followed by two disconnects, one while the
+        # APP was still running and one while returning to the browser.
+        first = ports.enter_context(closing(Mock()))
+        first.send.side_effect = OSError("CDC disconnected")
+        second, third = Mock(), Mock()
+        second.status.return_value = app
+        second.send.side_effect = OSError("CDC disconnected")
+        third.status.side_effect = [status + " RUNTIME=NONE SERVICE=BROWSER", idle]
+        hil.Serial.side_effect = [second, third]
+        assert board.finish_record(ports, first, m, 30, True) == (third, idle, 2)
+        first.close.assert_called_once()
+        second.close.assert_called_once()
+        assert second.method_calls[0] == call.status()
+        second.send.assert_called_once_with(b"\x1e\x90")
+        third.send.assert_not_called()
+        assert hil.wait_usb_identity.call_count == 2
+        hil.identity.assert_called_once_with(third)
+
+        # Neither an unverified response nor a reconnect authorizes F10
+        # in another APP.
+        foreign = Mock()
+        foreign.status.return_value = app.replace(board.APP, "/Programs/OTHER.APP")
+        must_fail(board.finish_record, ports, foreign, m, 30, False)
+        foreign.send.assert_not_called()
+    third.close.assert_called_once()
+
+
 def test_capture_slot(output, packet, trace):
     output.mkdir()
     port = Mock(data=bytearray())
@@ -308,6 +348,7 @@ if __name__ == "__main__":
     packet = test_packet()
     test_window_metrics(packet)
     test_irq_trace(packet)
+    test_post_marker_exit()
     for compare in (False, True):
         with tempfile.TemporaryDirectory(prefix="spectrum-wide-") as tmp:
             exercise(Path(tmp), packet, compare)
