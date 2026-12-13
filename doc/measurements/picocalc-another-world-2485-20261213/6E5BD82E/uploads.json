@@ -1,0 +1,32 @@
+{
+  "AWP2482.APP": {
+    "bytes": 33985,
+    "sha256": "77d61b5c974d7b9538c5380dcf86482eb3b5af3600eaa3ae69f40a1992c0d797",
+    "upload_readback_seconds": 6.297277750010835
+  },
+  "AWRET82.APP": {
+    "bytes": 35517,
+    "sha256": "3e3d75d6e1ef361bfacdbf2a1b376fa4b80084e98b40a30a262a0009391218aa",
+    "upload_readback_seconds": 6.6198961670161225
+  },
+  "AWPS82.BIN": {
+    "bytes": 40358,
+    "sha256": "a7342091834d5eb70de673e89fde987790a939a024c25db4e7f67f85554d59e1",
+    "upload_readback_seconds": 7.458031999995001
+  },
+  "AWPE82.BIN": {
+    "bytes": 25632,
+    "sha256": "75f6f6868b66b0333e5646f32eea3d6793a8b6c2b67dc311c8bf68b066d55d1a",
+    "upload_readback_seconds": 4.7445287499867845
+  },
+  "AW2482.CFG-A": {
+    "bytes": 1,
+    "sha256": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
+    "upload_readback_seconds": 0.09502875001635402
+  },
+  "AW2482.CFG-B": {
+    "bytes": 1,
+    "sha256": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c",
+    "upload_readback_seconds": 0.09592679198249243
+  }
+}

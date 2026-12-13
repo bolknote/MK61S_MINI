@@ -1,0 +1,48 @@
+{
+  "installer": "e5b1d3edbab84898c3f38f5c69b5c29d37dc7581a9ea953a1d85d43cbc59d5bd",
+  "continuation": "5d94b5c59ec4057eebf604c84f8db34e3c50913db194edfd94bb1a7978a110c4",
+  "initial_attempt": "ioreg failed during enumeration before any verify or write",
+  "native_check": "First post-reboot poll lacked KBD=OK. Two fresh readiness checks passed before the test. Native fields from balanced/board.json.",
+  "boot": {
+    "uid": "E6657CD423721C35",
+    "location": 1245184,
+    "boot": "RP2 Boot"
+  },
+  "native": {
+    "ACTUAL": "5EBF5830",
+    "BUILD": "91334750",
+    "EXPECTED": "5EBF5830",
+    "FIRMWARE_CRC": "valid",
+    "RUNTIME": "NONE",
+    "SERVICE": "CLOSED",
+    "UI": "CALCULATOR",
+    "USB_DISK": "0"
+  },
+  "verify_original": {
+    "build": "DC5CF070",
+    "sha256": "3a50dba00fd39985662c31aece9beca7d7de311194b27de8b69cca5905038e7c",
+    "receipt_sha256": "1862dfd9c4bdb9cfee98b874edcf3c2e8a5b7f8caf14ea242281c3e6f646f746",
+    "result": [
+      "Verifying Flash:      [==============================]  100%",
+      "  OK"
+    ]
+  },
+  "load_verified": {
+    "build": "91334750",
+    "sha256": "6b78a806d30e64b7983fdb41ad1476f4bc5d87d3f972cdf264204a9c7ef3df20",
+    "receipt_sha256": "24fcd16acfdb5390ee11dac0b35f96da3bf5fd33623786bc368e5e92afcb8a92",
+    "result": [
+      "Verifying Flash:      [==============================]  100%",
+      "  OK"
+    ]
+  },
+  "verify_installed": {
+    "build": "91334750",
+    "sha256": "16d0c3999143e242a9441ac9f3dc9b9cbb4d0bda477fe63c6c801abe492d97dc",
+    "receipt_sha256": "1862dfd9c4bdb9cfee98b874edcf3c2e8a5b7f8caf14ea242281c3e6f646f746",
+    "result": [
+      "Verifying Flash:      [==============================]  100%",
+      "  OK"
+    ]
+  }
+}

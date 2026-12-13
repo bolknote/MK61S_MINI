@@ -1,0 +1,92 @@
+{
+  "uid": "E6657CD423721C35",
+  "seconds": 720,
+  "series": "ABBAAB",
+  "clocks": [
+    125000000,
+    24000000
+  ],
+  "firmware": [
+    "415FC519",
+    "32FEFDF0"
+  ],
+  "bin_sha256": "f2a5559dc4b6624f8cddf388f1f4475916e1b022cbc7f35f43c825b70a9a4a33",
+  "frames": [
+    2452,
+    2453,
+    2472,
+    2473,
+    2474,
+    2475,
+    2476,
+    2477,
+    2478,
+    2479,
+    2480,
+    2481,
+    2482,
+    2483,
+    2484,
+    2485,
+    2486,
+    2487,
+    2488,
+    2489,
+    2490,
+    2491,
+    2492,
+    2493,
+    2494
+  ],
+  "experiment": "3 moves with early prefixes. A waits to start visible writes. B leads by up to 6 ms.",
+  "config_name": "AW2482.CFG",
+  "config": {
+    "A": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
+    "B": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c"
+  },
+  "files": {
+    "AWP2482.APP": {
+      "sha256": "a3d09288c2349cf06233d96159e0a6a86b82b6cf28eaae108c2a48c53978c670",
+      "bytes": 34230
+    },
+    "AWRET82.APP": {
+      "sha256": "3e3d75d6e1ef361bfacdbf2a1b376fa4b80084e98b40a30a262a0009391218aa",
+      "bytes": 35517
+    },
+    "AWPS82.BIN": {
+      "sha256": "a7342091834d5eb70de673e89fde987790a939a024c25db4e7f67f85554d59e1",
+      "bytes": 40358
+    },
+    "AWPE82.BIN": {
+      "sha256": "75f6f6868b66b0333e5646f32eea3d6793a8b6c2b67dc311c8bf68b066d55d1a",
+      "bytes": 25632
+    }
+  },
+  "apps": {
+    "AWP2482.APP": {
+      "crc": "AFEE03CD",
+      "memory": 41353
+    },
+    "AWRET82.APP": {
+      "crc": "BF644436",
+      "memory": 41356
+    }
+  },
+  "scripts": {
+    "tests/another_world_spi/preload2486/build.py": "b4045d5e00a09315703eb657e2df43637c1273a69ce91f7f4e5a9fd1567b501a",
+    "tests/another_world_spi/preload2486/device.py": "6bd9d0555aac57b257428e006c66fdaca14afcb0ba45cf2c3674fb77081ddb96",
+    "tests/another_world_spi/preload2485/build.py": "e740a6372b99a4fbda105d3e09772b528eea2fbaa642c86e2d863436e98e537d",
+    "tests/another_world_spi/preload2485/device.py": "cd9bd380c32c1a5cfeeded9e1bc889dab83e91bb418ea4b568ba29e3e62f8c47",
+    "tests/another_world_spi/preload2483/phases/device.py": "de1aa9e7a08b5f2b90f4f38672d6c8d38f82fe7b28053f770f2b2c064b4b57de",
+    "tests/another_world_spi/preload2482/device.py": "68105f98e4d512437dc383e88208e023c88f5fedfd681eb85e4054e77adc6915",
+    "tests/another_world_spi/storm_exit/gram/tune/window_ab.py": "c2974e6d0164f31733f1f2e512df3d94fa85143e454734a710403c595ef2e47d",
+    "tests/hil_mk61_ai.py": "ea2b6057901fc1f2aa5953420f4eab59fad5429299b431a9b67300a5111d9d78",
+    "tests/another_world_spi/preload2483/phases/timeline.py": "fea5bfd2ce8efc547f5b66a7f8d2d397ac4098b7b6c5533b0e1898a29f10e5d2"
+  },
+  "traces": {
+    "host-A-0.txt": "9c5ceffdc0e740c436adcb2799375ee401b7acd9b6e32594032dc2e7a2c3e2d8",
+    "host-A-1.txt": "c10759cc848e4a205f55586de685b77c2c14c5bac337caf3877d853b8db5f402",
+    "host-B-0.txt": "9c01d73b1b6febe2d2411efddc496e8ff55e30d876fbff76a122034a6ca15a6a",
+    "host-B-1.txt": "ca2681883b56a07386b1b9beb6108569b06d20ae85ed6bbfddd94831af1f2121"
+  }
+}

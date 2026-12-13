@@ -1,0 +1,58 @@
+{
+  "uid": "E6657CD423721C35",
+  "seconds": 720,
+  "series": "ABBAAB",
+  "clocks": [
+    125000000,
+    24000000
+  ],
+  "psram": "QPI 16666666 Hz with no fallback",
+  "firmware": [
+    "6E5BD82E",
+    "DFA2C8C0"
+  ],
+  "bin_sha256": "f0d76156bbe86ee29f7b904fdd44c02108c36e76516ba1390f3900ed4996413f",
+  "experiment": "A packed, B direct strips. Profile 2482->2483 and 2484->2485 with SM0/SM1.",
+  "config_name": "AW2482.CFG",
+  "config": {
+    "A": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
+    "B": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c"
+  },
+  "files": {
+    "AWP2482.APP": {
+      "sha256": "dea629e07439e8352dcad12a7981bd8af6a883755aa29bbc0bc7a9c66866516d",
+      "bytes": 34596
+    },
+    "AWRET82.APP": {
+      "sha256": "3e3d75d6e1ef361bfacdbf2a1b376fa4b80084e98b40a30a262a0009391218aa",
+      "bytes": 35517
+    },
+    "AWPS82.BIN": {
+      "sha256": "a7342091834d5eb70de673e89fde987790a939a024c25db4e7f67f85554d59e1",
+      "bytes": 40358
+    },
+    "AWPE82.BIN": {
+      "sha256": "75f6f6868b66b0333e5646f32eea3d6793a8b6c2b67dc311c8bf68b066d55d1a",
+      "bytes": 25632
+    }
+  },
+  "apps": {
+    "AWP2482.APP": {
+      "crc": "0AAA98A5",
+      "memory": 41353
+    },
+    "AWRET82.APP": {
+      "crc": "BF644436",
+      "memory": 41356
+    }
+  },
+  "scripts": {
+    "tests/another_world_spi/preload2483/phases/build.py": "9fd3a83632e7063559a9db8e2143f59a485616630afa082b804553067c573557",
+    "tests/another_world_spi/preload2483/phases/device.py": "de1aa9e7a08b5f2b90f4f38672d6c8d38f82fe7b28053f770f2b2c064b4b57de",
+    "tests/another_world_spi/preload2483/phases/profile.h": "6417069908c6fac876ce0698f1aaac8742871970d22d68e8fa0b23d2b8e37ad6",
+    "tests/another_world_spi/preload2483/phases/timeline.py": "fea5bfd2ce8efc547f5b66a7f8d2d397ac4098b7b6c5533b0e1898a29f10e5d2",
+    "tests/another_world_spi/preload2482/device.py": "68105f98e4d512437dc383e88208e023c88f5fedfd681eb85e4054e77adc6915",
+    "tests/another_world_spi/storm_exit/gram/tune/window_ab.py": "c2974e6d0164f31733f1f2e512df3d94fa85143e454734a710403c595ef2e47d",
+    "tests/hil_mk61_ai.py": "ea2b6057901fc1f2aa5953420f4eab59fad5429299b431a9b67300a5111d9d78"
+  }
+}

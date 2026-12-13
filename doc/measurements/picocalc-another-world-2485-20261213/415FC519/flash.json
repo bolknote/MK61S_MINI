@@ -1,0 +1,24 @@
+{
+  "native": {
+    "uid": "E6657CD423721C35",
+    "location": 1245184,
+    "build": "415FC519",
+    "crc": "32FEFDF0",
+    "ready": true
+  },
+  "old": [
+    "Verifying Flash:      [==============================]  100%",
+    "OK"
+  ],
+  "load": [
+    "Loading into Flash:   [==============================]  100%",
+    "Verifying Flash:      [==============================]  100%",
+    "OK"
+  ],
+  "verified": [
+    "Verifying Flash:      [==============================]  100%",
+    "OK"
+  ],
+  "mk61s-picocalc-pico-h.bin": "f2a5559dc4b6624f8cddf388f1f4475916e1b022cbc7f35f43c825b70a9a4a33",
+  "mk61s-picocalc-pico-h.uf2": "8d647b4525c9bd28913fb6a79aa59ac694903f3b8a80d89be5df1cdf6fd74b5b"
+}

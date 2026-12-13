@@ -1,0 +1,18 @@
+{
+  "initial": {
+    "ACTUAL": "5EBF5830",
+    "BUILD": "91334750",
+    "EXPECTED": "5EBF5830",
+    "FIRMWARE_CRC": "valid",
+    "RUNTIME": "NONE",
+    "SERVICE": "CLOSED",
+    "UI": "CALCULATOR",
+    "USB_DISK": "0"
+  },
+  "uid": "E6657CD423721C35",
+  "port": "/dev/cu.usbmodem1301",
+  "stock_caches": {
+    "AWSTORM.BIN": "a7342091834d5eb70de673e89fde987790a939a024c25db4e7f67f85554d59e1",
+    "AWEXIT.BIN": null
+  }
+}

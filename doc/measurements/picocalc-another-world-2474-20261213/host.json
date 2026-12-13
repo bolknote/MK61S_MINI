@@ -1,0 +1,130 @@
+{
+  "firmware": {
+    "DC5CF070": {
+      "profile": "picocalc-pico-h",
+      "lcd_spi_requested_hz": 24000000,
+      "psram_bus": "qpi-with-spi-fallback",
+      "bin_sha256": "3a50dba00fd39985662c31aece9beca7d7de311194b27de8b69cca5905038e7c",
+      "uf2_sha256": "66a07935334a23e19f2c17ee29370904fa1acf7d56edc705b516b67547ac1b2d",
+      "static_ram_bytes": 120828,
+      "foreground_memory_budget": {
+        "minimum_heap_bytes": 108544,
+        "heap_capacity_bytes": 108548,
+        "production_minimum_heap_bytes": 108544,
+        "diagnostic_only": false
+      },
+      "crc32": "82855061"
+    },
+    "91334750": {
+      "profile": "picocalc-pico-h",
+      "lcd_spi_requested_hz": 24000000,
+      "psram_bus": "qpi-with-spi-fallback",
+      "bin_sha256": "16d0c3999143e242a9441ac9f3dc9b9cbb4d0bda477fe63c6c801abe492d97dc",
+      "uf2_sha256": "6b78a806d30e64b7983fdb41ad1476f4bc5d87d3f972cdf264204a9c7ef3df20",
+      "static_ram_bytes": 120828,
+      "foreground_memory_budget": {
+        "minimum_heap_bytes": 108544,
+        "heap_capacity_bytes": 108548,
+        "production_minimum_heap_bytes": 108544,
+        "diagnostic_only": false
+      },
+      "crc32": "5EBF5830"
+    }
+  },
+  "source_delta": [
+    "ports/picocalc/hardware.cpp",
+    "ports/picocalc/hardware.hpp"
+  ],
+  "probes": {
+    "balanced-single": {
+      "manifest": "7080d55777c37b6f23fabeb81e8890a076e63e7b86a86fc31700535cbfd2e554",
+      "app": {
+        "sha256": "ea6438ea5acf831a2042ec040311a6ae200ffe6f83615041ee731f7cf3c6ab92",
+        "bytes": 34769
+      },
+      "memory_bytes": 41353,
+      "host": {
+        "host-A-0.txt": "a7b835053e0b5bd3b82c979dedc513249eb56ae4b9ada0605ad65f081e2cc71e",
+        "host-A-1.txt": "926894c0c39125248f9195aa77975a1a0773498917769584d909a2d94f8920a3",
+        "host-B-0.txt": "d356db6cf88c6ceefdefd5988dde8d77d3ab3554dd05f65701b109b0a8b730f3",
+        "host-B-1.txt": "60d535cca2609f10cb1847777598d33c2b0d918b00de0f70170c8c8060c16a8d"
+      },
+      "layouts": [
+        "A 0 145 VM hashes, 108 LCD images, identical traffic PASS",
+        "B 0 145 VM hashes, 108 LCD images, identical traffic PASS",
+        "A 1 145 VM hashes, 108 LCD images, identical traffic PASS",
+        "B 1 145 VM hashes, 108 LCD images, identical traffic PASS",
+        "Only 2474 changes by 1 ms, layout 0 PASS",
+        "Only 2474 changes by 1 ms, layout 1 PASS"
+      ],
+      "hidden_bytes_by_layout": {
+        "0": {
+          "2483": 88416,
+          "2484": 5000,
+          "2485": 128000
+        },
+        "1": {
+          "2483": 81680,
+          "2484": 5000,
+          "2485": 128000
+        }
+      }
+    },
+    "balanced": {
+      "manifest": "8297b5974c5b3db8463fc136c92aa3e0d23767afd14610bc8b45f06f94d2cc48",
+      "app": {
+        "sha256": "ccfd2bb7309c1d1840e64f86a2f5ab5694be330f3a44ecb948ee2271b32b4bec",
+        "bytes": 35008
+      },
+      "memory_bytes": 41353,
+      "host": {
+        "host-A-0.txt": "6d3f22e7a74b5014a432a76598d07db831570abdf5a181649a41d914ac4a1572",
+        "host-A-1.txt": "864484d41bb4d34f29a0eb1de76ee978c437f39ef65f67fc2d1b65621e3693d5",
+        "host-B-0.txt": "eb9a9feb1f7bff2ff27a3ab567455b54f123cc48d6a311c9bfebe49f1206f3ab",
+        "host-B-1.txt": "081f7d38fd60d256ed3a096ff86bfa7f0aa8b47a90e8fe700eb5739f2b85fc70"
+      },
+      "layouts": [
+        "A 0 145 VM hashes, 108 LCD images, identical traffic PASS",
+        "B 0 145 VM hashes, 108 LCD images, identical traffic PASS",
+        "A 1 145 VM hashes, 108 LCD images, identical traffic PASS",
+        "B 1 145 VM hashes, 108 LCD images, identical traffic PASS",
+        "Only 2474 changes by 1 ms, layout 0 PASS",
+        "Only 2474 changes by 1 ms, layout 1 PASS"
+      ],
+      "hidden_bytes_by_layout": {
+        "0": {
+          "2483": 81680,
+          "2484": 56200,
+          "2485": 86032
+        },
+        "1": {
+          "2483": 88416,
+          "2484": 56200,
+          "2485": 85620
+        }
+      }
+    }
+  },
+  "wide": [
+    "PASS: 12 ten-strip FIFO sequences, RGB565 output, CRC publication and CS/palette boundaries",
+    "PASS: 1533 DMA handoffs, RGB565 pixel order, split timing, late-dispatch recovery and clock wrap"
+  ],
+  "panel": [
+    "Panel inversion: idle boundary, idempotence, drawing guard and APP cleanup PASS",
+    "Panel spare rows: both layouts; flash preservation, row coverage, DMA fence, exact RGB, cleanup PASS",
+    "Panel pages: unscrolled startup, fixed scan window, wrapped GRAM, exact RGB565 and failure cleanup PASS",
+    "Actual Panel frame diagnostics:16 mono/color/chain/wrap vectors preserve every pixel; enabled750us work preempts, masked750us remains LATE at nested CRC; core0 never changes core1 trace PASS"
+  ],
+  "integrated_panel": {
+    "build": "91334750",
+    "hardware_cpp_sha256": "834f0e43205bf3bbac2e005295d0f7855bbafd7a2575e8ed0888897cf98d4cbc",
+    "scope": "Actual flush, page commands and transfer methods from the integrated tree, ASan and UBSan. The host fixture simulates DMA and LCD. The Wide prestart and LCD readback hooks fail if invoked.",
+    "test_sha256": "6f6e85744f6165c5d0e811769fb31bac67751c42dc14d5c486a0b012ca6a5c0e",
+    "checks": 24,
+    "results": [
+      "Wide: 10 strips / 1 GRAM windows, CRC order, boundaries and DMA retry PASS",
+      "Panel spare rows: both layouts; flash preservation, row coverage, DMA fence, exact RGB, cleanup PASS",
+      "Panel pages: unscrolled startup, fixed scan window, wrapped GRAM, exact RGB565 and failure cleanup PASS"
+    ]
+  }
+}

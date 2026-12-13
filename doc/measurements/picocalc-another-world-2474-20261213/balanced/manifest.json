@@ -1,0 +1,109 @@
+{
+  "uid": "E6657CD423721C35",
+  "seconds": 720,
+  "series": "ABBAAB",
+  "clocks": [
+    125000000,
+    24000000
+  ],
+  "firmware": [
+    "91334750",
+    "5EBF5830"
+  ],
+  "bin_sha256": "16d0c3999143e242a9441ac9f3dc9b9cbb4d0bda477fe63c6c801abe492d97dc",
+  "sources": {
+    "image/manifest.json": "d2bf37cd6b98396630efb98ff8bca719b0ce8ea6d73a7ed698e25a9ddbad8f87",
+    "source/ports/picocalc/boards/mk61_picocalc_pico_h.h": "20baa854c4b345342c3db0e51ff2019ca2b2c3bdf9b8c672af049d483337262e",
+    "source/ports/picocalc/hardware.cpp": "834f0e43205bf3bbac2e005295d0f7855bbafd7a2575e8ed0888897cf98d4cbc",
+    "source/ports/picocalc/hardware.hpp": "32af633bacef20d9bb1ddce989eddb1ed4fd2bb9169fd488b751f0f5a71271ad",
+    "source/ports/picocalc/main.cpp": "432f687b0a3e8a97953c5cf21e07624975e9fda72e4197f0e23015e767397f2b",
+    "source/ports/picocalc/native_app.cpp": "d678cd57e9b0b9cd2ce2986ba6f8bddc2a22330f2b14d290e348883e809ea6e1",
+    "source/ports/picocalc/psram.cpp": "9f944e5b26fb4684021eea4261cd52450138f5c81ccb41cf57208e5e76cf81a0",
+    "source/ports/picocalc/io_worker.cpp": "a8440f881561ddd3c3971e43cc50dd4b5ae49230483e21e15f440bd66bdfa73d",
+    "source/code/loadable_app_api.h": "edbf30c3492b9b9858cc5ffdae106ba0e21f1702f3c7c1f3c14260d63aaf54d3",
+    "source/code/loadable_app_services.h": "8a0883c56b9f528b129b523b3522d2b41d2504ccb15b0e97f4a1f166333a0d23"
+  },
+  "frames": [
+    2452,
+    2453,
+    2472,
+    2473,
+    2474,
+    2475,
+    2476,
+    2477,
+    2478,
+    2479,
+    2480,
+    2481,
+    2482,
+    2483,
+    2484,
+    2485,
+    2486,
+    2487,
+    2488,
+    2489,
+    2490,
+    2491,
+    2492,
+    2493,
+    2494
+  ],
+  "calibrated": true,
+  "single": false,
+  "experiment": "Both arms prepack and save snapshots early. Only 2474 changes lead from 6 to 7 ms. Three moves.",
+  "config_name": "AW2482.CFG",
+  "config": {
+    "A": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
+    "B": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c"
+  },
+  "files": {
+    "AWP2482.APP": {
+      "sha256": "ccfd2bb7309c1d1840e64f86a2f5ab5694be330f3a44ecb948ee2271b32b4bec",
+      "bytes": 35008
+    },
+    "AWRET82.APP": {
+      "sha256": "3e3d75d6e1ef361bfacdbf2a1b376fa4b80084e98b40a30a262a0009391218aa",
+      "bytes": 35517
+    },
+    "AWPS82.BIN": {
+      "sha256": "a7342091834d5eb70de673e89fde987790a939a024c25db4e7f67f85554d59e1",
+      "bytes": 40358
+    },
+    "AWPE82.BIN": {
+      "sha256": "75f6f6868b66b0333e5646f32eea3d6793a8b6c2b67dc311c8bf68b066d55d1a",
+      "bytes": 25632
+    }
+  },
+  "apps": {
+    "AWP2482.APP": {
+      "crc": "F20426CE",
+      "memory": 41353
+    },
+    "AWRET82.APP": {
+      "crc": "BF644436",
+      "memory": 41356
+    }
+  },
+  "scripts": {
+    "tests/another_world_spi/preload2475/build.py": "96df06dff74d1a3294b6094d8bdd9287e4a3deef1338cfaa7fc5f41fbfb5ea47",
+    "tests/another_world_spi/preload2475/batch.h": "d6c04f6c1730512465e4257cdd9719a78762ef7766572e647a4d2cd693b90cb2",
+    "tests/another_world_spi/preload2475/device.py": "79fccb16bcdf5b71c0440aaca726a3b96d311565e341e29da297569ecb955444",
+    "tests/another_world_spi/preload2486/build.py": "e99cf951f9c6e82699eeaf32069afd6908e1c3281ed82e0b7c3c87837c56430c",
+    "tests/another_world_spi/preload2486/device.py": "ee35075b5b1d0ba25ca610a183d8ff7a796cef799e98e5696bfe74c583e885ba",
+    "tests/another_world_spi/preload2485/device.py": "cd9bd380c32c1a5cfeeded9e1bc889dab83e91bb418ea4b568ba29e3e62f8c47",
+    "tests/another_world_spi/preload2483/phases/device.py": "de1aa9e7a08b5f2b90f4f38672d6c8d38f82fe7b28053f770f2b2c064b4b57de",
+    "tests/another_world_spi/preload2482/device.py": "68105f98e4d512437dc383e88208e023c88f5fedfd681eb85e4054e77adc6915",
+    "tests/another_world_spi/storm_exit/gram/tune/window_ab.py": "c2974e6d0164f31733f1f2e512df3d94fa85143e454734a710403c595ef2e47d",
+    "tests/hil_mk61_ai.py": "ea2b6057901fc1f2aa5953420f4eab59fad5429299b431a9b67300a5111d9d78",
+    "tests/another_world_spi/preload2483/phases/timeline.py": "fea5bfd2ce8efc547f5b66a7f8d2d397ac4098b7b6c5533b0e1898a29f10e5d2"
+  },
+  "traces": {
+    "host-A-0.txt": "6d3f22e7a74b5014a432a76598d07db831570abdf5a181649a41d914ac4a1572",
+    "host-A-1.txt": "864484d41bb4d34f29a0eb1de76ee978c437f39ef65f67fc2d1b65621e3693d5",
+    "host-B-0.txt": "eb9a9feb1f7bff2ff27a3ab567455b54f123cc48d6a311c9bfebe49f1206f3ab",
+    "host-B-1.txt": "081f7d38fd60d256ed3a096ff86bfa7f0aa8b47a90e8fe700eb5739f2b85fc70"
+  },
+  "balanced": true
+}
