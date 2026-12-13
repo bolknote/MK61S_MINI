@@ -18,7 +18,7 @@ from fixtures import FRAMES, ORDER, dense_snapshot, paging_table, snapshot
 from report import RECORD, V1_FIELDS, V1_RECORD, decode_trace, summarize
 from resident import BANKS, COUNTERS, ERROR_COUNTERS, GRAM, MARKER, WORDS, checksum, verify_capture
 from window_metrics import measure, qualifies_for_long
-from lcd_windows import board, handoff_metrics, irq_metrics
+from lcd_windows import board, handoff_metrics, irq_metrics, latency
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -323,11 +323,13 @@ def test_capture_slot(output, packet, trace):
     assert [c.args[0] for c in port.send.call_args_list][-3:] == [b"\x07", b"\x07", b"\x1e\x90"]
 
 
-def exercise(folder, packet, compare_bank_age=False):
+def exercise(folder, packet, compare_bank_age=False, compare_pair=False):
     flags = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
     if os.getenv("MK61_TEST_SANITIZERS") == "1":
         flags.extend(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"])
-    if compare_bank_age:
+    if compare_pair:
+        flags.append("-DSPECTRUM_WIDE_COMPARE_PAIR")
+    elif compare_bank_age:
         flags.append("-DSPECTRUM_WIDE_COMPARE_BANK_AGE")
     cc = os.environ.get("CC", "clang")
     subprocess.run([cc, *flags, str(HERE / "trace_test.c"), "-o", str(folder / "trace_test")], check=True)
@@ -348,7 +350,9 @@ def exercise(folder, packet, compare_bank_age=False):
         assert fixture_digest(data) == digest
         (folder / (name + ".SZX")).write_bytes(data)
     path = folder / "TRACE.BIN"
-    empty = bytes(RECORD.size * len(ORDER))
+    empty = bytes(latency.TRACE_BYTES if compare_pair else RECORD.size * len(ORDER))
+    if compare_pair:
+        (folder / "RUN.SZX").write_bytes(dense_snapshot(FRAMES))
     path.write_bytes(empty)
 
     def launch(expected, **env):
@@ -362,9 +366,13 @@ def exercise(folder, packet, compare_bank_age=False):
         before = path.read_bytes()
         launch("trace saved")
         after = path.read_bytes()
-        assert after[:i * RECORD.size] == before[:i * RECORD.size]
-        assert len(decode_trace(after, i + 1, compare_bank_age)) == i + 1
-        if compare_bank_age:
+        size = latency.RECORD.size if compare_pair else RECORD.size
+        assert after[:i * size] == before[:i * size]
+        if compare_pair:
+            samples = latency.decode(after, i+1)
+        else:
+            assert len(decode_trace(after, i + 1, compare_bank_age)) == i + 1
+        if compare_bank_age or compare_pair:
             events = (folder / "ay-events.txt").read_bytes()
             assert len(events.splitlines()) == 1210
             if ay_control is None:
@@ -374,9 +382,23 @@ def exercise(folder, packet, compare_bank_age=False):
             pixels = panel[8*160:312*160]
             stride = 32 * 160
             assert tuple(zlib.crc32(pixels[i:i+stride]) for i in range(0, len(pixels), stride)) == BANKS[1][:8] + MARKER
-        if i == 0:
+        if i == 0 and not compare_pair:
             test_capture_slot(folder / "capture", packet, after)
     valid = path.read_bytes()
+    if compare_pair:
+        assert samples[0] == samples[3] and samples[1] == samples[2]
+        assert latency.qualifies(samples) and not latency.qualifies(samples[:-1])
+        for i in range(3):
+            bad = [dict(s, totals_us=s["totals_us"].copy()) for s in samples]
+            bad[1]["totals_us"][i] += 100000000
+            assert not latency.qualifies(bad)
+        must_fail(latency.decode, valid[:-1])
+        must_fail(latency.decode, valid, 3)
+        damaged = bytearray(valid)
+        damaged[-2] ^= 1
+        must_fail(latency.decode, damaged)
+        launch("four runs recorded")
+        return samples
     runs = decode_trace(valid, compare_bank_age=compare_bank_age)
     assert all(r["capture_us"] for r in runs)
     if compare_bank_age:
@@ -419,7 +441,7 @@ if __name__ == "__main__":
     test_post_marker_exit()
     with tempfile.TemporaryDirectory(prefix="spectrum-wide-apps-") as tmp:
         test_app_comparison(Path(tmp))
-    for compare in (False, True):
+    for compare, paired in ((False, False), (True, False), (False, True)):
         with tempfile.TemporaryDirectory(prefix="spectrum-wide-") as tmp:
-            exercise(Path(tmp), packet, compare)
+            exercise(Path(tmp), packet, compare, paired)
     print("Wide bank cadence and retention, LCD window comparison, GRAM pixels, AY events and WSP4 verification PASS")

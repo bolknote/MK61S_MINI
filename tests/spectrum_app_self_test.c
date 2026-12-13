@@ -704,8 +704,24 @@ static void extended_frames(void) {
         const unsigned prepared_io=video_psram_ops,calls=video_calls;
         // A later guest page flip must leave the latched snapshot intact.
         state.cpu.port_out(&state.cpu,0x7ffd,0x18);
+        if(SPECTRUM_WIDE_PAIR && !empty) {
+            const unsigned begins=video_scroll_begins;
+            assert(video_present(&overlap,canvas) && overlap.paired && overlap.ready && !overlap.next);
+            assert(!overlap.prefetched && overlap.selected && overlap.transaction);
+            video_busy_once=true;
+            assert(video_present(&overlap,canvas) && overlap.ready && video_calls==calls);
+            assert(video_present(&overlap,canvas) && !overlap.ready && overlap.next==1 && video_calls==calls+1);
+            assert(video_psram_ops==prepared_io && video_scroll_begins==begins);
+            // End of the second frame. A third prepared bank cannot skip the fence.
+            overlap.next=SPECTRUM_WIDE_STRIPS;
+            state.frames+=16;overlap.pending=SPECTRUM_VIDEO_WIDE;
+            wide_publish_bank(&overlap);
+            assert(video_present(&overlap,canvas) && overlap.prefetched);
+            assert(wide_prepare_first(&overlap,canvas) && overlap.ready && overlap.part.height);
+            assert(video_present(&overlap,canvas) && overlap.paired && overlap.next==SPECTRUM_WIDE_STRIPS);
+        }
         video_end_busy=false;video_fail_once=end_fault;
-        assert(video_present(&overlap,canvas) && !overlap.next && !overlap.selected);
+        assert(video_present(&overlap,canvas) && !overlap.next && !overlap.selected && !overlap.paired);
         if(end_fault) {
             assert(!overlap.prefetched && !overlap.ready && !overlap.valid[0] && overlap.clear);
             assert(video_present(&overlap,canvas) && overlap.saved.address==WIDE_REFERENCE && !overlap.saved.previous);
@@ -714,6 +730,9 @@ static void extended_frames(void) {
             assert(video_present(&overlap,canvas) && !overlap.prefetched && !overlap.ready &&
                    !overlap.selected && overlap.repainted && overlap.clear);
             assert(video_present(&overlap,canvas) && overlap.saved.address==WIDE_REFERENCE && !overlap.saved.previous);
+        } else if(SPECTRUM_WIDE_PAIR && !empty) {
+            assert(overlap.prefetched && video_present(&overlap,canvas) && !overlap.prefetched);
+            assert(overlap.selected && overlap.ready && overlap.saved.address==WIDE_REFERENCE);
         } else {
             assert(overlap.prefetched && video_present(&overlap,canvas) && !overlap.prefetched);
             assert(overlap.selected && overlap.ready && overlap.saved.address==RASTER_BASE && video_psram_ops==prepared_io);

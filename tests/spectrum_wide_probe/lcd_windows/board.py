@@ -67,10 +67,15 @@ def verify_package(digest):
     if m.get("experiment") == "frame-prefetch":
         from handoff_metrics import FRAME_APPS
         expected.add("CANDIDATE.APP")
+        if m.get("latency"):
+            from latency import TRACE_BYTES
+            expected.update(("LATENCY.APP", "latency.py", "TRACE.BIN"))
+            if (HERE / "TRACE.BIN").read_bytes() != bytes(TRACE_BYTES):
+                raise ValueError("latency log must be fresh")
         if (tuple(m["short_apps"]) != FRAME_APPS or m["long_app"] != "candidate" or
                 m["sha256"]["CANDIDATE.APP"] == m["sha256"]["WDWN1201/ZXVIDEO.APP"]):
             raise ValueError("unexpected Wide APP comparison")
-    elif "short_apps" in m or "long_app" in m:
+    elif "short_apps" in m or "long_app" in m or "latency" in m:
         raise ValueError("unexpected APP replacement")
     if m.get("experiment") == "irq-refill":
         if m.get("diagnostic_feeds") != [10, 10]:
@@ -186,15 +191,16 @@ def run_one(port, m, feed, frames, name, out, *, finish=None, app=None):
     port.commands()
     port.send(f'run "{APP}"\r'.encode())
     port.send(b"\x1e")
-    time.sleep(2)
-    status = port.status()
-    identity(status, m)
-    if not {"RUNTIME=APP", f"PATH=[{APP}]"} <= set(status.split()):
-        raise ValueError("stock ZXVIDEO did not start")
-    port.send(b"o")
-    time.sleep(1.15)
-    port.data.clear()
-    port.send(b"\r")
+    if app != "latency":
+        time.sleep(2)
+        status = port.status()
+        identity(status, m)
+        if not {"RUNTIME=APP", f"PATH=[{APP}]"} <= set(status.split()):
+            raise ValueError("stock ZXVIDEO did not start")
+        port.send(b"o")
+        time.sleep(1.15)
+        port.data.clear()
+        port.send(b"\r")
     port.wait(lambda b: b"SP STATE=PLAYING" in b, 25)
     start = time.monotonic()
     duration = frames * .02048
@@ -244,7 +250,7 @@ def run_one(port, m, feed, frames, name, out, *, finish=None, app=None):
 
 
 def app_source(app):
-    return {"control": "WDWN1201/ZXVIDEO.APP", "candidate": "CANDIDATE.APP"}[app]
+    return {"control": "WDWN1201/ZXVIDEO.APP", "candidate": "CANDIDATE.APP", "latency": "LATENCY.APP"}[app]
 
 
 def run(m, port_name, out, seconds, allow_long):
@@ -303,7 +309,7 @@ def run(m, port_name, out, seconds, allow_long):
 
         # WSP4 is bound to the exact path of ZXVIDEO.APP. Change the
         # verified file only after F10, within our own temporary directory.
-        active = "control"
+        active = "latency" if m.get("latency") else "control"
 
         def switch(app):
             nonlocal active
@@ -315,17 +321,36 @@ def run(m, port_name, out, seconds, allow_long):
         try:
             hil.create_owned(port, FOLDER, owned, out)
             for name in NAMES:
-                upload(FOLDER + "/" + name, HERE / "WDWN1201" / name)
+                source = app_source(active) if name == "ZXVIDEO.APP" else "WDWN1201/" + name
+                upload(FOLDER + "/" + name, HERE / source)
             upload(SNAP, HERE / "SHORT.SZX")
             probes = [run_one(port, m, feed, 600, f"probe-{n}", out, finish=finish)
                       for n, feed in enumerate(m.get("diagnostic_feeds", ()), 1)]
+            timely = True
+            if active == "latency":
+                import latency
+                trace = FOLDER + "/TRACE.BIN"
+                upload(trace, HERE / "TRACE.BIN")
+                previous = b""
+                for n, feed in enumerate(order, 1):
+                    probes.append(run_one(port, m, feed, 600, f"age-{n}", out, finish=finish, app=active))
+                    data = hil.download(port, trace)
+                    (out / "TRACE.BIN").write_bytes(data)
+                    if not data.startswith(previous):
+                        raise ValueError("previous latency records changed")
+                    ages = latency.decode(data, n)
+                    previous = data[:n*latency.RECORD.size]
+                    print("Age", n, ages[-1], flush=True)
+                timely = latency.qualifies(ages)
+                (out / "latency.json").write_text(json.dumps(dict(timely=timely, runs=ages), indent=2) + "\n")
+                port.command(f'rm "{trace}"')
             short = []
             for n, feed in enumerate(order, 1):
                 if compare_apps:
                     switch(m["short_apps"][n-1])
                 short.append(run_one(port, m, feed, 600, f"short-{n}", out, finish=finish,
                                      app=active if compare_apps else None))
-            eligible = all("rejection" not in stats for stats in probes + short) and qualifies(short)
+            eligible = timely and all("rejection" not in stats for stats in probes + short) and qualifies(short)
             (out / "gate.json").write_text(json.dumps(dict(eligible=eligible, long_allowed=allow_long)) + "\n")
             if not (eligible and allow_long):
                 return

@@ -12,6 +12,9 @@ typedef struct {
     uint32_t prep_wait_us, ready_wait_us, queue_us, queue_call_us;
     uint32_t early_read_us, early_decode_us;
     uint32_t bank_age_limit, two_frame_samples, source_age_us, source_max_us;
+#ifdef SPECTRUM_WIDE_COMPARE_PAIR
+    uint32_t pairing,paired,complete,ages[3],maxima[3];
+#endif
 } wide_totals;
 
 typedef struct { uint32_t frame, page, time, published; bool valid; } wide_publication;
@@ -29,6 +32,9 @@ static struct {
     wide_first first;
     uint32_t start,end;
     bool end_valid, sent;
+#ifdef SPECTRUM_WIDE_COMPARE_PAIR
+    uint32_t publication,source,ages[3],next;
+#endif
 } wide_trace;
 
 static void wide_guest(bool wide,uint32_t frame,unsigned page,bool finished) {
@@ -134,10 +140,35 @@ static void wide_submit_end(uint32_t status) {
     if(status==2) {++f->busy;return;}
     if(status==1) {
         if(wide_after_end() && !wide_trace.totals.finished) wide_account(f,now);
+#ifdef SPECTRUM_WIDE_COMPARE_PAIR
+        wide_trace.publication=f->bank.published;
+        wide_trace.source=f->bank.frame;
+#endif
         wide_trace.sent=true;
     } else ++wide_trace.totals.errors;
     *f=(wide_first){0};
 }
+#ifdef SPECTRUM_WIDE_COMPARE_PAIR
+// The first strip may enter the second slot before the previous transfer
+// finishes. Track the next strip and the tail as well, on the same frames.
+static void wide_accepted(unsigned strip,uint32_t source,bool paired) {
+    wide_totals* t=&wide_trace.totals;
+    if(t->finished || !wide_trace.end_valid) return;
+    if(strip!=wide_trace.next || source!=wide_trace.source) {++t->errors;return;}
+    wide_trace.next=(strip+1)%10;
+    if(strip<2 || strip==9) wide_trace.ages[strip==9?2:strip]=wide_now()-wide_trace.publication;
+    if(strip!=9) return;
+    ++t->complete;
+    t->paired+=paired;
+    for(unsigned i=0;i<3;++i) {
+        const uint32_t age=wide_trace.ages[i];
+        t->ages[i]+=age;
+        if(age>t->maxima[i]) t->maxima[i]=age;
+    }
+}
+#else
+#define wide_accepted(...) ((void)0)
+#endif
 static void wide_closed(void) {
     /* Empty transactions do not replace the end of the last visible frame.
      * A prefetched candidate remains valid across this fence. */

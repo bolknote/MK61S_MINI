@@ -11,12 +11,15 @@ from board import HERE, ROOT, sha256
 from handoff_metrics import FRAME_APPS, FRAME_ORDER
 
 
-def prepare(base, digest, candidate, output):
+def prepare(base, digest, candidate, output, latency_app=None):
     raw = (base / "manifest.json").read_bytes()
     if sha256(raw) != digest:
         raise ValueError("control manifest hash mismatch")
     m = json.loads(raw)
-    if m["experiment"] != "irq-refill" or m["short_feeds"] != [8, 11, 11, 8]:
+    if latency_app:
+        if m["experiment"] != "frame-prefetch" or tuple(m["short_feeds"]) != FRAME_ORDER:
+            raise ValueError("expected the verified frame prefetch comparison")
+    elif m["experiment"] != "irq-refill" or m["short_feeds"] != [8, 11, 11, 8]:
         raise ValueError("expected the control IRQ package")
     for name, expected in m["sha256"].items():
         if (Path(name).parent not in (Path("."), Path("WDWN1201")) or
@@ -31,12 +34,21 @@ def prepare(base, digest, candidate, output):
     for name in m["sha256"]:
         src = HERE if name in ("board.py", "handoff_metrics.py") else base
         shutil.copyfile(src / name, package / name)
+    if latency_app:
+        from latency import TRACE_BYTES
+        # Promote the previous winner, keeping the resident and Z80 input identical.
+        shutil.copyfile(base / "CANDIDATE.APP", package / "WDWN1201/ZXVIDEO.APP")
+        shutil.copyfile(latency_app, package / "LATENCY.APP")
+        shutil.copyfile(HERE / "latency.py", package / "latency.py")
+        (package / "TRACE.BIN").write_bytes(bytes(TRACE_BYTES))
+        m.update(latency=True)
+    else:
+        del m["diagnostic_feeds"]
     shutil.copyfile(candidate, package / "CANDIDATE.APP")
-    del m["diagnostic_feeds"]
     m.update(experiment="frame-prefetch", control_manifest=digest, short_apps=FRAME_APPS,
              short_feeds=FRAME_ORDER, long_app="candidate", long_feed=11)
-    for name in ("board.py", "handoff_metrics.py", "CANDIDATE.APP"):
-        m["sha256"][name] = sha256((package / name).read_bytes())
+    m["sha256"] = {p.relative_to(package).as_posix(): sha256(p.read_bytes())
+                   for p in sorted(package.rglob("*")) if p.is_file()}
     raw = (json.dumps(m, indent=2) + "\n").encode()
     (package / "manifest.json").write_bytes(raw)
     subprocess.run([sys.executable, package / "board.py", "--sha256", sha256(raw)], cwd=ROOT, check=True)
@@ -48,6 +60,8 @@ if __name__ == "__main__":
     parser.add_argument("--base", type=Path, required=True, help="existing IRQ package directory")
     parser.add_argument("--sha256", required=True, help="agreed control manifest SHA-256")
     parser.add_argument("--candidate", type=Path, required=True)
+    parser.add_argument("--latency-app", type=Path, help="run the paired latency measurements before stock APPs")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    print("Manifest SHA-256", prepare(args.base.resolve(), args.sha256, args.candidate, args.output.resolve()))
+    print("Manifest SHA-256", prepare(args.base.resolve(), args.sha256, args.candidate, args.output.resolve(),
+                                     args.latency_app))

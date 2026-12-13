@@ -22,11 +22,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / ".build/spectrum-wide-probe")
     parser.add_argument("--toolchain", type=Path)
-    parser.add_argument("--compare-bank-age", action="store_true", help="same REPEAT input, bank ages 1/2/2/1")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--compare-bank-age", action="store_true", help="same REPEAT input, bank ages 1/2/2/1")
+    mode.add_argument("--latency-only", action="store_true", help="build LATENCY.APP for prepare_frame.py")
     args = parser.parse_args()
     build = args.output.resolve()
     sd = build / "WDWN1201"
-    sd.mkdir(parents=True, exist_ok=True)
+    build.mkdir(parents=True, exist_ok=True)
     arm = build / "arm"
     command = [sys.executable, str(ROOT / "tools/apps/portable/build_portable_app.py"),
                "--target", "picocalc-pico-h", "--shared-runtime", "--optimize-size",
@@ -35,9 +37,17 @@ def main():
                "--output-dir", str(arm)]
     if args.compare_bank_age:
         command.extend(["--define", "SPECTRUM_WIDE_COMPARE_BANK_AGE"])
+    if args.latency_only:
+        command.extend(["--define", "SPECTRUM_WIDE_COMPARE_PAIR"])
     for source in [HERE / "app.c", *[ROOT / s for s in SOURCES[1:]]]:
         command.extend(["--source", str(source)])
     subprocess.run(command, cwd=ROOT, check=True)
+    if args.latency_only:
+        target = build / "LATENCY.APP"
+        shutil.copyfile(arm / "ZXVIDEO.APP", target)
+        print(target, hashlib.sha256(target.read_bytes()).hexdigest())
+        return
+    sd.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(arm / "ZXVIDEO.APP", sd / "ZXVIDEO.APP")
     module = build_release_sound(build / "m3", args.toolchain)
     shutil.copyfile(module["package"], sd / "AY.S3M")

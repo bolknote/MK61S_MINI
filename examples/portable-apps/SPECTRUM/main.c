@@ -15,6 +15,9 @@
 #ifndef SPECTRUM_WIDE_RETAIN_TWO_FRAMES
 #define SPECTRUM_WIDE_RETAIN_TWO_FRAMES 1
 #endif
+#ifndef SPECTRUM_WIDE_PAIR
+#define SPECTRUM_WIDE_PAIR 1
+#endif
 
 static const mk61_app_services* services;
 static inline uint32_t pacing_clock_us(void) {
@@ -89,7 +92,7 @@ typedef struct {
 #if SPECTRUM_HAS_PENTAGON
     uint32_t ready_guard_us,capture_guard_us;
     uint8_t alternate_ttl; // Remaining Wide publications, including the frame that selected the bank.
-    bool clipped,gap_right,prefetched;
+    bool clipped,gap_right,prefetched,paired;
     spectrum_wide_gap gaps[SPECTRUM_WIDE_STRIPS];
 #endif
     spectrum_video_damage patches[SPECTRUM_HAS_PENTAGON?SPECTRUM_WIDE_STRIPS:3];
@@ -553,9 +556,10 @@ static void prefetch_wide(video_output* out) {
     const spectrum_pentagon_changes* changes=machine.pentagon_video;
     // A two-frame-old selection only fills a redundant repeat. A write to
     // either bank gives the newest guest screen priority over that selection.
-    const unsigned mask=age==2?3u:(1u<<page);
+    unsigned mask=1u<<page;
+    if(age==2) mask=3;
     if(!changes || changes->mode!=SPECTRUM_VIDEO_WIDE || (changes->repaint&mask)) return;
-    for(unsigned bank=0;bank<2;++bank) if(mask&(1u<<bank))
+    for(unsigned bank=0;mask;++bank,mask>>=1) if(mask&1u)
         for(unsigned strip=0;strip<SPECTRUM_WIDE_STRIPS;++strip)
             if(changes->strips[bank][strip].bottom) return;
 
@@ -682,6 +686,7 @@ static __attribute__((noinline)) bool video_present(video_output* out,uint8_t* w
         SPECTRUM_WIDE_OBSERVE(submit_end,status);
         if(status!=1) return status==2;
 #if SPECTRUM_HAS_PENTAGON
+        SPECTRUM_WIDE_OBSERVE(accepted,out->next,out->saved.frames,out->paired);
         if(split) {
             if(!out->gap_right) {out->gap_right=true;out->ready=false;return true;}
             out->gap_right=false;
@@ -700,6 +705,16 @@ next_strip:
         out->valid[out->page]=1;
         out->page^=1;
     } else if(out->transaction) {
+#if SPECTRUM_HAS_PENTAGON
+        // A prefetched Wide snapshot uses the same fixed panel origin. Let
+        // PRESENT retry the prepared strip in the existing FIFO. Fence at
+        // least every other frame so a transfer fault still forces repaint.
+        if(SPECTRUM_WIDE_PAIR && out->prefetched && out->ready && out->part.height && !out->paired) {
+            SPECTRUM_WIDE_OBSERVE(closed);
+            out->paired=true;out->prefetched=false;out->next=0;
+            return true;
+        }
+#endif
         const unsigned status=color(MK61_COLOR_SCROLL_END,NULL);
         if(status==2) {
 #if SPECTRUM_HAS_PENTAGON
@@ -707,6 +722,9 @@ next_strip:
 #endif
             return true;
         }
+#if SPECTRUM_HAS_PENTAGON
+        out->paired=false;
+#endif
         if(!status) {
             if(out->repainted) return false;
             out->clear=out->repainted=true;out->next=0;

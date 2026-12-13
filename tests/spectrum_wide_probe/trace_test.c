@@ -31,6 +31,13 @@ static void exercise(uint32_t start) {
     assert(t.read_us==5 && t.decode_us==8 && t.prep_wait_us==3 && t.ready_wait_us==6);
     assert(t.queue_us==19 && t.queue_call_us==7 && t.busy_replies==1 && !t.unmatched && !t.errors);
     assert(t.source_age_us==46 && t.source_max_us==46); // The repeated frame itself was published at 118.
+#ifdef SPECTRUM_WIDE_COMPARE_PAIR
+    wide_accepted(0,3,false);
+    at(165);
+    for(unsigned i=1;i<10;++i) wide_accepted(i,3,false);
+    t=wide_trace.totals;
+    assert(t.complete==1 && t.paired==0 && t.ages[0]==46 && t.ages[1]==47 && t.ages[2]==47);
+#endif
 
     /* Prefetch a previous guest bank while the last visible frame still owns the LCD. */
     at(166);wide_guest(true,4,0,false);
@@ -46,6 +53,11 @@ static void exercise(uint32_t start) {
     assert(t.prefetched==1 && t.early_ready==1 && t.early_latches==1);
     assert(t.read_us==5 && t.decode_us==8 && t.early_read_us==5 && t.early_decode_us==10);
     assert(t.queue_call_us==12 && t.busy_replies==1 && !t.errors && !t.unmatched);
+#ifdef SPECTRUM_WIDE_COMPARE_PAIR
+    for(unsigned i=0;i<10;++i) wide_accepted(i,4,true);
+    t=wide_trace.totals;
+    assert(t.complete==2 && t.paired==1 && t.ages[2]==89 && t.maxima[0]==46 && t.maxima[2]==47);
+#endif
 
     /* First band empty, second band visible. FLASH starts a new availability period. */
     at(210);wide_closed();
