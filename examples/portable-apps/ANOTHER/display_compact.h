@@ -8,7 +8,7 @@ typedef struct { uint8_t x0, x1, y0, y1; } aw_display_window;
  * comparing the previous frame, so it may be the same borrowed framebuffer.
  * Rectangle submissions copy their pixels synchronously. All buffers are
  * owned by the caller. */
-typedef struct {
+typedef struct aw_display_compact {
     uint8_t *previous, *scratch;
     uint32_t capacity, scratch_bytes, external_base;
     union {
@@ -21,6 +21,12 @@ typedef struct {
     const aw_display_window *windows;
     uint8_t window_count;
     bool valid, external;
+    /* A predicted strip came from the other LCD page. Compare against
+     * that page once, then refresh our own PSRAM snapshot. */
+    const struct aw_display_compact *source;
+    uint32_t refresh;
+    bool paced, pack_ahead;
+    uint8_t lead_ms;
 } aw_display_compact;
 typedef bool (*aw_display_wait_fn)(void *ctx);
 #ifdef __cplusplus

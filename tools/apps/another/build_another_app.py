@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,6 +20,35 @@ SOURCES = ["main.c", "assets.c", "prepared.c", "video.c", "display.c", "display_
            "display_storm.cpp"]
 
 
+def text_resource(toolchain, directory):
+    """Extract the exact tables used by the native tools, without running target code."""
+    directory.mkdir(parents=True, exist_ok=True)
+    suffix = ".exe" if os.name == "nt" else ""
+    obj = directory / "text-tables.o"
+    subprocess.run([toolchain / ("arm-none-eabi-gcc" + suffix), "-std=c11", "-Os", "-mcpu=cortex-m0plus",
+                    "-mthumb", "-fdata-sections", "-c", ROOT / "examples/portable-apps/ANOTHER/text.c",
+                    "-o", obj], check=True)
+    data = bytearray()
+    for symbol in ("aw_font", "packed_strings"):
+        path = directory / (symbol + ".bin")
+        subprocess.run([toolchain / ("arm-none-eabi-objcopy" + suffix), "-O", "binary", "-j",
+                        ".rodata." + symbol, obj, path], check=True)
+        section = path.read_bytes()
+        if not section or (symbol == "aw_font" and len(section) != 96 * 8):
+            raise ValueError(f"invalid text section {symbol}")
+        data.extend(section)
+    return bytes(data)
+
+
+def text_defines(data):
+    if not 96 * 8 + 4 <= len(data) <= 4096:
+        raise ValueError("text tables must fit a single SD read")
+    checksum = 2166136261
+    for value in data:
+        checksum = ((checksum ^ value) * 16777619) & 0xFFFFFFFF
+    return (f"AW_TEXT_HASH=0x{checksum:08x}u", f"AW_TEXT_BYTES={len(data)}u")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", type=Path)
@@ -26,15 +56,21 @@ def main():
     parser.add_argument("--output-dir", type=Path, default=ROOT / ".build/game-library/sd/Games/Another World")
     args = parser.parse_args()
     src = ROOT / "examples/portable-apps/ANOTHER"
+    toolchain = compiler_bin(args.toolchain)
+    tables = text_resource(toolchain, args.build_dir)
     command = [sys.executable, str(ROOT / "tools/apps/portable/build_portable_app.py"),
                "--target", "picocalc-pico-h", "--shared-runtime", "--name", "ANOTHER",
-               "--arm-toolchain-bin", str(compiler_bin(args.toolchain)), "--output-dir", str(args.build_dir),
+               "--arm-toolchain-bin", str(toolchain), "--output-dir", str(args.build_dir),
                "--source", str(ROOT / "code/zx0.cpp")]
+    for definition in text_defines(tables):
+        command += ["--define", definition]
     for name in SOURCES:
         command += ["--source", str(src / name)]
     command += ["--source", str(ROOT / "sdk/portable/rp2040_divide.S")]
     subprocess.run(command, check=True)
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    (args.build_dir / "AWTEXT.BIN").write_bytes(tables)
+    shutil.copy2(args.build_dir / "AWTEXT.BIN", args.output_dir / "AWTEXT.BIN")
     shutil.copy2(args.build_dir / "ANOTHER.APP", args.output_dir / "ANOTHER.APP")
     shutil.copy2(src / "README.md", args.output_dir / "manual.md")
     (args.output_dir / "Play.txt").write_text("ANOTHER.APP\n", encoding="ascii")
@@ -44,6 +80,7 @@ def main():
     shutil.copy2(ROOT / "third_party/rp2040-softfloat/LICENSE.TXT", args.output_dir / "RP2040-LICENSE.txt")
     shutil.copy2(ROOT / "tools/apps/packer/third_party/zx0/LICENSE", args.output_dir / "ZX0-LICENSE.txt")
     report = json.loads((args.build_dir / "ANOTHER.json").read_text())
+    report["text_sha256"] = hashlib.sha256(tables).hexdigest()
     if cache := prepare(args.output_dir):
         report["storm_cache_sha256"] = hashlib.sha256(cache.read_bytes()).hexdigest()
         exit_cache = args.output_dir / "AWEXIT.BIN"
@@ -54,6 +91,7 @@ def main():
     report["hardware_verified"] = False
     (args.build_dir / "manifest.json").write_text(json.dumps(report, indent=2) + "\n")
     print("Another World APP: " + str(args.output_dir / "ANOTHER.APP"))
+    print("Required font and text: " + str(args.output_dir / "AWTEXT.BIN"))
 
 
 if __name__ == "__main__":

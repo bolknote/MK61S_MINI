@@ -6,6 +6,7 @@
 #include "display_storm.h"
 #include "pacing.h"
 #include "prepared.h"
+#include "text.h"
 #include <stddef.h>
 #include <string.h>
 
@@ -40,6 +41,7 @@ static struct {
     uint32_t deadline, strip_hash, ids[AW_VIDEO_BANDS];
     uint16_t palette[16], frame;
     uint8_t white_page, first_row, staged_rows, bound_page;
+    uint8_t clip_after;
     enum exit_job pending;
     bool enabled, clipping, capture, saved, failed;
 } storm_exit;
@@ -273,7 +275,14 @@ static bool present_rect(void *ctx, unsigned x, unsigned y, unsigned width, unsi
         const unsigned result = try_rect(ctx, x, y, width, height, pixels, palette, clear);
         if (result == 1) break;
         if (result != 2 || input.quit || pump_failed) return false;
-        if (pages_ready && !aw_display_pages_write_one(pages_display)) return false;
+        if (pages_ready && pages_display->pending_bands) {
+            const aw_display_compact *slot = pages_display->slot[pages_display->selected];
+            /* A large cached rectangle can still occupy the encoder's
+             * scratch band until the panel accepts the retry. */
+            if ((pixels != slot->scratch ||
+                 width * height / 2 + AW_VIDEO_BAND_ROWS * AW_VIDEO_STRIDE <= slot->scratch_bytes) &&
+                !aw_display_pages_write_one(pages_display)) return false;
+        }
         if (scroll_ready && !aw_video_write_one(video)) return false;
         pump(NULL);
     }
@@ -313,6 +322,11 @@ static unsigned page_latch_at(void *ctx, unsigned page, uint32_t deadline, bool 
 }
 static bool page_rect(void *ctx, unsigned x, unsigned y, unsigned width, unsigned height,
                       const uint8_t *pixels, const uint16_t *palette, bool clear) {
+    /* A moved page can already have an exact suffix in GRAM. */
+    if (storm_exit.clip_after) {
+        if (y >= storm_exit.clip_after) return true;
+        if (y + height > storm_exit.clip_after) height = storm_exit.clip_after - y;
+    }
     (void)clear;
     if (storm_exit.clipping) {
         if (x || width != AW_VIDEO_WIDTH || pages_display->selected != storm_exit.white_page) return false;
@@ -451,6 +465,7 @@ static bool present_exit(void *ctx, const uint8_t *pixels, const uint16_t *palet
         spare_command(MK61_COLOR_PAGE_REBASE) == 1) {
         p->slot[storm_exit.white_page]->valid = false;
         storm_exit.clipping = true;
+        storm_exit.staged_rows = 0;
     }
     if (n == EXIT_SMALL && !storm->ready && ids && p->selected == page && slot->valid &&
         !memcmp(slot->palette, palette, sizeof(slot->palette)) &&
@@ -479,11 +494,183 @@ static bool present_exit(void *ctx, const uint8_t *pixels, const uint16_t *palet
     }
     return ok;
 }
+/* After the storm and its final delayed window have retired, reuse the last
+ * 80 rows of their PSRAM reservation. These are live VM indices, not a
+ * prerecorded frame. The target still goes through the normal band diff. */
+enum { FLASH_FIRST = 2472, FLASH_LAST = 2494, SEED_BYTES = EXIT_ROWS * AW_VIDEO_STRIDE };
+static struct {
+    bool enabled, moving;
+    uint8_t page, first, rows, bands;
+} flash;
+
+static bool future_palette(unsigned index, uint16_t *palette) {
+    const aw_asset_entry *a = &assets->entries[vm->palette_id];
+    return aw_video_read_palette(video, a->store_offset, a->size, index, palette);
+}
+static bool send_rows(const uint8_t *pixels, unsigned y, unsigned rows, const uint16_t *palette) {
+    return present_rect(NULL, 0, y, AW_VIDEO_WIDTH, rows, pixels + y * AW_VIDEO_STRIDE, palette, false);
+}
+
+/* While the current page is still visible its ordinary snapshot must stay
+ * intact. Store a separate copy of each speculative strip for frame 2483. */
+static bool seed_spare(unsigned page, const uint8_t *pixels, unsigned rows) {
+    unsigned side = scroll_control(MK61_COLOR_PAGE_SPARE, sizeof(page), &page);
+    if (!side) return !flash.rows; /* Older panels support zero or one move. */
+    if (side != 3 && side != 4) return false;
+    const unsigned first = side == 3 ? 0 : AW_VIDEO_HEIGHT - EXIT_ROWS;
+    const bool repeat = rows == EXIT_ROWS;
+    if (!flash.rows) {
+        flash.page = page;
+        flash.first = first;
+        if (!future_palette(repeat ? 23 : 26, storm_exit.palette)) return false;
+    }
+    const unsigned y = first + flash.rows;
+    if (page != flash.page || first != flash.first || flash.rows + rows > EXIT_ROWS ||
+        !send_rows(pixels, y, rows, storm_exit.palette)) return false;
+    /* For the repeat move the visible page itself is the exact snapshot. */
+    if (!repeat) {
+        for (unsigned r = 0; r < rows; r += 16) {
+            if (!store_write(NULL, external.size - SEED_BYTES + (flash.rows + r) * AW_VIDEO_STRIDE,
+                             pixels + (y + r) * AW_VIDEO_STRIDE, 16 * AW_VIDEO_STRIDE)) return false;
+        }
+        if (!page_select(NULL, page)) return false;
+    }
+    flash.rows += rows;
+    return true;
+}
+
+static bool bind_spare(void) {
+    aw_display_compact *slot = pages_display->slot[flash.page];
+    const unsigned size = AW_VIDEO_BAND_ROWS * AW_VIDEO_STRIDE;
+    /* aw_display_band_store packs into the far end of shared scratch. */
+    for (unsigned i = 0; i < EXIT_ROWS / AW_VIDEO_BAND_ROWS; ++i) {
+        const unsigned n = flash.first / AW_VIDEO_BAND_ROWS + i;
+        if (!store_read(NULL, external.size - SEED_BYTES + i * size, slot->scratch, size) ||
+            !aw_display_band_store(slot, n, slot->scratch)) return false;
+        pages_display->identities[flash.page][n] = 0;
+        pump(NULL);
+    }
+    return true;
+}
+
+/* Fill the inactive page in three slices, keeping the visible writeback
+ * bound to the old slot until the renderer has finished that frame. */
+static bool seed_hidden(unsigned page, const uint8_t *pixels) {
+    const unsigned hidden = page ^ 1u;
+    aw_display_compact *slot = pages_display->slot[hidden];
+    const uint32_t *ids = aw_video_band_identities(video);
+    if (!flash.bands) {
+        slot->valid = false;
+        pages_display->solid[hidden] = -1;
+        if (!future_palette(24, slot->palette)) return false;
+    }
+    const unsigned end = storm_exit.frame == 2481 ? AW_VIDEO_BANDS : flash.bands + 8u;
+    if (!page_select(NULL, hidden) ||
+        !send_rows(pixels, flash.bands * AW_VIDEO_BAND_ROWS,
+                   (end - flash.bands) * AW_VIDEO_BAND_ROWS, slot->palette)) return false;
+    for (; flash.bands < end; ++flash.bands) {
+        unsigned i = flash.bands;
+        if (!aw_display_band_store(slot, i, pixels + i * AW_VIDEO_BAND_ROWS * AW_VIDEO_STRIDE)) return false;
+        pages_display->identities[hidden][i] = ids[i];
+        pump(NULL);
+    }
+    slot->valid = end == AW_VIDEO_BANDS;
+    return page_select(NULL, page);
+}
+
+static bool wait_for_flash(void *ctx) {
+    aw_display_pages *p = pages_display;
+    const unsigned n = storm_exit.frame, page = p->visible;
+    if (page != p->selected || !p->pending_pixels) return wait_for_frame(ctx);
+    const aw_display_compact *slot = p->slot[page];
+    if (n >= 2475 && n <= 2478 && !seed_spare(page, p->pending_pixels, n == 2478 ? 32 : 16)) return false;
+    if (n >= 2479 && n <= 2481 && !seed_hidden(page, p->pending_pixels)) return false;
+    if (slot->pack_ahead) {
+        while (p->pending_bands) {
+            if (!aw_display_pages_write_one(p)) return false;
+            pump(NULL);
+            if (pump_failed || input.quit) return false;
+        }
+    }
+    return wait_for_frame_lead(ctx, slot->lead_ms);
+}
+
+static unsigned head_rows(void) { return flash.first ? 72 : 64; }
+static unsigned head_start(void) { return flash.first ? 0 : EXIT_ROWS; }
+
+/* At SHOW the just-displayed pixels are still bound to their own slot.
+ * REBASE selects the old page, so the first transfer can overlap the VM
+ * without a SELECT or a change to the pending writeback destination. */
+static bool show_flash(void *ctx, unsigned page) {
+    aw_display_pages *p = pages_display;
+    unsigned target = flash.page;
+    if (!page_show(ctx, page) || !p->pending_pixels) return false;
+    if (storm_exit.frame == 2483 && flash.moving) {
+        flash.moving = false;
+        flash.rows = 0;
+        return seed_spare(page, p->pending_pixels, EXIT_ROWS);
+    }
+    if (flash.rows != EXIT_ROWS || (storm_exit.frame != 2482 && storm_exit.frame != 2484)) return true;
+    if (page == target || scroll_control(MK61_COLOR_PAGE_REBASE, sizeof(target), &target) != 1) return false;
+    flash.moving = true;
+    return send_rows(p->pending_pixels, head_start(), head_rows(), storm_exit.palette);
+}
+
+static bool finish_move(const uint8_t *pixels, const uint16_t *palette) {
+    aw_display_pages *p = pages_display;
+    const unsigned page = flash.page, y = head_start(), rows = head_rows();
+    aw_display_compact *slot = p->slot[page], *source = p->slot[p->visible];
+    if (page == p->visible || !source->valid || !slot->valid ||
+        memcmp(storm_exit.palette, palette, sizeof(slot->palette)) ||
+        !memcmp(source->palette, palette, sizeof(slot->palette))) return false;
+    p->selected = page;
+    if (!send_rows(pixels, y + rows, AW_VIDEO_HEIGHT - EXIT_ROWS - rows, palette)) return false;
+    /* An exact prediction can require a snapshot write even when it needs
+     * no LCD corrections. Only nonzero, equal identities prove a match. */
+    if (!flash.first) storm_exit.clip_after = y + rows;
+    slot->source = source;
+    for (unsigned i = y / AW_VIDEO_BAND_ROWS; i < (y + rows) / AW_VIDEO_BAND_ROWS; ++i) {
+        uint32_t id = p->identities[p->visible][i];
+        if (!id || id != p->identities[page][i]) {
+            slot->refresh |= 1u << i;
+            p->identities[page][i] = id;
+        }
+    }
+    memcpy(slot->palette, palette, sizeof(slot->palette));
+    return true;
+}
+
+static bool present_flash(void *ctx, const uint8_t *pixels, const uint16_t *palette, const uint32_t *ids) {
+    aw_display_pages *p = pages_display;
+    unsigned n = storm_exit.frame;
+    if (!ids || p->visible > 1) return false;
+    aw_display_compact *slot = p->slot[p->visible];
+    /* Only retire a visible snapshot when its replacement will be drawn
+     * on the other page. An unexpected VM branch needs a full repaint. */
+    if (flash.rows == EXIT_ROWS && (n == 2482 || n == 2484) &&
+        (p->visible != flash.page || !slot->valid || !memcmp(slot->palette, palette, sizeof(slot->palette))))
+        return false;
+    slot->paced = true;
+    slot->pack_ahead = n >= 2473 && n <= 2477;
+    slot->lead_ms = 0;
+    if (n == 2482 && flash.rows == EXIT_ROWS && !bind_spare()) return false;
+    if (flash.moving && !finish_move(pixels, palette)) return false;
+    bool ok = aw_display_pages_present(p, pixels, palette, ids, page_select, show_flash,
+                                       page_rect, wait_for_flash, ctx);
+    storm_exit.clip_after = 0;
+    slot->paced = false;
+    if (n == 2485) flash.moving = false;
+    return ok;
+}
+
 static bool present(void *ctx, const uint8_t *pixels, const uint16_t *palette) {
     const bool intro = vm->part == AW_STORM_PART;
     if (storm_exit.pending) (void)flush_exit_job(true);
     if (input.quit || pump_failed) return false;
-    if (!intro && storm_exit.frame) storm_exit.enabled = false;
+    if (!intro && storm_exit.frame) {
+        if (flash.moving) storm_exit.failed = true;
+        storm_exit.enabled = flash.enabled = false;
+    }
     /* Other parts can overwrite either LCD page while the intro is paused. */
     if (!intro && storm && storm->at) storm->ready = false;
     const bool gameplay = vm->part >= AW_VM_FIRST_PART + 2;
@@ -519,6 +706,8 @@ static bool present(void *ctx, const uint8_t *pixels, const uint16_t *palette) {
     }
     if (pages_ready) {
         const uint32_t *identities = aw_video_band_identities(video);
+        if (flash.enabled && storm_exit.frame == FLASH_FIRST &&
+            (storm->ready || aw_storm_frame_hash(pixels, palette) != 0xaee3d52fu)) flash.enabled = false;
         bool shown = false;
         if (!storm_exit.failed) {
             if (storm->ready && intro)
@@ -526,17 +715,24 @@ static bool present(void *ctx, const uint8_t *pixels, const uint16_t *palette) {
                                                &storm_lcd, present_pages, ctx);
             else if (storm_exit.enabled && intro && storm_exit.frame >= EXIT_BLACK)
                 shown = present_exit(ctx, pixels, palette, identities);
+            else if (flash.enabled && intro && storm_exit.frame >= FLASH_FIRST)
+                shown = present_flash(ctx, pixels, palette, identities);
             else
                 shown = present_pages(ctx, pixels, palette, identities, 0);
         }
-        if (storm_exit.enabled && intro) {
-            if (shown && storm_exit.frame >= 2443 && storm_exit.frame <= 2446) shown = stage_exit_strip();
-            if (!shown || ++storm_exit.frame > EXIT_WINDOWS) storm_exit.enabled = false;
+        if ((storm_exit.enabled || flash.enabled) && intro) {
+            if (shown && storm_exit.enabled && storm_exit.frame >= 2443 && storm_exit.frame <= 2446)
+                shown = stage_exit_strip();
+            if (++storm_exit.frame > EXIT_WINDOWS) storm_exit.enabled = false;
+            /* An incomplete/invalid AWEXIT strip still owns the panel's
+             * reservation. Never append a different prediction to it. */
+            if (storm_exit.frame > EXIT_COLOR && storm_exit.staged_rows) flash.enabled = false;
+            if (storm_exit.frame > FLASH_LAST) flash.enabled = false;
         }
         if (storm_exit.failed) shown = false;
         if (shown) return !input.quit && !pump_failed;
         storm_exit.pending = EXIT_IDLE;
-        storm_exit.enabled = storm_exit.failed = false;
+        storm_exit.enabled = storm_exit.failed = flash.enabled = false;
         if (assets->fault || !wait_for_frame(ctx) || !end_pages()) return false;
         /* An optional display transaction failed: restore a complete ordinary
          * frame, with no assumptions about either partially written page. */
@@ -578,6 +774,7 @@ int main(void) {
     /* The firmware reserves a separate stack. Keeping long-lived state there
      * leaves a larger contiguous heap block for the video-page cache. */
     memset(&storm_exit, 0, sizeof(storm_exit));
+    memset(&flash, 0, sizeof(flash));
     aw_assets asset_state; assets = &asset_state;
     aw_video video_state; video = &video_state;
     aw_audio audio_state; audio = &audio_state;
@@ -594,6 +791,9 @@ int main(void) {
     int16_t pending_samples[AW_AUDIO_BLOCK]; pending = pending_samples;
     const char *error = NULL; bool graphics = false, paired_frames = false;
     bool audio_prepared = false, arena_reserved = false; uint32_t compute = 0;
+#ifdef AW_TEXT_HASH
+    mk61_service_buffer text_storage = mk61_app_buffer_request();
+#endif
     services = mk61_app_get_services(mk61_api, MK61_SERVICE_CAP_BUFFERS | MK61_SERVICE_CAP_EXTERNAL_BUFFERS |
         MK61_SERVICE_CAP_COLOR_DISPLAY | MK61_SERVICE_CAP_TEXT_COLORS | MK61_SERVICE_CAP_FILE_BYTES | MK61_SERVICE_CAP_AUDIO_STREAM);
     if (!services) { message("Update PicoCalc", "firmware / PSRAM"); return 0; }
@@ -659,17 +859,38 @@ int main(void) {
      * direct buffer to cache a game page. Once the old frame is compared,
      * the same borrowed framebuffer is scratch for the color rectangles. */
     mk61_service_framebuffer borrowed = {0};
-    if (previous_frame.data && assets->used <= assets->capacity &&
-        5 * AW_VIDEO_PAGE_BYTES <= assets->capacity - assets->used &&
+    const bool framebuffer =
         services->call(MK61_SERVICE_DISPLAY, MK61_SERVICE_DISPLAY_FRAMEBUFFER, sizeof(borrowed), 0, &borrowed) &&
-        borrowed.pixels && borrowed.bytes >= 12800 && borrowed.width == 320 && borrowed.height == 320 &&
+        borrowed.pixels && borrowed.bytes >= 12800 && borrowed.width == 320 && borrowed.height == 320;
+#ifdef AW_TEXT_HASH
+    /* A full APP plus the mandatory PCM buffer and 64,000 bytes of video
+     * leave no heap for these tables. Read them once before entering the VM. */
+    enum { bitmap_bytes = (12800 - AW_TEXT_BYTES) & ~7u };
+    uint8_t *tables = NULL;
+    if (framebuffer) tables = borrowed.pixels + bitmap_bytes;
+    else if (acquire_direct(&text_storage, AW_TEXT_BYTES)) tables = text_storage.data;
+    else if (previous_frame.data) {
+        tables = previous_frame.data;
+        previous_frame.data = NULL;
+    }
+    if (!tables) { error = "Not enough memory"; goto done; }
+    if (file_size("AWTEXT.BIN") != AW_TEXT_BYTES || !file_read("AWTEXT.BIN", 0, tables, AW_TEXT_BYTES) ||
+        strip_hash(AW_STORM_HASH_INIT, tables, AW_TEXT_BYTES) != AW_TEXT_HASH) {
+        error = "Check AWTEXT.BIN"; goto done;
+    }
+    aw_font = tables;
+#else
+    enum { bitmap_bytes = 12800 };
+#endif
+    if (previous_frame.data && assets->used <= assets->capacity &&
+        5 * AW_VIDEO_PAGE_BYTES <= assets->capacity - assets->used && framebuffer &&
         aw_video_use_spare(video, previous_frame.data)) {
         /* The native bitmap stays borrowed until graphics_end. Keep the two-page
          * metadata at its aligned end and leave the prefix to the renderer. */
-        const uintptr_t end = (uintptr_t)(borrowed.pixels + 12800);
+        const uintptr_t end = (uintptr_t)(borrowed.pixels + bitmap_bytes);
         const uintptr_t start = (end - sizeof(*page_state)) & ~(uintptr_t)(_Alignof(struct page_workspace) - 1);
         const unsigned scratch = (unsigned)(start - (uintptr_t)borrowed.pixels);
-        _Static_assert(sizeof(*page_state) + _Alignof(struct page_workspace) + AW_STORM_BLOCK <= 12800,
+        _Static_assert(sizeof(*page_state) + _Alignof(struct page_workspace) + AW_STORM_BLOCK <= bitmap_bytes,
                        "each storm rectangle must fit before the page metadata");
         page_state = (struct page_workspace *)start;
         pages_display = &page_state->pages;
@@ -730,6 +951,7 @@ int main(void) {
                     storm->tail.black_before_rows[2] = 80;
                     storm_lcd.wait = wait_for_storm_125;
                     storm_exit.enabled = file_size(exit_cache) == sizeof(storm_exit.palette) + 2 * EXIT_ROWS * AW_VIDEO_STRIDE;
+                    flash.enabled = external.size - (second + AW_VIDEO_PAGE_BYTES) >= SEED_BYTES;
                 }
             }
         }
@@ -755,6 +977,9 @@ done:
         mk61_api->graphics_end();
     }
     drop_background();
+#ifdef AW_TEXT_HASH
+    if (text_storage.handle) mk61_app_buffer_release(services, text_storage.handle);
+#endif
     if (previous_frame.handle) mk61_app_buffer_release(services, previous_frame.handle);
     if (screen.handle) mk61_app_buffer_release(services, screen.handle);
     if (arena_reserved) (void)mk61_app_buffer_unreserve(services);

@@ -314,8 +314,11 @@ int main(int argc, char **argv) {
         puts("APP loading canceled with one Escape, progress text cleared");
         return 0;
     }
-    const unsigned expected_releases = reject_previous || reject_borrowed || reject_background ? 2u :
+    unsigned expected_releases = reject_previous || reject_borrowed || reject_background ? 2u :
         reject_pair || split_background ? 4u : 3u;
+#ifdef AW_TEXT_HASH
+    if (reject_borrowed) ++expected_releases; /* Separate table buffer. */
+#endif
     assert(presents >= 30 && audio_samples > 0 && releases == expected_releases && !unexpected_extra_acquisitions && ended);
     assert(saw_pair == !(reject_pair || reject_previous));
     if (split_background) assert(saw_head && saw_tail && !saw_background);

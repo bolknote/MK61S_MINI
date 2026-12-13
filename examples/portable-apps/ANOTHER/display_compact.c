@@ -155,7 +155,8 @@ static bool unpack_band(const uint8_t *packed, unsigned size, uint8_t *pixels) {
 static uint8_t *band_buffer(const aw_display_compact *d) {
     return d->scratch + d->scratch_bytes - BAND_BYTES;
 }
-static bool read_band(aw_display_compact *d, unsigned band) {
+static bool read_band(const aw_display_compact *d, unsigned band) {
+    if (d->refresh & (1u << band)) d = d->source;
     const unsigned size = d->band_sizes[band];
     if (!size || size > BAND_BYTES) return false;
     const uint32_t offset = d->external_base + band * BAND_BYTES;
@@ -271,7 +272,35 @@ static bool prepare(aw_display_compact *d, const uint8_t *pixels, const uint16_t
             rects[count++] = next;
         }
     }
+    if (banded) {
+        *dirty |= d->refresh;
+        d->refresh = 0;
+    }
+    unsigned packed = 0;
+    if (banded && wait && d->paced && !full && count) {
+        unsigned bytes = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            const rectangle r = rects[i];
+            bytes += (r.x1 - r.x0) * (r.y1 - r.y0);
+        }
+        /* Reserve the last band for PSRAM compression during the wait.
+         * Each INDEX4 byte expands to four bytes on the panel bus. */
+        d->pack_ahead = d->pack_ahead && count == 3 && bytes <= d->scratch_bytes - BAND_BYTES;
+        const unsigned lead = (4 * bytes + (d->pack_ahead ? 2500u : 4000u) * count) / 2160u;
+        d->lead_ms = lead > 9 ? 9 : lead;
+        if (d->pack_ahead) {
+            for (unsigned i = 0; i < count; ++i) {
+                const rectangle r = rects[i];
+                unsigned width = r.x1 - r.x0;
+                for (unsigned row = r.y0; row < r.y1; ++row) {
+                    memcpy(d->scratch + packed, pixels + row * AW_VIDEO_STRIDE + r.x0, width);
+                    packed += width;
+                }
+            }
+        }
+    }
     if (wait && !wait(ctx)) return false;
+    const uint8_t *queued = packed ? d->scratch : NULL;
     const bool clear = !d->valid;
     unsigned transfers = 0;
     for (unsigned i = 0; i < count; ++i) {
@@ -286,7 +315,10 @@ static bool prepare(aw_display_compact *d, const uint8_t *pixels, const uint16_t
                 rows = max_rows;
             const uint8_t *source = pixels + y * AW_VIDEO_STRIDE;
             /* The LCD service copies contiguous full rows directly. */
-            if (!contiguous) {
+            if (queued) {
+                source = queued;
+                queued += rows * row_bytes;
+            } else if (!contiguous) {
                 for (unsigned row = 0; row < rows; ++row)
                     memcpy(d->scratch + row * row_bytes, source + row * AW_VIDEO_STRIDE + r.x0, row_bytes);
                 source = d->scratch;
@@ -360,7 +392,11 @@ bool aw_display_bands_prepare(aw_display_compact *d, const uint8_t *pixels, cons
 
 bool aw_display_band_store(aw_display_compact *d, unsigned band, const uint8_t *source) {
     uint8_t *packed = band_buffer(d);
-    unsigned size = pack_band(source, packed, BAND_BYTES - 1);
+    /* A 40-row storm strip can extend into the compression buffer. The
+     * caller consumes that last band first. Save it verbatim in its slot. */
+    const uintptr_t src = (uintptr_t)source, dst = (uintptr_t)packed;
+    const bool overlaps = src < dst + BAND_BYTES && dst < src + BAND_BYTES;
+    unsigned size = overlaps ? 0 : pack_band(source, packed, BAND_BYTES - 1);
     if (size) source = packed;
     else size = BAND_BYTES;
     if (!aw_assets_write_direct(d->assets, d->external_base + band * BAND_BYTES, source, size)) return false;

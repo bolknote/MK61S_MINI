@@ -206,9 +206,13 @@ bool upload_strip(aw_display_storm &s, aw_display_pages &p, aw_storm_image &imag
         ? lcd.try_draw(ctx, 0, r.y, AW_VIDEO_WIDTH, r.height, slot.scratch, image.palette, false)
         : lcd.draw(ctx, 0, r.y, AW_VIDEO_WIDTH, r.height, slot.scratch, image.palette, false);
     if (result != 1) return result == 2;
-    for (unsigned row = 0; row < r.height; row += AW_VIDEO_BAND_ROWS)
+    // The final source band can overlap the compression area. Save it
+    // first so subsequent compression only touches already stored rows.
+    for (unsigned row = r.height; row; ) {
+        row -= AW_VIDEO_BAND_ROWS;
         if (!aw_display_band_store(&slot, (r.y + row) / AW_VIDEO_BAND_ROWS,
                                    slot.scratch + row * AW_VIDEO_STRIDE)) return false;
+    }
     if (++image.strips == AW_STORM_WARM_FRAMES)
         return aw_display_pages_finish(&p, image.palette, nullptr, -1, true);
     return true;
@@ -242,13 +246,17 @@ bool show_retained(aw_display_storm &s, aw_display_pages &p, const uint8_t *pixe
     if (!store(*slot.assets, base, slot.scratch, bytes, false)) return false;
     slot.valid = false;
     p.pending_pixels = pixels;
-    p.pending_bands = pre.dirty_bands;
+    // Busy polls may compress pending bands into the end of scratch.
+    // A large group of windows still owns that space until the last draw.
+    const bool defer = bytes + AW_VIDEO_BAND_ROWS * AW_VIDEO_STRIDE > slot.scratch_bytes;
+    p.pending_bands = defer ? 0 : pre.dirty_bands;
     bool ok = true;
     for (unsigned i = pre.return_first; ok && i < pre.return_end; ++i) {
         const auto &r = s.rects[i];
         ok = lcd.draw(ctx, r.x * 2u, r.y, r.width * 2u, r.height,
                       slot.scratch + (r.offset - base), palette, false);
     }
+    if (defer) p.pending_bands = pre.dirty_bands;
     ok = ok && lcd.wait(ctx, 0) && lcd.show(ctx, page);
     if (ok) p.visible = page;
     return aw_display_pages_finish(&p, palette, identities, -1, ok);

@@ -25,7 +25,9 @@ after checking its redistribution or user-download terms; a download source is
 not automatically a licence.
 
 For Another World select both the DOS data and `Build ANOTHER.APP`. Both go to
-`Games/Another World`. The catalog
+`Games/Another World`. Copy `ANOTHER.APP` and its required `AWTEXT.BIN` from
+the same build whenever updating the card. The builder extracts the font and
+strings from the interpreter so the two video pages still fit in SRAM. The catalog
 extracts only `MEMLIST.BIN` and `BANK01` through `BANK0D`. The source site's
 "abandonware" label is not treated as permission to redistribute those files.
 It also builds `AWCACHE.BIN` locally from the sound resources on both Unix

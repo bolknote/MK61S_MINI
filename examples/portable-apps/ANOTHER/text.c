@@ -18,6 +18,11 @@
 
 #include "text.h"
 
+#ifdef AW_TEXT_HASH
+/* The SD build keeps the same byte-aligned font and string records in
+ * the borrowed framebuffer. Native tools use the in-process originals. */
+const uint8_t *aw_font;
+#else
 const uint8_t aw_font[] = {
 	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x10, 0x10, 0x10, 0x10, 0x00, 0x10, 0x00,
 	0x28, 0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x24, 0x7E, 0x24, 0x24, 0x7E, 0x24, 0x00,
@@ -230,13 +235,21 @@ _Static_assert(sizeof(packed_strings) == 0 AW_STRING_LIST(AW_STRING_SIZE), "game
 #undef AW_STRING_CHECK
 #undef AW_STRING_DECL
 #undef AW_STRING_LIST
+#endif
 
 const char *aw_text(uint16_t id) {
+#ifdef AW_TEXT_HASH
+    const uint8_t *p = aw_font + 96 * 8;
+    const uint8_t *end = aw_font + AW_TEXT_BYTES;
+    while (end - p >= 4 && p[2] && end - p >= 3 + p[2] && !p[2 + p[2]]) {
+#else
     const uint8_t *p = (const uint8_t *)&packed_strings;
     for (;;) {
+#endif
         const uint16_t code = (uint16_t)(p[0] | (uint16_t)p[1] << 8);
         if (code == 0xFFFF) return 0;
         if (code == id) return (const char *)(p + 3);
         p += 3u + p[2];
     }
+    return 0;
 }

@@ -34,8 +34,10 @@ class IconTests(unittest.TestCase):
             (build/'ANOTHER.json').write_text('{}')
             argv=['build_another_app.py','--build-dir',str(build),'--output-dir',str(output)]
             with mock.patch.object(sys,'argv',argv), mock.patch.object(build_another_app,'compiler_bin',return_value=root), \
+                 mock.patch.object(build_another_app,'text_resource',return_value=bytes(1024)), \
                  mock.patch.object(build_another_app.subprocess,'run'):
                 build_another_app.main()
+                self.assertEqual((output/'AWTEXT.BIN').read_bytes(),bytes(1024))
                 self.assertEqual((output/'autoexec.wbmp').read_bytes(),icons.draw('another-world'))
                 (output/'autoexec.wbmp').rename(output/'AUTOEXEC.WBMP')
                 (output/'AUTOEXEC.WBMP').write_bytes(b'personal icon')

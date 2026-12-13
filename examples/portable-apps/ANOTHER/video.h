@@ -73,6 +73,8 @@ bool aw_video_fill(aw_video *v, uint8_t page, uint8_t color);
 bool aw_video_copy(aw_video *v, uint8_t src, uint8_t dst, int16_t scroll);
 bool aw_video_bitmap(aw_video *v, uint32_t source, uint32_t size);
 bool aw_video_palette(aw_video *v, uint32_t source, uint32_t size, uint8_t palette);
+/* Decode a future palette without changing the one seen by the VM. */
+bool aw_video_read_palette(aw_video *v, uint32_t source, uint32_t size, uint8_t index, uint16_t *out);
 bool aw_video_show(aw_video *v, uint8_t page);
 bool aw_video_char(aw_video *v, uint16_t x, uint16_t y, uint8_t color, const uint8_t glyph[8]);
 bool aw_video_polygon(aw_video *v, uint32_t base, uint32_t size, uint16_t offset,

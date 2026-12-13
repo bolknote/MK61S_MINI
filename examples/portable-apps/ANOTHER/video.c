@@ -512,16 +512,19 @@ bool aw_video_bitmap(aw_video *v, uint32_t source, uint32_t size) {
     mark_dirty(v);
     return true;
 }
-bool aw_video_palette(aw_video *v, uint32_t source, uint32_t size, uint8_t index) {
+bool aw_video_read_palette(aw_video *v, uint32_t source, uint32_t size, uint8_t index, uint16_t *out) {
     uint8_t bytes[32];
-    if (!v || index >= 32 || (uint32_t)index * 32 + 32 > size ||
+    if (!v || !out || index >= 32 || (uint32_t)index * 32 + 32 > size ||
         !aw_assets_read(v->assets, source + (uint32_t)index * 32, bytes, sizeof(bytes))) return false;
     for (unsigned i = 0; i < 16; ++i) {
         const unsigned r = bytes[2 * i] & 15, g = bytes[2 * i + 1] >> 4, b = bytes[2 * i + 1] & 15;
-        v->palette[i] = (uint16_t)((((r << 1) | (r >> 3)) << 11) |
-                                  (((g << 2) | (g >> 2)) << 5) | ((b << 1) | (b >> 3)));
+        out[i] = (uint16_t)((((r << 1) | (r >> 3)) << 11) |
+                            (((g << 2) | (g >> 2)) << 5) | ((b << 1) | (b >> 3)));
     }
     return true;
+}
+bool aw_video_palette(aw_video *v, uint32_t source, uint32_t size, uint8_t index) {
+    return v && aw_video_read_palette(v, source, size, index, v->palette);
 }
 bool aw_video_show(aw_video *v, uint8_t page) {
     if (!v || v->fault) return false;

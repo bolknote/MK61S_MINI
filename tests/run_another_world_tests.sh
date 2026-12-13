@@ -128,10 +128,23 @@ if [ -n "${ANOTHER_WORLD_DATA:-}" ]; then
     "$build_dir/cache-builder" "$ANOTHER_WORLD_DATA"
     "$build_dir/cache-builder" "$ANOTHER_WORLD_DATA" deny
   fi
-  ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -Dmain=another_app_main \
+  # Use the SD build's actual SRAM layout for launch and fragmentation tests.
+  # Bare DOS data sets also work with the interpreter's built-in tables.
+  python3 - "$root" "$ANOTHER_WORLD_DATA/AWTEXT.BIN" >"$build_dir/app-text.h" <<'PY'
+from pathlib import Path
+import sys
+sys.path.insert(0, sys.argv[1])
+from tools.apps.another.build_another_app import text_defines
+resource = Path(sys.argv[2])
+if resource.is_file():
+    for definition in text_defines(resource.read_bytes()):
+        print("#define", definition.replace("=", " "))
+PY
+  ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -Dmain=another_app_main -include "$build_dir/app-text.h" \
     -I"$root/sdk/portable/include" -I"$root/code" \
     -c "$root/examples/portable-apps/ANOTHER/main.c" -o "$build_dir/main.o"
   ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -I"$root/sdk/portable/include" -I"$root/code" \
+    -include "$build_dir/app-text.h" \
     "$root/examples/portable-apps/ANOTHER/assets.c" "$root/examples/portable-apps/ANOTHER/prepared.c" "$root/examples/portable-apps/ANOTHER/video.c" \
     "$root/examples/portable-apps/ANOTHER/vm.c" "$root/examples/portable-apps/ANOTHER/text.c" \
     "$root/examples/portable-apps/ANOTHER/audio.c" "$root/examples/portable-apps/ANOTHER/display.c" \
@@ -155,6 +168,7 @@ if [ -n "${ANOTHER_WORLD_DATA:-}" ]; then
   # the mandatory first frame.
   for unit in assets prepared video vm text audio display display_compact display_pages; do
     ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -I"$root/sdk/portable/include" -I"$root/code" \
+      -include "$build_dir/app-text.h" \
       -c "$root/examples/portable-apps/ANOTHER/$unit.c" -o "$build_dir/real-$unit.o"
   done
   ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -DAW_TEST_REAL_SESSION=1 \
@@ -169,6 +183,7 @@ if [ -n "${ANOTHER_WORLD_DATA:-}" ]; then
   "$build_dir/real-app" "$ANOTHER_WORLD_DATA" arena-no-reserve
   "$build_dir/real-app" "$ANOTHER_WORLD_DATA" arena-screen-retry
   ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -I"$root/sdk/portable/include" -I"$root/code" \
+    -include "$build_dir/app-text.h" \
     "$root/examples/portable-apps/ANOTHER/assets.c" "$root/examples/portable-apps/ANOTHER/prepared.c" "$root/examples/portable-apps/ANOTHER/video.c" \
     "$root/examples/portable-apps/ANOTHER/vm.c" "$root/examples/portable-apps/ANOTHER/text.c" \
     "$root/examples/portable-apps/ANOTHER/audio.c" "$root/examples/portable-apps/ANOTHER/display.c" \
