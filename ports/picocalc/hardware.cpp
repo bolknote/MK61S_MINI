@@ -362,6 +362,7 @@ void Panel::prepare_color_pages() {
     // PTLAR gates physical rows. Put the first upload at the same GRAM rows
     // so it displays correctly even if scanout starts without scrolling.
     pages_first_=pages_write_;
+    pages_base_=0;
     const unsigned top=pages_top_,bottom=top+pages_height_-1;
     const u8 area[]={(u8)(top>>8),(u8)top,(u8)(bottom>>8),(u8)bottom};
     const u8 full[]={0,0,1,0xe0,0,0};
@@ -449,16 +450,24 @@ u32 Panel::color(u32 operation,const void* payload) {
         return 1;
     }
     if(operation==MK61_COLOR_PAGE_SPARE || operation==MK61_COLOR_PAGE_REBASE) {
-        if(!payload || !pages_active_ || !pages_display_on_ || page_rebased_ ||
+        if(!payload || !pages_active_ || !pages_display_on_ ||
            !spare_height() || spare_height()>=pages_height_) return 0;
         u32 page;std::memcpy(&page,payload,sizeof(page));
-        if(page>1 || (spare_page_<2 && page!=spare_page_)) return 0;
+        if(page>1 || (!page_rebased_ && spare_page_<2 && page!=spare_page_)) return 0;
         if(io_worker::frames_suspended() || io_worker::frame_pending()) return 2;
         if(failed_.load(std::memory_order_acquire) || pages_written_!=3) return 0;
         if(operation==MK61_COLOR_PAGE_REBASE) {
-            if(page!=spare_page_ || page==pages_origin_ || spare_rows_!=spare_height()) return 0;
+            if(page_rebased_ || page!=spare_page_ || page==pages_origin_ || spare_rows_!=spare_height()) return 0;
+            // Move only the hidden page. The old first page becomes second
+            // and vice versa, leaving the next free strip on the other side.
+            pages_base_=page==pages_first_?page_row(pages_height_):spare_origin();
+            pages_first_^=1u;
             page_rebased_=true;
             pages_written_&=~(1u<<page);
+        } else if(page_rebased_) {
+            // Both pages are complete and the previous DMA has retired.
+            spare_rows_=late_rows_=0;
+            page_rebased_=false;
         }
         spare_page_=page;pages_write_=page;pages_selected_=true;pages_snapshot_=2;
         spare_write_=operation==MK61_COLOR_PAGE_SPARE;
@@ -531,7 +540,7 @@ u32 Panel::color(u32 operation,const void* payload) {
     if(early || late) {
         const unsigned room=early?spare_height()-spare_rows_:pages_height_-spare_height()-late_rows_;
         const unsigned start=early?(spare_page_==pages_first_?0:pages_height_-spare_height())+spare_rows_:
-            (spare_page_==pages_first_?spare_height():0)+late_rows_;
+            (spare_page_==pages_first_?0:spare_height())+late_rows_;
         if(frame->x || frame->width!=Screen::WIDTH || frame->y!=pages_top_+start || frame->height>room) return 0;
     }
     const bool failed=take_failure();

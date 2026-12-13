@@ -127,10 +127,15 @@ private:
     u8 pages_write_=0,pages_snapshot_=0,pages_written_=0,pages_origin_=0,pages_first_=0;
     u8 spare_page_=2,spare_rows_=0,late_rows_=0;
     bool spare_write_=false,page_rebased_=false;
-    u16 transfer_origin_=0;
+    u16 transfer_origin_=0,pages_base_=0;
     unsigned spare_height() const { return GRAM_ROWS-2*pages_height_; }
+    // Circular order from pages_base_: first page, second page, spare rows.
+    unsigned page_row(unsigned delta) const {
+        const unsigned row=pages_base_+delta;
+        return row<GRAM_ROWS?row:row-GRAM_ROWS;
+    }
     unsigned spare_origin() const {
-        return spare_page_==pages_first_?GRAM_ROWS-spare_height():pages_height_+spare_height();
+        return page_row(spare_page_==pages_first_?GRAM_ROWS-spare_height():GRAM_ROWS-pages_height_);
     }
     u16 pages_top_=0,pages_height_=0;
     u32 pages_scan_changed_at_=0;
@@ -158,7 +163,7 @@ private:
     bool clock_pending() const;
     bool take_failure();
     bool color_pages_settled() const;
-    unsigned color_page_offset(unsigned page) const { return page_rebased_ && page==spare_page_?spare_origin():(page==pages_first_?0:pages_height_); }
+    unsigned color_page_offset(unsigned page) const { return page==pages_first_?pages_base_:page_row(pages_height_); }
     void set_color_page_origin(unsigned page);
     void prepare_color_pages();
     void end_color_pages();

@@ -934,7 +934,10 @@ void color_pages_session() {
             require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==2,"wait for last DMA");
             controller.run();
             visible(black,black?0x2468:0x1357);
-            if(row<100) require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==0,"partial page fenced");
+            if(row<100) {
+                require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==0,"partial page fenced");
+                require(panel.color(MK61_COLOR_PAGE_SPARE,&black)==0,"incomplete move owns spare rows");
+            }
         }
         require(panel.color(MK61_COLOR_PAGE_SHOW,&white)==1,"publish full composite");
         require(controller.origin==(white==page0?400u:280u),"hardware origin command");
@@ -944,6 +947,48 @@ void color_pages_session() {
             const unsigned address=(60+row+controller.origin)%480;
             for(unsigned x=0;x<320;++x)
                 require((controller.colors[address*320+x]^0xffffu)==color,"exact combined RGB");
+        }
+        // Move the same page back, then alternate targets around the full
+        // 480-row ring. Check both old images while the spare region fills.
+        unsigned offsets[2]={0,200};
+        offsets[white]=controller.origin;
+        std::array<std::array<u16,200>,2> expected_rows{};
+        for(unsigned page=0;page<2;++page)
+            for(unsigned row=0;row<200;++row)
+                expected_rows[page][row]=controller.colors[((60+offsets[page]+row)%480)*320]^0xffffu;
+        const auto check_page=[&](unsigned page) {
+            for(unsigned row=0;row<200;++row) {
+                const unsigned address=(60+offsets[page]+row)%480;
+                for(unsigned x=0;x<320;++x)
+                    require((controller.colors[address*320+x]^0xffffu)==expected_rows[page][row],
+                            "repeated move preserves every RGB565 pixel");
+            }
+        };
+        for(unsigned move=0;move<14;++move) {
+            const u32 target=white^(move&1u),other=target^1u;
+            const bool leading=(offsets[target]+200)%480==offsets[other];
+            const unsigned early=leading?0:120,late=leading?80:0;
+            require(panel.color(MK61_COLOR_PAGE_SHOW,&target)==1,"show before another preload");
+            require(panel.color(MK61_COLOR_PAGE_REBASE,&other)==0,"old spare data cannot be reused");
+            require(panel.color(MK61_COLOR_PAGE_SPARE,&target)==(leading?3u:4u),"next spare side");
+            require(panel.color(MK61_COLOR_PAGE_SPARE,&other)==0,"cannot redirect a partial transaction");
+            require(paint(early,80,0x5100+move)==1,"preload reclaimed rows");
+            controller.run();
+            check_page(target);check_page(other);
+            require(panel.color(MK61_COLOR_PAGE_SHOW,&other)==1 && controller.origin==offsets[other],
+                    "unmoved page retains its origin");
+            require(panel.color(MK61_COLOR_PAGE_REBASE,&target)==1,"move again");
+            require(panel.color(MK61_COLOR_PAGE_SHOW,&target)==0,"repeated move fenced");
+            require(paint(late,80,0x6200+move)==1,"send first late strip");controller.run();
+            require(paint(late+80,40,0x7300+move)==1,"send second late strip");
+            require(panel.color(MK61_COLOR_PAGE_SPARE,&target)==2,"next move must wait for DMA");
+            controller.run();
+            offsets[target]=(offsets[target]+(leading?400:80))%480;
+            for(unsigned row=0;row<200;++row)
+                expected_rows[target][row]=move+(row>=early && row<early+80?0x5100:row<late+80?0x6200:0x7300);
+            check_page(other);check_page(target);
+            require(panel.color(MK61_COLOR_PAGE_SHOW,&target)==1 && controller.origin==offsets[target],
+                    "repeated move publishes the intended physical origin");
         }
         require(panel.color(MK61_COLOR_PAGES_END)==1 && !controller.partial && !controller.inverted &&
                 !controller.origin,"end restores normal scanout");
