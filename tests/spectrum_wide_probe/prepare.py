@@ -18,6 +18,15 @@ from tools.apps.spectrum.build_spectrum_app import SOURCES, build_release_sound
 from tools.firmware.picocalc.build_picocalc import compiler_bin
 
 
+def idle_source(folder):
+    """Keep the unqualified predecode experiment out of the SD release."""
+    source = folder / "wide_idle.c"
+    shutil.copyfile(ROOT / SOURCES[0], source)
+    subprocess.run(["patch", "-p1", "-F", "0", "-i", str(HERE / "idle_decode.patch")],
+                   cwd=folder, check=True)
+    return source
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=ROOT / ".build/spectrum-wide-probe")
@@ -25,6 +34,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--compare-bank-age", action="store_true", help="same REPEAT input, bank ages 1/2/2/1")
     mode.add_argument("--latency-only", action="store_true", help="build LATENCY.APP for prepare_frame.py")
+    mode.add_argument("--compare-idle", action="store_true", help="build WBG4 and the uninstrumented DMA tail candidate")
     args = parser.parse_args()
     build = args.output.resolve()
     sd = build / "WDWN1201"
@@ -35,14 +45,26 @@ def main():
                "--arm-toolchain-bin", str(compiler_bin(args.toolchain)), "--name", "ZXVIDEO",
                "--define", "SPECTRUM_APP_PROFILE=3", "--define", "Z80_NO_WAIT_STATES",
                "--output-dir", str(arm)]
+    def compile_app(main, options):
+        args = [*options, "--source", str(main)]
+        for path in SOURCES[1:]:
+            args.extend(["--source", str(ROOT / path)])
+        subprocess.run(args, cwd=ROOT, check=True)
+
     if args.compare_bank_age:
         command.extend(["--define", "SPECTRUM_WIDE_COMPARE_BANK_AGE"])
-    if args.latency_only:
+    if args.compare_idle:
+        source = idle_source(build)
+        command.extend(["--include", str(build), "--include", str((ROOT / SOURCES[0]).parent)])
+        compile_app(source, command)
+        candidate = build / "CANDIDATE.APP"
+        shutil.copyfile(arm / "ZXVIDEO.APP", candidate)
+        print(candidate, hashlib.sha256(candidate.read_bytes()).hexdigest())
+        command.extend(["--define", "SPECTRUM_WIDE_COMPARE_IDLE"])
+    elif args.latency_only:
         command.extend(["--define", "SPECTRUM_WIDE_COMPARE_PAIR"])
-    for source in [HERE / "app.c", *[ROOT / s for s in SOURCES[1:]]]:
-        command.extend(["--source", str(source)])
-    subprocess.run(command, cwd=ROOT, check=True)
-    if args.latency_only:
+    compile_app(HERE / "app.c", command)
+    if args.latency_only or args.compare_idle:
         target = build / "LATENCY.APP"
         shutil.copyfile(arm / "ZXVIDEO.APP", target)
         print(target, hashlib.sha256(target.read_bytes()).hexdigest())

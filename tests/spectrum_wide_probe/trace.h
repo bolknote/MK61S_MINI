@@ -15,6 +15,9 @@ typedef struct {
 #ifdef SPECTRUM_WIDE_COMPARE_PAIR
     uint32_t pairing,paired,complete,ages[3],maxima[3];
 #endif
+#ifdef SPECTRUM_WIDE_COMPARE_IDLE
+    uint32_t idle,staged,reused,waits,after_bank_us;
+#endif
 } wide_totals;
 
 typedef struct { uint32_t frame, page, time, published; bool valid; } wide_publication;
@@ -74,6 +77,22 @@ static void wide_capture_end(bool wide) {
     wide_first* f=&wide_trace.first;
     if(wide && f->active && wide_after_end()) f->capture_us=wide_now()-f->latch;
 }
+#ifdef SPECTRUM_WIDE_COMPARE_IDLE
+static void wide_staged(void) {
+    if(!wide_trace.totals.finished) ++wide_trace.totals.staged;
+}
+static void wide_reused(bool ready) {
+    if(!ready || wide_trace.totals.finished) return;
+    ++wide_trace.totals.reused;
+    // Attribute the source and its age to the real guest selection, never
+    // to the speculative decode. No PSRAM read is due at this boundary.
+    wide_trace.first.ready=wide_now();
+    wide_trace.first.ready_valid=true;
+}
+#else
+#define wide_staged() ((void)0)
+#define wide_reused(...) ((void)0)
+#endif
 static void wide_prepare_begin(void) {
     wide_first* f=&wide_trace.first;
     if(f->active) {f->preparing=true;f->prepare=wide_now();}
@@ -127,6 +146,9 @@ static void wide_account(const wide_first* f,uint32_t now) {
     if(age>t->source_max_us) t->source_max_us=age;
     t->busy_replies+=f->busy;
     t->total_us+=total;t->bank_us+=bank;t->latch_us+=latch-bank;
+#ifdef SPECTRUM_WIDE_COMPARE_IDLE
+    if(bank) {++t->waits;t->after_bank_us+=total-bank;}
+#endif
     t->capture_us+=f->capture_us;t->read_us+=f->read_us;t->decode_us+=f->prepare_us-f->read_us;
     t->prep_wait_us+=ready-latch-f->capture_us-f->prepare_us;
     t->ready_wait_us+=queue-ready;t->queue_us+=total-queue;t->queue_call_us+=f->call_us;

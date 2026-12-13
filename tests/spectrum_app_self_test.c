@@ -678,6 +678,64 @@ static void extended_frames(void) {
     assert(!diff.active && video_psram_ops==reused && video_calls==dirty_calls+1);
     puts("Wide snapshots reuse clean banks and refresh the written region of a hidden bank PASS");
 
+#if defined(SPECTRUM_WIDE_IDLE) && SPECTRUM_WIDE_IDLE
+    {
+        // The first strips currently match. Make one hidden group visibly
+        // different in the frozen reference and exercise a real page flip.
+        assert(!diff.prepared);
+        const uint8_t prior_bits=psram[WIDE_REFERENCE+48];
+        const spectrum_pentagon_changes clean=pentagon;
+        for(unsigned trial=0;trial<6;++trial) {
+            video_output repeat=diff;
+            psram[WIDE_REFERENCE+48]=prior_bits^255;
+            const unsigned reads=video_psram_ops,calls=video_calls;
+            repeat.selected=repeat.active=repeat.transaction=true;
+            repeat.next=SPECTRUM_WIDE_STRIPS;
+            repeat.saved.previous=WIDE_REFERENCE;
+            repeat.saved.io=&bank_memory.io;
+            assert(wide_prepare_first(&repeat,canvas) && repeat.prepared && !repeat.ready);
+            assert(repeat.saved.address==RASTER_BASE && repeat.saved.previous==WIDE_REFERENCE);
+            if(!trial) {
+                // A real flip before the final fence can use the same strip.
+                video_output inflight=repeat;
+                state.cpu.port_out(&state.cpu,0x7ffd,0x18);
+                inflight.pending=SPECTRUM_VIDEO_WIDE;
+                wide_publish_bank(&inflight);
+                video_end_busy=true;
+                assert(video_present(&inflight,canvas) && inflight.prefetched && inflight.ready && !inflight.prepared);
+                assert(inflight.saved.address==WIDE_REFERENCE && inflight.saved.previous==RASTER_BASE);
+                video_end_busy=false;
+                state.cpu.port_out(&state.cpu,0x7ffd,0x10);
+            }
+            assert(video_present(&repeat,canvas) && !repeat.active);
+            for(unsigned pass=0;pass<2;++pass) {
+                video_begin(&repeat,SPECTRUM_VIDEO_WIDE);
+                assert(video_present(&repeat,canvas) && repeat.prepared && repeat.part.height);
+                assert(video_present(&repeat,canvas) && !repeat.active && repeat.saved.address==RASTER_BASE);
+                assert(video_psram_ops==reads+2 && video_calls==calls);
+            }
+            state.cpu.port_out(&state.cpu,0x7ffd,0x18);
+            if(trial==1 || trial==2) pentagon.strips[trial-1][9].bottom=1;
+            if(trial==3) state.frames^=16;
+            if(trial==4) pentagon.repaint=2;
+            if(trial==5) video_scroll=false;
+            video_begin(&repeat,SPECTRUM_VIDEO_WIDE);
+            assert(video_present(&repeat,canvas) && !repeat.prepared && repeat.ready==(trial==0));
+            if(!trial) {
+                video_busy_once=true;
+                assert(video_present(&repeat,canvas) && repeat.ready && video_calls==calls);
+                assert(video_present(&repeat,canvas) && !repeat.ready && video_calls==calls+1);
+                assert(video_psram_ops==reads+2 && last_strip.y==8 && last_strip.height);
+            }
+            if(trial==3) state.frames^=16;
+            state.cpu.port_out(&state.cpu,0x7ffd,0x10);
+            video_scroll=true;pentagon=clean;
+        }
+        psram[WIDE_REFERENCE+48]=prior_bits;
+        puts("Wide idle decode: no speculative output, real flip, busy retry, writes to either bank, FLASH and lost LCD reference PASS");
+    }
+#endif
+
     for(unsigned trial=0;trial<4;++trial) {
         const bool empty=trial==1,end_fault=trial==2,begin_fault=trial==3;
         video_output overlap=diff;

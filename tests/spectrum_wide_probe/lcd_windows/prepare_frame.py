@@ -11,11 +11,13 @@ from board import HERE, ROOT, sha256
 from handoff_metrics import FRAME_APPS, FRAME_ORDER
 
 
-def prepare(base, digest, candidate, output, latency_app=None):
+def prepare(base, digest, candidate, output, latency_app=None, *, idle=False):
     raw = (base / "manifest.json").read_bytes()
     if sha256(raw) != digest:
         raise ValueError("control manifest hash mismatch")
     m = json.loads(raw)
+    if idle and (not latency_app or m.get("latency") is not True):
+        raise ValueError("idle decode needs the paired APP comparison and a WBG4 probe")
     if latency_app:
         if m["experiment"] != "frame-prefetch" or tuple(m["short_feeds"]) != FRAME_ORDER:
             raise ValueError("expected the verified frame prefetch comparison")
@@ -35,13 +37,13 @@ def prepare(base, digest, candidate, output, latency_app=None):
         src = HERE if name in ("board.py", "handoff_metrics.py") else base
         shutil.copyfile(src / name, package / name)
     if latency_app:
-        from latency import TRACE_BYTES
+        from latency import TRACE_BYTES, IDLE_RECORD, ORDER
         # Promote the previous winner, keeping the resident and Z80 input identical.
         shutil.copyfile(base / "CANDIDATE.APP", package / "WDWN1201/ZXVIDEO.APP")
         shutil.copyfile(latency_app, package / "LATENCY.APP")
         shutil.copyfile(HERE / "latency.py", package / "latency.py")
-        (package / "TRACE.BIN").write_bytes(bytes(TRACE_BYTES))
-        m.update(latency=True)
+        (package / "TRACE.BIN").write_bytes(bytes(IDLE_RECORD.size*len(ORDER) if idle else TRACE_BYTES))
+        m.update(latency="idle" if idle else True)
     else:
         del m["diagnostic_feeds"]
     shutil.copyfile(candidate, package / "CANDIDATE.APP")
@@ -57,11 +59,12 @@ def prepare(base, digest, candidate, output, latency_app=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--base", type=Path, required=True, help="existing IRQ package directory")
+    parser.add_argument("--base", type=Path, required=True, help="package directory of the previous control experiment")
     parser.add_argument("--sha256", required=True, help="agreed control manifest SHA-256")
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--latency-app", type=Path, help="run the paired latency measurements before stock APPs")
+    parser.add_argument("--compare-idle", action="store_true", help="measure hidden bank preparation with WBG4")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     print("Manifest SHA-256", prepare(args.base.resolve(), args.sha256, args.candidate, args.output.resolve(),
-                                     args.latency_app))
+                                     args.latency_app, idle=args.compare_idle))

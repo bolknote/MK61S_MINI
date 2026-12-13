@@ -2,6 +2,13 @@
  * REPEAT, ALTERN, ALTERN, REPEAT. The resident can sample GRAM before F10. */
 #include <stdint.h>
 #include <string.h>
+#ifdef SPECTRUM_WIDE_COMPARE_IDLE
+#ifndef SPECTRUM_WIDE_COMPARE_PAIR
+#define SPECTRUM_WIDE_COMPARE_PAIR 1
+#endif
+static unsigned idle_decode;
+#define SPECTRUM_WIDE_IDLE idle_decode
+#endif
 #ifdef SPECTRUM_WIDE_COMPARE_PAIR
 #define SPECTRUM_WIDE_COMPARE_BANK_AGE
 static unsigned pair_frames;
@@ -27,10 +34,16 @@ static inline uint32_t pacing_clock_us(void);
 static void run_wide_fixture(void);
 #define SPECTRUM_WIDE_OBSERVE(event,...) wide_##event(__VA_ARGS__)
 #define SPECTRUM_HIL_AFTER_FILE() do { if(file_id==MK61_SERVICE_INVALID_ID) run_wide_fixture(); goto done; } while(0)
+#ifdef SPECTRUM_WIDE_COMPARE_IDLE
+#include "wide_idle.c"
+#else
 #include "../../examples/portable-apps/SPECTRUM/main.c"
+#endif
 
 enum { RUNS=4 };
-#ifdef SPECTRUM_WIDE_COMPARE_PAIR
+#ifdef SPECTRUM_WIDE_COMPARE_IDLE
+enum { RECORD_MAGIC=0x34474257, RECORD_WORDS=44 }; /* WBG4 */
+#elif defined(SPECTRUM_WIDE_COMPARE_PAIR)
 enum { RECORD_MAGIC=0x33474257, RECORD_WORDS=39 }; /* WBG3 */
 #else
 enum { RECORD_MAGIC=0x32474257, RECORD_WORDS=30 }; /* WBG2 */
@@ -65,7 +78,12 @@ static void run_wide_fixture(void) {
     }
     if(slot==RUNS) {status_event("WIDE four runs recorded\n");return;}
 #ifdef SPECTRUM_WIDE_COMPARE_PAIR
+#ifdef SPECTRUM_WIDE_COMPARE_IDLE
+    pair_frames=1;
+    idle_decode=slot==1 || slot==2;
+#else
     pair_frames=slot==1 || slot==2;
+#endif
     retain_two_frames=1;
     strcpy(snapshot_path,"RUN.SZX");
 #elif defined(SPECTRUM_WIDE_COMPARE_BANK_AGE)
@@ -79,6 +97,9 @@ static void run_wide_fixture(void) {
     wide_host_loaded();
 #endif
     memset(&wide_trace,0,sizeof(wide_trace));
+#ifdef SPECTRUM_WIDE_COMPARE_IDLE
+    wide_trace.totals.idle=idle_decode;
+#endif
     wide_trace.totals.bank_age_limit=1+SPECTRUM_WIDE_RETAIN_TWO_FRAMES;
 #ifdef SPECTRUM_WIDE_COMPARE_PAIR
     wide_trace.totals.pairing=pair_frames;

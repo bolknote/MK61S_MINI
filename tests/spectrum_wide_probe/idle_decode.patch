@@ -1,0 +1,223 @@
+--- a/wide_idle.c
++++ b/wide_idle.c
+@@ -15,4 +15,7 @@
+ #ifndef SPECTRUM_WIDE_RETAIN_TWO_FRAMES
+ #define SPECTRUM_WIDE_RETAIN_TWO_FRAMES 1
++#endif
++#ifndef SPECTRUM_WIDE_IDLE
++#define SPECTRUM_WIDE_IDLE 1
+ #endif
+ #ifndef SPECTRUM_WIDE_PAIR
+@@ -64,5 +67,5 @@
+                                          SPECTRUM_HAS_RASTER?SPECTRUM_RASTER_PACKED_BYTES:0),
+        VIDEO_INITIAL_GUARD_US=5500, VIDEO_READY_GUARD_US=3000,
+-       WIDE_SUBMIT_GUARD_US=1000,
++       WIDE_SUBMIT_GUARD_US=1000, WIDE_FIRST_GUARD_US=3500,
+        RASTER_SUBMIT_GUARD_US=1400, RASTER_IDLE=255,
+        RASTER_MAX_STRIPS=SPECTRUM_HAS_BEAM_VIDEO?
+@@ -91,7 +94,7 @@
+     bool active,ready,clear,pages,selected,transaction,repainted,packed;
+ #if SPECTRUM_HAS_PENTAGON
+-    uint32_t ready_guard_us,capture_guard_us;
++    uint32_t ready_guard_us,capture_guard_us,first_guard_us;
+     uint8_t alternate_ttl; // Remaining Wide publications, including the frame that selected the bank.
+-    bool clipped,gap_right,prefetched,paired;
++    bool clipped,gap_right,prefetched,paired,prepared;
+     spectrum_wide_gap gaps[SPECTRUM_WIDE_STRIPS];
+ #endif
+@@ -106,5 +109,9 @@
+ static bool pacing_video_io;
+ #endif
+-static bool banked_buffers;
++static bool external_buffers;
++// A Pentagon-only or 2068 APP exits before allocating RAM without banked buffers.
++static bool uses_banks(void) {
++    return !SPECTRUM_HAS_SINCLAIR || SPECTRUM_HAS_TIMEX_2068 || external_buffers;
++}
+ static uint32_t external;
+ #if !defined(SPECTRUM_HIL_SNAPSHOT_ONLY)
+@@ -486,4 +493,12 @@
+ }
+ #if SPECTRUM_HAS_PENTAGON
++static bool wide_clean(unsigned mask) {
++    const spectrum_pentagon_changes* changes=machine.pentagon_video;
++    if(!changes || changes->mode!=SPECTRUM_VIDEO_WIDE || (changes->repaint&mask)) return false;
++    for(unsigned bank=0;mask;++bank,mask>>=1) if(mask&1u)
++        for(unsigned strip=0;strip<SPECTRUM_WIDE_STRIPS;++strip)
++            if(changes->strips[bank][strip].bottom) return false;
++    return true;
++}
+ static bool pentagon_capture(video_output* out,uint8_t* work) {
+     spectrum_pentagon_changes* changes=machine.pentagon_video;
+@@ -495,4 +510,19 @@
+     const unsigned strips=wide?SPECTRUM_WIDE_STRIPS:3;
+     const bool tracked=changes && changes->mode==mode;
++    // The speculative strip compares two frozen banks. Nothing may have
++    // changed on either side, including FLASH and the panel reference.
++    // A repeat keeps the workspace, but never submits the hidden bank.
++    if(SPECTRUM_WIDE_IDLE && out->prepared) {
++        out->prepared=false;
++        if(wide && out->transaction && out->valid[0] && !out->clear &&
++           ((machine.frames^out->saved.frames)&16)==0 && wide_clean(3)) {
++            if(shown==address) {
++                out->next=SPECTRUM_WIDE_STRIPS;
++                out->prepared=true;
++                return true;
++            }
++            out->ready=true;
++        }
++    }
+     out->clipped=tracked && (out->pages || out->transaction) && !out->clear &&
+         out->valid[out->page] && !(changes->repaint&mask) && (!wide || shown==address);
+@@ -537,4 +567,5 @@
+     out->background=out->saved.border;
+     SPECTRUM_WIDE_OBSERVE(capture_end,wide);
++    SPECTRUM_WIDE_OBSERVE(reused,out->ready && out->part.height);
+     return true;
+ }
+@@ -554,14 +585,9 @@
+     const uint32_t address=out->saved.previous;
+     const unsigned page=address==WIDE_REFERENCE;
+-    const spectrum_pentagon_changes* changes=machine.pentagon_video;
+     // A two-frame-old selection only fills a redundant repeat. A write to
+     // either bank gives the newest guest screen priority over that selection.
+     unsigned mask=1u<<page;
+-    if(age==2) mask=3;
+-    if(!changes || changes->mode!=SPECTRUM_VIDEO_WIDE || (changes->repaint&mask)) return;
+-    for(unsigned bank=0;mask;++bank,mask>>=1) if(mask&1u)
+-        for(unsigned strip=0;strip<SPECTRUM_WIDE_STRIPS;++strip)
+-            if(changes->strips[bank][strip].bottom) return;
+-
++    if(age==2 || out->prepared) mask=3;
++    if(!wide_clean(mask)) return;
+     // The resident owns the remaining strips. Latch the clean alternate
+     // with the FLASH phase of the completed guest frame that selected it.
+@@ -570,13 +596,33 @@
+     out->alternate_ttl=0;out->pending=0;out->prefetched=true;
+     SPECTRUM_WIDE_OBSERVE(prefetch,out->saved.frames,page);
++    if(out->prepared) {
++        out->prepared=false;
++        out->ready=!((out->saved.frames^out->saved.previous_frames)&16);
++        SPECTRUM_WIDE_OBSERVE(reused,out->ready && out->part.height);
++    }
+ }
+
+ static bool wide_prepare_first(video_output* out,uint8_t* work) {
+-    // All strips of the previous frame already belong to the LCD queue.
+-    // Decode the first strip of the frozen bank into the reusable workspace.
+-    SPECTRUM_WIDE_OBSERVE(prepare_begin);
+-    out->ready=spectrum_video_snapshot_strip(&machine,&out->saved,SPECTRUM_VIDEO_WIDE,0,work,&out->part);
+-    SPECTRUM_WIDE_OBSERVE(prepare_end,out->ready && out->part.height);
+-    return out->ready;
++    // The LCD owns the final strip. Until a real bank publication, borrow
++    // the workspace only, leaving the displayed bank and its timestamp intact.
++    // Only the branch with a published bank may set ready here.
++    const bool idle=SPECTRUM_WIDE_IDLE && !out->prefetched;
++    const uint32_t shown=out->saved.address;
++    if(idle) {
++        out->saved.address=out->saved.previous;
++        out->saved.previous=shown;
++        out->saved.previous_frames=out->saved.frames;
++    } else SPECTRUM_WIDE_OBSERVE(prepare_begin);
++    const bool ok=spectrum_video_snapshot_strip(&machine,&out->saved,SPECTRUM_VIDEO_WIDE,0,work,&out->part);
++    if(idle) {
++        out->saved.previous=out->saved.address;
++        out->saved.address=shown;
++        out->prepared=ok;
++        SPECTRUM_WIDE_OBSERVE(staged);
++    } else {
++        out->ready=ok;
++        SPECTRUM_WIDE_OBSERVE(prepare_end,ok && out->part.height);
++    }
++    return ok;
+ }
+ #endif
+@@ -593,5 +639,5 @@
+         out->clear=!SPECTRUM_HAS_PENTAGON || !out->pages;out->mode=mode;
+ #if SPECTRUM_HAS_PENTAGON
+-        out->valid[0]=out->valid[1]=0;
++        out->prepared=false;out->valid[0]=out->valid[1]=0;
+         out->ready_guard_us=mode==SPECTRUM_VIDEO_WIDE?WIDE_SUBMIT_GUARD_US:VIDEO_READY_GUARD_US;
+ #endif
+@@ -1050,5 +1096,5 @@
+     }
+ #endif
+-    if(!banked_buffers) {
++    if(!uses_banks()) {
+         if(model!=SPECTRUM_48) return false;
+         reset_machine();started=false;return true;
+@@ -1064,10 +1110,10 @@
+     }
+     const spectrum_memory_io io={NULL,external_read,external_write,external_clear};
+-    if(!load_banked_roms(model!=SPECTRUM_48) ||
++    if(!load_banked_roms(!SPECTRUM_HAS_SINCLAIR || model!=SPECTRUM_48) ||
+        !spectrum_memory_init_fragmented(&bank_memory,guest_blocks[0],guest_blocks[1],bank_tails,page_runs,
+-            model==SPECTRUM_128?8:model==SPECTRUM_P1024?64:32,io)) return false;
++            SPECTRUM_HAS_SINCLAIR && model==SPECTRUM_128?8:model==SPECTRUM_P1024?64:32,io)) return false;
+     stop_tape();
+     spectrum_attach_memory(&machine,&bank_memory);
+-    if(model==SPECTRUM_48) machine.pentagon=false;
++    if(SPECTRUM_HAS_SINCLAIR && model==SPECTRUM_48) machine.pentagon=false;
+     if(SPECTRUM_HAS_TIMEX && (SPECTRUM_APP_PROFILE==4 || SPECTRUM_APP_PROFILE==8)) machine.extensions|=SPECTRUM_TIMEX;
+     spectrum_disk_reset(&machine);started=false;return true;
+@@ -1075,5 +1121,5 @@
+ /* SD publication borrows the cache lease while the guest is paused. */
+ static bool cache_workspace(mk61_service_lease* workspace,bool release) {
+-    if(!banked_buffers) return true;
++    if(!uses_banks()) return true;
+     if(release) {
+         if(!spectrum_memory_flush_pages(&bank_memory) ||
+@@ -1428,5 +1474,5 @@
+ }
+ #endif
+-static bool settings(mk61_service_lease* workspace) {
++static __attribute__((noinline)) bool settings(mk61_service_lease* workspace) {
+     unsigned selected=0;
+     for(;;) {
+@@ -1649,7 +1695,9 @@
+                 // Decode only with a full preparation window. Otherwise
+                 // poll the fence or submit a prepared strip on the short guard.
+-                preparing=video->prefetched && video->selected && !video->ready &&
+-                    (int32_t)(target-now)>(int32_t)video->guard_us;
+-                if(preparing) margin=1000;
++                uint32_t* first=SPECTRUM_WIDE_IDLE?&video->first_guard_us:guard;
++                preparing=video->selected && !video->ready && (int32_t)(target-now)>(int32_t)*first &&
++                    (video->prefetched || (SPECTRUM_WIDE_IDLE && video->next==SPECTRUM_WIDE_STRIPS &&
++                     !video->prepared && video->saved.previous && !video->alternate_ttl && wide_clean(3)));
++                if(preparing) {guard=first;margin=1000;}
+                 else if(!mode && !video->selected && wide && !video->prefetched) guard=&video->capture_guard_us;
+                 // Ending a Wide frame checks the last DMA and publishes the
+@@ -1819,4 +1867,5 @@
+     video.ready_guard_us=VIDEO_READY_GUARD_US;
+     video.capture_guard_us=VIDEO_INITIAL_GUARD_US;
++    video.first_guard_us=WIDE_FIRST_GUARD_US;
+ #endif
+ #endif
+@@ -2038,10 +2087,11 @@
+     mk61_service_lease ram={0},rom={0};
+     mk61_service_buffer sram[2]={{0}};
+-    banked_buffers=(services->call(MK61_SERVICE_CAPABILITIES,0,0,0,NULL)&MK61_SERVICE_CAP_EXTERNAL_BUFFERS)!=0;
+-    if(SPECTRUM_HAS_TIMEX_2068 && !banked_buffers) {message("Timex requires PSRAM");return 0;}
+-    if(!SPECTRUM_HAS_SINCLAIR && !banked_buffers) {
++    external_buffers=(services->call(MK61_SERVICE_CAPABILITIES,0,0,0,NULL)&MK61_SERVICE_CAP_EXTERNAL_BUFFERS)!=0;
++    if(SPECTRUM_HAS_TIMEX_2068 && !external_buffers) {message("Timex requires PSRAM");return 0;}
++    if(!SPECTRUM_HAS_SINCLAIR && !external_buffers) {
+         if(!switch_app(SPECTRUM_48,file_id,NULL)) message("Pentagon requires PSRAM\nUse SINCLAIR.APP for 48K");
+         return 0;
+     }
++    const bool banked_buffers=uses_banks();
+     if(banked_buffers) {
+         mk61_service_framebuffer canvas={0};
+@@ -2062,8 +2112,8 @@
+         }
+     }
+-    if((!banked_buffers && !services->call(MK61_SERVICE_MEMORY_ACQUIRE,MK61_SERVICE_WORKSPACE,MK61_SERVICE_OWNER_APP,SPECTRUM_RAM_BYTES,&ram)) ||
+-       (banked_buffers && !services->call(MK61_SERVICE_MEMORY_ACQUIRE,MK61_SERVICE_WORKSPACE,MK61_SERVICE_OWNER_APP,WORK_CACHE_BYTES,&ram)) ||
+-       (banked_buffers && !services->call(MK61_SERVICE_MEMORY_ACQUIRE,MK61_SERVICE_SCRATCH,MK61_SERVICE_OWNER_APP,2048,&rom)) ||
+-       (!banked_buffers && !services->call(MK61_SERVICE_MEMORY_ACQUIRE,MK61_SERVICE_SCRATCH,MK61_SERVICE_OWNER_APP,SPECTRUM_ROM_BYTES,&rom))) {
++    if(!services->call(MK61_SERVICE_MEMORY_ACQUIRE,MK61_SERVICE_WORKSPACE,MK61_SERVICE_OWNER_APP,
++                       banked_buffers?WORK_CACHE_BYTES:SPECTRUM_RAM_BYTES,&ram) ||
++       !services->call(MK61_SERVICE_MEMORY_ACQUIRE,MK61_SERVICE_SCRATCH,MK61_SERVICE_OWNER_APP,
++                       banked_buffers?2048:SPECTRUM_ROM_BYTES,&rom)) {
+         message("Not enough SRAM for Spectrum");return 0;
+     }

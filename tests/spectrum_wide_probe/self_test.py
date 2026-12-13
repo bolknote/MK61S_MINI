@@ -15,6 +15,7 @@ import zlib
 
 import capture
 from fixtures import FRAMES, ORDER, dense_snapshot, paging_table, snapshot
+from prepare import idle_source
 from report import RECORD, V1_FIELDS, V1_RECORD, decode_trace, summarize
 from resident import BANKS, COUNTERS, ERROR_COUNTERS, GRAM, MARKER, WORDS, checksum, verify_capture
 from window_metrics import measure, qualifies_for_long
@@ -300,6 +301,27 @@ def test_app_comparison(folder):
         assert launches == expected + ([] if stop else [("candidate", 30000)])
 
 
+def test_bank_recordings():
+    # Both actual experiments passed the timing checks. In each, a tie with
+    # the faster control ruled out a long run despite an improved mean FPS.
+    for suffix in ("", "-tail"):
+        path = ROOT / "doc/measurements" / f"picocalc-spectrum-wide-bank{suffix}-20261213.json"
+        report = json.loads(path.read_text())
+        ages = latency.decode(bytes.fromhex(report["wbg4_hex"]), idle=True)
+        assert ages == report["latency_runs"] and latency.qualifies(ages)
+        rows = report["runs"]
+        assert len(rows) == 8 and not report["long_run"] and not report["strict_short_gate"]
+        for row in rows:
+            packet = bytes.fromhex(row["wsp4_hex"])
+            base = row["baseline"]
+            metrics = handoff_metrics.measure(packet, base, build=int(report["build"], 16), feed=11, frames=600)
+            metrics.update(irq_metrics.inspect(bytes.fromhex(row["wdq1_hex"]), packet, base, 11))
+            assert all(row[k] == v for k, v in metrics.items())
+            assert row["strict_pass"] and not row["stop_events"]
+        assert [row["app"] for row in rows[4:]] == list(handoff_metrics.FRAME_APPS)
+        assert report["short_fps_gain_percent"] > 0 and not handoff_metrics.frame_qualifies(rows[4:])
+
+
 def test_capture_slot(output, packet, trace):
     output.mkdir()
     port = Mock(data=bytearray())
@@ -323,18 +345,30 @@ def test_capture_slot(output, packet, trace):
     assert [c.args[0] for c in port.send.call_args_list][-3:] == [b"\x07", b"\x07", b"\x1e\x90"]
 
 
-def exercise(folder, packet, compare_bank_age=False, compare_pair=False):
+def exercise(folder, packet, compare_bank_age=False, compare_pair=False, compare_idle=False):
     flags = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
     if os.getenv("MK61_TEST_SANITIZERS") == "1":
         flags.extend(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"])
     if compare_pair:
         flags.append("-DSPECTRUM_WIDE_COMPARE_PAIR")
+        if compare_idle:
+            flags.append("-DSPECTRUM_WIDE_COMPARE_IDLE")
     elif compare_bank_age:
         flags.append("-DSPECTRUM_WIDE_COMPARE_BANK_AGE")
     cc = os.environ.get("CC", "clang")
     subprocess.run([cc, *flags, str(HERE / "trace_test.c"), "-o", str(folder / "trace_test")], check=True)
     subprocess.run([str(folder / "trace_test")], check=True)
     sources = [ROOT / s for s in SOURCES[1:] if not s.endswith(("/ui.c", ".S"))]
+    if compare_idle:
+        candidate = idle_source(folder)
+        flags.extend(["-I" + str(folder), "-I" + str((ROOT / SOURCES[0]).parent)])
+        # Also exercise a flip during the DMA, writes, FLASH and failed fences
+        # in the uninstrumented APP with the video-only service fixture.
+        subprocess.run([cc, *flags, f'-DSPECTRUM_APP_MAIN_SOURCE="{candidate.name}"',
+                        "-I" + str(ROOT / "sdk/portable/include"), "-I" + str(ROOT / "code"),
+                        str(ROOT / "tests/spectrum_app_self_test.c"), *map(str, sources),
+                        "-o", str(folder / "candidate")], check=True)
+        subprocess.run([str(folder / "candidate"), "--video-only"], check=True)
     subprocess.run([cc, *flags, "-DSPECTRUM_APP_PROFILE=3", "-DZ80_NO_WAIT_STATES", "-DSPECTRUM_WIDE_PROBE_HOST",
                     '-DSPECTRUM_APP_MAIN_SOURCE="spectrum_wide_probe/app.c"', "-I" + str(ROOT / "sdk/portable/include"),
                     "-I" + str(ROOT / "code"), str(ROOT / "tests/spectrum_app_self_test.c"), *map(str, sources),
@@ -350,7 +384,8 @@ def exercise(folder, packet, compare_bank_age=False, compare_pair=False):
         assert fixture_digest(data) == digest
         (folder / (name + ".SZX")).write_bytes(data)
     path = folder / "TRACE.BIN"
-    empty = bytes(latency.TRACE_BYTES if compare_pair else RECORD.size * len(ORDER))
+    record = (latency.IDLE_RECORD if compare_idle else latency.RECORD) if compare_pair else RECORD
+    empty = bytes(record.size * len(ORDER))
     if compare_pair:
         (folder / "RUN.SZX").write_bytes(dense_snapshot(FRAMES))
     path.write_bytes(empty)
@@ -366,10 +401,10 @@ def exercise(folder, packet, compare_bank_age=False, compare_pair=False):
         before = path.read_bytes()
         launch("trace saved")
         after = path.read_bytes()
-        size = latency.RECORD.size if compare_pair else RECORD.size
+        size = record.size
         assert after[:i * size] == before[:i * size]
         if compare_pair:
-            samples = latency.decode(after, i+1)
+            samples = latency.decode(after, i+1, idle=compare_idle)
         else:
             assert len(decode_trace(after, i + 1, compare_bank_age)) == i + 1
         if compare_bank_age or compare_pair:
@@ -392,11 +427,19 @@ def exercise(folder, packet, compare_bank_age=False, compare_pair=False):
             bad = [dict(s, totals_us=s["totals_us"].copy()) for s in samples]
             bad[1]["totals_us"][i] += 100000000
             assert not latency.qualifies(bad)
-        must_fail(latency.decode, valid[:-1])
-        must_fail(latency.decode, valid, 3)
+        if compare_idle:
+            assert samples[1]["staged"] >= samples[1]["reused"] > 0
+            bad = [dict(s) for s in samples]
+            bad[2]["mean_after_bank_us"] = bad[0]["mean_after_bank_us"]
+            assert not latency.qualifies(bad)
+            must_fail(latency.decode, valid)
+        def verify(raw, n=4):
+            return latency.decode(raw, n, idle=compare_idle)
+        must_fail(verify, valid[:-1])
+        must_fail(verify, valid, 3)
         damaged = bytearray(valid)
         damaged[-2] ^= 1
-        must_fail(latency.decode, damaged)
+        must_fail(verify, damaged)
         launch("four runs recorded")
         return samples
     runs = decode_trace(valid, compare_bank_age=compare_bank_age)
@@ -439,9 +482,11 @@ if __name__ == "__main__":
     test_window_metrics(packet)
     test_irq_trace(packet)
     test_post_marker_exit()
+    test_bank_recordings()
     with tempfile.TemporaryDirectory(prefix="spectrum-wide-apps-") as tmp:
         test_app_comparison(Path(tmp))
-    for compare, paired in ((False, False), (True, False), (False, True)):
+    for compare, paired, idle in ((False, False, False), (True, False, False),
+                                  (False, True, False), (False, True, True)):
         with tempfile.TemporaryDirectory(prefix="spectrum-wide-") as tmp:
-            exercise(Path(tmp), packet, compare, paired)
+            exercise(Path(tmp), packet, compare, paired, idle)
     print("Wide bank cadence and retention, LCD window comparison, GRAM pixels, AY events and WSP4 verification PASS")

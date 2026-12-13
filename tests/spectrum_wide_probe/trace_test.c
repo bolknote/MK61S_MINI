@@ -33,6 +33,11 @@ static void exercise(uint32_t start) {
     assert(t.source_age_us==46 && t.source_max_us==46); // The repeated frame itself was published at 118.
 #ifdef SPECTRUM_WIDE_COMPARE_PAIR
     wide_accepted(0,3,false);
+#ifdef SPECTRUM_WIDE_COMPARE_IDLE
+    assert(t.waits==1 && t.after_bank_us==52);
+    wide_staged();wide_reused(false);
+    assert(wide_trace.totals.staged==1 && !wide_trace.totals.reused);
+#endif
     at(165);
     for(unsigned i=1;i<10;++i) wide_accepted(i,3,false);
     t=wide_trace.totals;

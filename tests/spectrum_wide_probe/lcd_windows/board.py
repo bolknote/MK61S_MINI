@@ -68,9 +68,10 @@ def verify_package(digest):
         from handoff_metrics import FRAME_APPS
         expected.add("CANDIDATE.APP")
         if m.get("latency"):
-            from latency import TRACE_BYTES
+            from latency import IDLE_RECORD, ORDER as AGE_ORDER, TRACE_BYTES
             expected.update(("LATENCY.APP", "latency.py", "TRACE.BIN"))
-            if (HERE / "TRACE.BIN").read_bytes() != bytes(TRACE_BYTES):
+            size = IDLE_RECORD.size*len(AGE_ORDER) if m["latency"] == "idle" else TRACE_BYTES
+            if m["latency"] not in (True, "idle") or (HERE / "TRACE.BIN").read_bytes() != bytes(size):
                 raise ValueError("latency log must be fresh")
         if (tuple(m["short_apps"]) != FRAME_APPS or m["long_app"] != "candidate" or
                 m["sha256"]["CANDIDATE.APP"] == m["sha256"]["WDWN1201/ZXVIDEO.APP"]):
@@ -329,6 +330,8 @@ def run(m, port_name, out, seconds, allow_long):
             timely = True
             if active == "latency":
                 import latency
+                idle = m["latency"] == "idle"
+                record = latency.IDLE_RECORD if idle else latency.RECORD
                 trace = FOLDER + "/TRACE.BIN"
                 upload(trace, HERE / "TRACE.BIN")
                 previous = b""
@@ -338,8 +341,8 @@ def run(m, port_name, out, seconds, allow_long):
                     (out / "TRACE.BIN").write_bytes(data)
                     if not data.startswith(previous):
                         raise ValueError("previous latency records changed")
-                    ages = latency.decode(data, n)
-                    previous = data[:n*latency.RECORD.size]
+                    ages = latency.decode(data, n, idle=idle)
+                    previous = data[:n*record.size]
                     print("Age", n, ages[-1], flush=True)
                 timely = latency.qualifies(ages)
                 (out / "latency.json").write_text(json.dumps(dict(timely=timely, runs=ages), indent=2) + "\n")
