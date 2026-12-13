@@ -726,21 +726,29 @@ static void extended_frames(void) {
         }
     }
     puts("Wide prepared first strip: page flips, busy submit, unchanged strip and LCD fault recovery PASS");
-    {
+    for(unsigned age=1;age<=1u+SPECTRUM_WIDE_RETAIN_TWO_FRAMES;++age) {
         video_output overlap=diff;video_scroll=true;
+        state.frames=14;
         state.cpu.port_out(&state.cpu,0x7ffd,0x18);
         video_begin(&overlap,SPECTRUM_VIDEO_WIDE);
         assert(video_present(&overlap,canvas) && overlap.saved.previous==RASTER_BASE);
         const uint32_t shown=overlap.saved.address;
         overlap.next=SPECTRUM_WIDE_STRIPS;overlap.pending=SPECTRUM_VIDEO_WIDE;
-        state.frames=16;video_end_busy=true;
+        video_end_busy=true;
         assert(video_present(&overlap,canvas) && !overlap.prefetched);
         state.frames=15;
         state.cpu.port_out(&state.cpu,0x7ffd,0x10);
         wide_publish_bank(&overlap);
-        state.frames=16;
         state.cpu.port_out(&state.cpu,0x7ffd,0x18);
-        wide_publish_bank(&overlap);
+        for(unsigned i=0;i<age;++i) {
+            ++state.frames;
+            wide_publish_bank(&overlap);
+        }
+        if(age==2) {
+            pentagon.strips[1][0].bottom=1;
+            assert(video_present(&overlap,canvas) && !overlap.prefetched);
+            pentagon.strips[1][0].bottom=0;
+        }
         pentagon.strips[0][0].bottom=1;
         assert(video_present(&overlap,canvas) && !overlap.prefetched);
         pentagon.strips[0][0].bottom=0;
@@ -748,7 +756,7 @@ static void extended_frames(void) {
         assert(overlap.saved.address==RASTER_BASE && overlap.saved.previous==shown && overlap.saved.frames==15);
         assert(wide_prepare_first(&overlap,canvas) && overlap.ready);
         video_end_busy=false;
-        puts("Wide retains an alternate from the prior guest frame with its own FLASH phase PASS");
+        printf("Wide retains a clean bank for %u guest frame(s) with its own FLASH phase PASS\n",age);
     }
 #endif
     if(SPECTRUM_HAS_PENTAGON) spectrum_pentagon_watch(&state,NULL);

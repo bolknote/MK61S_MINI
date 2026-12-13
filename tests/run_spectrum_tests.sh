@@ -91,7 +91,15 @@ for profile in 7 8; do
         "$root/third_party/z80/z80.c" "$root/third_party/emu2149/emu2149.c" -o "$build/beam"
     "$build/beam"
 done
-if [[ -n "${SPECTRUM_DEVICE_ASSETS:-}" ]]; then
+# The actual APP renderer needs no SD image for the video-only scenarios.
+clang -std=c11 -O2 -Wall -Wextra -Werror "${flags[@]}" \
+    -I"$root/sdk/portable/include" -I"$root/code" \
+    "$root/tests/spectrum_app_self_test.c" "$app/spectrum.c" "$app/memory.c" "$app/peripherals.c" \
+    "$app/fdc.c" "$app/spi.c" "$app/mapper.c" "$app/media.c" "${media[@]}" \
+    "$root/third_party/z80/z80.c" "$root/third_party/emu2149/emu2149.c" -o "$build/app"
+if [[ -z "${SPECTRUM_DEVICE_ASSETS:-}" ]]; then
+    "$build/app" --video-only
+else
     python3 - "$root" "$SPECTRUM_DEVICE_ASSETS" "$build/app-assets" <<'PY'
 import sys, shutil
 from pathlib import Path
@@ -162,13 +170,6 @@ cart[:5]=bytes((0,1,16,0,254))
 cart[16:23]=bytes.fromhex('F3 3E 02 D3 FF 76 00')
 (target/'BOOT.DCK').write_bytes(bytes((0,2,0,0,0,0,0,0,0))+cart)
 PY
-    clang -std=c11 -O2 -Wall -Wextra -Werror "${flags[@]}" \
-        -I"$root/sdk/portable/include" -I"$root/code" \
-        "$root/tests/spectrum_app_self_test.c" "$root/examples/portable-apps/SPECTRUM/spectrum.c" \
-        "$root/examples/portable-apps/SPECTRUM/memory.c" "$root/examples/portable-apps/SPECTRUM/peripherals.c" \
-        "$root/examples/portable-apps/SPECTRUM/fdc.c" "$root/examples/portable-apps/SPECTRUM/spi.c" \
-        "$root/examples/portable-apps/SPECTRUM/mapper.c" "$root/examples/portable-apps/SPECTRUM/media.c" "${media[@]}" \
-        "$root/third_party/z80/z80.c" "$root/third_party/emu2149/emu2149.c" -o "$build/app"
     "$build/app" "$build/app-assets"
     SPECTRUM_LEGACY_LCD=1 "$build/app" "$build/app-assets"
     for selected in DEMO.sna DEMO128.sna OPEN.Z80 ZX0001.SZX BLANK.trd OPEN.SCL GAMES.img; do
