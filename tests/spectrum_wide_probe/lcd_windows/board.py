@@ -33,16 +33,23 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def comparison(m):
+    if "experiment" not in m:
+        return ORDER, measure, qualifies_for_long
+    if m["experiment"] == "dma-handoff":
+        import handoff_metrics
+        return handoff_metrics.ORDER, handoff_metrics.measure, handoff_metrics.qualifies_for_long
+    raise ValueError("unrecognized Wide experiment")
+
+
 def verify_package(digest):
     raw = (HERE / "manifest.json").read_bytes()
     if sha256(raw) != digest:
         raise ValueError("manifest hash mismatch")
     m = json.loads(raw)
-    if (m["uid"] != hil.UID or m["folder"] != FOLDER or tuple(m["short_feeds"]) != ORDER or
-            m["clocks_hz"] != [125000000, 72000000, 24000000] or m["spi_mode"] != 3 or
-            (m["short_frames"], m["long_frames"], m["long_feed"]) != (600, 30000, 8)):
-        raise ValueError("wrong Wide package or test clocks")
     expected = {"WDWN1201/" + n for n in NAMES} | {"SHORT.SZX", "LONG.SZX", "board.py", "diagnostic.patch"}
+    if "experiment" in m:
+        expected.update(("handoff.patch", "handoff_metrics.py"))
     if set(m["sha256"]) != expected:
         raise ValueError("wrong file list")
     for name in sorted(expected):
@@ -50,6 +57,11 @@ def verify_package(digest):
             raise ValueError("changed package file " + name)
     if {name: sha256((ROOT / name).read_bytes()) for name in HOST_FILES} != m["host_sha256"]:
         raise ValueError("host measurement code differs from the prepared package")
+    order, _, _ = comparison(m)
+    if (m["uid"] != hil.UID or m["folder"] != FOLDER or tuple(m["short_feeds"]) != order or
+            m["clocks_hz"] != [125000000, 72000000, 24000000] or m["spi_mode"] != 3 or
+            (m["short_frames"], m["long_frames"], m["long_feed"]) != (600, 30000, order[1])):
+        raise ValueError("wrong Wide package or test clocks")
     image = HERE.parent / "image/mk61s-picocalc-pico-h.bin"
     binary, uf2 = image.read_bytes(), image.with_suffix(".uf2").read_bytes()
     meta = json.loads((image.parent / "manifest.json").read_text())
@@ -141,7 +153,8 @@ def run_one(port, m, feed, frames, name, out):
     if record is None or elapsed > duration + tolerance:
         raise ValueError("missing final marker within the guest timing window")
     (out / (name + "-packet.bin")).write_bytes(record)
-    stats = measure(record, base, build=int(m["build"], 16), feed=feed, frames=frames)
+    _, measure_run, _ = comparison(m)
+    stats = measure_run(record, base, build=int(m["build"], 16), feed=feed, frames=frames)
     stats["final_marker_s"] = elapsed
     (out / (name + ".json")).write_text(json.dumps(stats, indent=2) + "\n")
     back_to_calculator(port, m)
@@ -150,6 +163,7 @@ def run_one(port, m, feed, frames, name, out):
 
 
 def run(m, port_name, out, seconds, allow_long):
+    order, _, qualifies = comparison(m)
     out.mkdir(parents=True, exist_ok=False)
     hil.PORT = port_name
     deadline = time.monotonic() + seconds
@@ -163,14 +177,14 @@ def run(m, port_name, out, seconds, allow_long):
         def cleanup(p):
             back_to_calculator(p, m)
             p.command("fsput cancel")
-            select(p, 7)
+            select(p, order[0])
             if b"WDWN1201/" in entries(p, "/Programs"):
                 p.command(f'rm -r "{FOLDER}"', 30)
             if b"WDWN1201/" in entries(p, "/Programs"):
                 raise ValueError("temporary directory still exists")
             p.send(b"\x1e")
             identity(p.status(), m, idle=True)
-            (out / "released.json").write_text(json.dumps(dict(cleanup=True, feed=7, build=m["build"])) + "\n")
+            (out / "released.json").write_text(json.dumps(dict(cleanup=True, feed=order[0], build=m["build"])) + "\n")
 
         def upload(path, source):
             receipt = hil.upload(port, path, source.read_bytes(), out / "upload-error.txt")
@@ -182,8 +196,8 @@ def run(m, port_name, out, seconds, allow_long):
             for name in NAMES:
                 upload(FOLDER + "/" + name, HERE / "WDWN1201" / name)
             upload(SNAP, HERE / "SHORT.SZX")
-            short = [run_one(port, m, feed, 600, f"short-{n}", out) for n, feed in enumerate(ORDER, 1)]
-            eligible = qualifies_for_long(short)
+            short = [run_one(port, m, feed, 600, f"short-{n}", out) for n, feed in enumerate(order, 1)]
+            eligible = qualifies(short)
             (out / "gate.json").write_text(json.dumps(dict(eligible=eligible, long_allowed=allow_long)) + "\n")
             if not (eligible and allow_long):
                 return
@@ -191,7 +205,7 @@ def run(m, port_name, out, seconds, allow_long):
                 raise TimeoutError("remaining window cannot fit 30,000 frames and cleanup")
             port.command(f'rm "{SNAP}"')
             upload(SNAP, HERE / "LONG.SZX")
-            run_one(port, m, 8, 30000, "long", out)
+            run_one(port, m, order[1], 30000, "long", out)
         finally:
             if owned:
                 try:

@@ -16,7 +16,7 @@ from fixtures import dense_snapshot
 from board import HOST_FILES
 
 
-def build(work, sdk, revision, toolchain):
+def build(work, sdk, revision, toolchain, handoff=False):
     source = work / "source"
     source.mkdir(parents=True, exist_ok=False)
     paths = ("code", "ports/picocalc", "third_party", "tools", "dev", "sdk",
@@ -30,6 +30,8 @@ def build(work, sdk, revision, toolchain):
         if archive.wait():
             raise RuntimeError("git archive failed")
     subprocess.run(["patch", "-p1", "-F", "0", "-i", str(HERE / "diagnostic.patch")], cwd=source, check=True)
+    if handoff:
+        subprocess.run(["patch", "-p1", "-F", "0", "-i", str(HERE / "handoff.patch")], cwd=source, check=True)
     command = [sys.executable, source / "tools/firmware/picocalc/build_picocalc.py", "--sdk", sdk,
                "--build-path", work / "arm", "--output-dir", work / "image", "--lcd-spi-hz", "24000000",
                "--ai-psram-late-read"]
@@ -49,10 +51,10 @@ def build(work, sdk, revision, toolchain):
         command.extend(["--source", source / path])
     subprocess.run(command, cwd=source, check=True)
     sound = build_release_sound(work / "m3-arm", toolchain)
-    return bundle(work, commit, Path(sound["package"]))
+    return bundle(work, commit, Path(sound["package"]), handoff)
 
 
-def bundle(work, commit, sound):
+def bundle(work, commit, sound, handoff=False):
     package = work / "package"
     sd = package / "WDWN1201"
     sd.mkdir(parents=True, exist_ok=False)
@@ -60,7 +62,10 @@ def bundle(work, commit, sound):
     shutil.copyfile(sound, sd / "AY.S3M")
     for name in ("48.rom", "128-0.rom", "128-1.rom"):
         shutil.copyfile(work / "source/third_party/spectrum-rom" / name, sd / name)
-    for name in ("board.py", "diagnostic.patch"):
+    files = ("board.py", "diagnostic.patch")
+    if handoff:
+        files += ("handoff.patch", "handoff_metrics.py")
+    for name in files:
         shutil.copyfile(HERE / name, package / name)
     for name, frames in (("SHORT", 600), ("LONG", 30000)):
         (package / (name + ".SZX")).write_bytes(dense_snapshot(frames))
@@ -73,6 +78,9 @@ def bundle(work, commit, sound):
                     host_sha256={p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in HOST_FILES},
                     clocks_hz=[125000000, 72000000, 24000000], spi_mode=3, short_feeds=[7, 8, 8, 7],
                     short_frames=600, long_feed=8, long_frames=30000)
+    if handoff:
+        from handoff_metrics import ORDER
+        manifest.update(experiment="dma-handoff", short_feeds=ORDER, long_feed=ORDER[1])
     data = (json.dumps(manifest, indent=2) + "\n").encode()
     (package / "manifest.json").write_bytes(data)
     return hashlib.sha256(data).hexdigest()
@@ -84,8 +92,10 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True, help="new local build directory")
     parser.add_argument("--ref", default="HEAD")
     parser.add_argument("--toolchain", type=Path)
+    parser.add_argument("--dma-handoff", action="store_true", help="compare early DMA start with contiguous windows")
     args = parser.parse_args()
     output = args.output.resolve()
-    digest = build(output, args.sdk.resolve(), args.ref, args.toolchain.resolve() if args.toolchain else None)
+    digest = build(output, args.sdk.resolve(), args.ref, args.toolchain.resolve() if args.toolchain else None,
+                   args.dma_handoff)
     subprocess.run([sys.executable, output / "package/board.py", "--sha256", digest], cwd=ROOT, check=True)
     print("Manifest SHA-256", digest)

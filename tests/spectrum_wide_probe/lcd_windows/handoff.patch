@@ -1,0 +1,246 @@
+--- a/ports/picocalc/hardware.cpp
++++ b/ports/picocalc/hardware.cpp
+@@ -22,7 +22,7 @@
+ struct WideSplit {
+     std::atomic<u32> sum[13],longer_window;
+     u32 prev_return,prev_crc,prev_post,job_start,window_start,current_crc;
+-    u32 last_bottom,last_finished,closed_at;
++    u32 last_bottom,last_finished,closed_at,prestart_setup_us;
+     bool prev_valid,prev_early,whole;
+ };
+ static_assert(sizeof(WideSplit)<=128);
+@@ -344,7 +344,7 @@
+         wide_interstrip_us_.load(std::memory_order_relaxed),wide_interstrip_count_.load(std::memory_order_relaxed),
+         wide_prefilled_.load(std::memory_order_relaxed),wide_early_stalls_.load(std::memory_order_relaxed),
+         wide_frame_gap_us_.load(std::memory_order_relaxed),wide_frame_gaps_.load(std::memory_order_relaxed),
+-        wide_close_us_.load(std::memory_order_relaxed),{},gaps.longer_window.load(std::memory_order_relaxed)!=0};
++        wide_close_us_.load(std::memory_order_relaxed),{},(u8)gaps.longer_window.load(std::memory_order_relaxed)};
+     for(unsigned i=0;i<13;++i) result.split[i]=gaps.sum[i].load(std::memory_order_relaxed);
+     return result;
+ }
+@@ -690,6 +690,48 @@
+     prefilled_blocks_=(u8)(block+1);
+     return true;
+ }
++u16* Panel::chain_buffer(unsigned slot) {
++    if(slot==0) return scanlines;
++    if(slot==1) return chained_scanlines;
++    return previous_+Screen::BYTES/sizeof(u16)-lcd::STRIP_ROWS*Screen::WIDTH;
++}
++unsigned Panel::publish_prefilled(unsigned count) {
++    unsigned slot=prefilled_buffer_;
++    for(unsigned i=0;i<count;++i) {
++        stream_.segments[i]={lcd::STRIP_ROWS*Screen::WIDTH,(uintptr_t)chain_buffer(slot)};
++        slot=(slot+1)%3;
++    }
++    return slot;
++}
++u32 Panel::start_chain_dma(unsigned total,bool timed) {
++    auto control=dma_channel_get_default_config((unsigned)dma_control_);
++    channel_config_set_transfer_data_size(&control,DMA_SIZE_32);
++    channel_config_set_read_increment(&control,true);
++    channel_config_set_write_increment(&control,true);
++    channel_config_set_ring(&control,true,3); // AL3 count, then read-address trigger.
++    dma_support::enable_irq((unsigned)dma_control_);
++    // Control completion signals that the previous strip is free. Pixel DMA
++    // uses quiet IRQs: its null trigger still wakes a producer after a stall.
++    dma_channel_configure((unsigned)dma_control_,&control,
++        &dma_hw->ch[dma_tx_].al3_transfer_count,stream_.segments,2,false);
++    dma_channel_set_trans_count((unsigned)dma_rx_,total,false);__dmb();
++    const u32 dma_started=timed?time_us_32():0;
++    dma_start_channel_mask((1U<<dma_rx_) | (1U<<dma_control_));
++    return dma_started;
++}
++void Panel::start_queued_chain() {
++    // The current strip has retired, SPI is still in pixel mode and the
++    // worker FIFO owns the successor. Its first two RGB565 blocks are ready.
++    // The third descriptor stays a null trigger until the successor takes over.
++    if(!window_continues_ || !prefilled_frame_ || prefilled_blocks_!=2) return;
++    const auto& f=*prefilled_frame_;
++    const u32 setup=time_us_32();
++    stream_.reset({f.x,f.y,f.width,f.height});
++    publish_prefilled(prefilled_blocks_);
++    prestart_us_=start_chain_dma(f.width*f.height,true);
++    gaps.prestart_setup_us=prestart_us_-setup;
++    chain_prestarted_=true;
++}
+ bool Panel::transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_color_frame* frame) {
+     io_worker::FrameDeadlineScope frame_trace(WorkerDeadlineTrace::LCD_WAIT);
+     static_assert(sizeof(lcd::Segment)==2*sizeof(u32));
+@@ -700,24 +742,26 @@
+         frame->pixel_bytes<=COLOR_SLOT_BYTES && color_scroll_.open && !scroll_.offset;
+     const u32 setup_started=full_indexed_strip?time_us_32():0;
+     const u32 initial_pauses=pauses;
+-    configure_dma();stream_.reset(rect);
++    const bool prestarted=chain_prestarted_;
++    chain_prestarted_=false;
++    if(prestarted && (!frame || frame!=prefilled_frame_)) {abort_dma();return false;}
++    if(!prestarted) {configure_dma();stream_.reset(rect);}
+     // Both packed slots leave room for a third RGB565 DMA buffer at the tail.
+     static_assert(2*COLOR_SLOT_BYTES+sizeof(scanlines)<=sizeof(previous_));
+-    constexpr unsigned strip_pixels=sizeof(scanlines)/sizeof(*scanlines);
+     const unsigned depth=indexed_pairs && stream_.count>2 &&
+         size_t(frame->pixels-previous_bytes())+frame->pixel_bytes+frame->tile_bytes<=sizeof(previous_)-sizeof(scanlines)?3:2;
+     const bool keep_ahead=full_indexed_strip && depth==3;
+-    u16* const buffers[]={scanlines,chained_scanlines,previous_+Screen::BYTES/sizeof(u16)-strip_pixels};
+     const bool whole_strip=full_indexed_strip && depth==3 && update_.count==1 && !color_clear_ &&
+         rect.y==frame->y && rect.height==frame->height;
+     const bool use_prefill=whole_strip && prefilled_frame_==frame;
+     const unsigned saved_blocks=use_prefill?prefilled_blocks_:0;
++    if(prestarted && (!use_prefill || saved_blocks!=2)) {abort_dma();return false;}
++    unsigned slot=prestarted?(prefilled_buffer_+saved_blocks)%3:use_prefill?publish_prefilled(saved_blocks):0;
+     prefilled_frame_=nullptr;prefilled_blocks_=0;
+-    unsigned slot=0;
+     const auto service=[] { io_worker::service(); };
+     const auto descriptor=[&](unsigned index) {
+     io_worker::FrameDeadlineScope frame_trace(WorkerDeadlineTrace::LCD_PREPARE);
+-        const auto next=lcd::Stream::prepare(rect,index,buffers[slot],
++        const auto next=lcd::Stream::prepare(rect,index,chain_buffer(slot),
+             [&](unsigned row,u16* out) {
+                 if(full_indexed_strip) {
+                     index4_pairs_.line(*frame,rect,row,out);
+@@ -741,27 +785,11 @@
+     // block before servicing I/O. An M3 transport step can take longer than
+     // a block on the wire. Once all free buffers are filled, the normal
+     // DMA wait services audio and I2C while the prepared blocks transmit.
+-    unsigned prepared=0;
+-    if(use_prefill) slot=prefilled_buffer_;
+-    while(prepared<saved_blocks) {
+-        stream_.segments[prepared++]={lcd::STRIP_ROWS*rect.width,(uintptr_t)buffers[slot]};
+-        slot=(slot+1)%3;
+-    }
++    unsigned prepared=saved_blocks;
+     while(prepared<2 && prepared<stream_.count) descriptor(prepared++);
+-    auto control=dma_channel_get_default_config((unsigned)dma_control_);
+-    channel_config_set_transfer_data_size(&control,DMA_SIZE_32);
+-    channel_config_set_read_increment(&control,true);
+-    channel_config_set_write_increment(&control,true);
+-    channel_config_set_ring(&control,true,3); // AL3 count, then read-address trigger.
+-    dma_support::enable_irq((unsigned)dma_control_);
+-    // Control completion signals that the previous strip is free. Pixel DMA
+-    // uses quiet IRQs: its null trigger still wakes a producer after a stall.
+-    dma_channel_configure((unsigned)dma_control_,&control,
+-        &dma_hw->ch[dma_tx_].al3_transfer_count,stream_.segments,2,false);
+     const unsigned total=rect.width*rect.height;
+-    dma_channel_set_trans_count((unsigned)dma_rx_,total,false);__dmb();
+-    const u32 dma_started=full_indexed_strip?time_us_32():0;
+-    dma_start_channel_mask((1U<<dma_rx_) | (1U<<dma_control_));
++    const u32 dma_started=prestarted?prestart_us_:start_chain_dma(total,full_indexed_strip);
++    const u32 setup_us=prestarted?gaps.prestart_setup_us:dma_started-setup_started;
+     const u64 limit=time_us_64()+1000000;
+     const auto loaded=[&] {
+         return (dma_hw->ch[dma_control_].read_addr-(uintptr_t)stream_.segments)/sizeof(lcd::Segment);
+@@ -809,7 +837,7 @@
+         // window needs its own released slot, including the second block.
+         if(prefilled_blocks_<prefill_limit && loaded()+depth-2>=prepared+prefilled_blocks_ &&
+            dma_channel_is_busy((unsigned)dma_tx_) &&
+-           prefill_queued_color(*frame,buffers[slot],slot,prefilled_blocks_)) {
++           prefill_queued_color(*frame,chain_buffer(slot),slot,prefilled_blocks_)) {
+             slot=(slot+1)%3;
+             continue;
+         }
+@@ -822,7 +850,7 @@
+         const auto add=[](std::atomic<u32>& sum,u32 value) {
+             sum.store(sum.load(std::memory_order_relaxed)+value,std::memory_order_relaxed);
+         };
+-        add(color_chain_bytes_,total*2);add(color_chain_setup_us_,dma_started-setup_started);
++        add(color_chain_bytes_,total*2);add(color_chain_setup_us_,setup_us);
+         add(color_chain_dma_us_,dma_us);add(color_chain_pauses_,pauses-initial_pauses);
+         add(wide_early_stalls_,early_stalls);
+         if(spi_get_hw(spi1)->cr0 & SPI_SSPCR0_SPH_BITS) add(wide_spi3_bytes_,total*2);
+@@ -833,14 +861,23 @@
+                 phase_add(TRANSITIONS,1);
+                 phase_add(TOTAL,dma_started-gaps.last_finished);
+                 phase_add(CRC_AFTER,gaps.prev_post);
+-                phase_add(DISPATCH,gaps.job_start-gaps.prev_return);
+-                phase_add(WINDOW,setup_started-gaps.window_start);
+-                phase_add(START_CHAIN,dma_started-setup_started);
+-                phase_add(FINISH_JOB,gaps.prev_return-gaps.last_finished-gaps.prev_post);
+-                phase_add(BEFORE_WINDOW,gaps.window_start-gaps.job_start);
++                if(prestarted) {
++                    const u32 gap=dma_started-gaps.last_finished;
++                    phase_add(START_CHAIN,setup_us);
++                    phase_add(FINISH_JOB,gap-setup_us-gaps.prev_post);
++                } else {
++                    phase_add(DISPATCH,gaps.job_start-gaps.prev_return);
++                    phase_add(WINDOW,setup_started-gaps.window_start);
++                    phase_add(START_CHAIN,setup_us);
++                    phase_add(FINISH_JOB,gaps.prev_return-gaps.last_finished-gaps.prev_post);
++                    phase_add(BEFORE_WINDOW,gaps.window_start-gaps.job_start);
++                }
+                 phase_add(CRC_WORK,gaps.prev_crc);
+                 phase_add(EARLY_CRC,gaps.prev_early);
+-                phase_add(TWO_PREFILLS,saved_blocks==2);
++                // Mode 9 counts actual DMA adoptions instead of prepared pairs.
++                phase_add(TWO_PREFILLS,wide_feed_==9?prestarted:saved_blocks==2);
++                if(prestarted) gaps.longer_window.store(gaps.longer_window.load(std::memory_order_relaxed)|2u,
++                                                       std::memory_order_relaxed);
+ 
+             }
+         }
+@@ -1077,9 +1114,9 @@
+     }
+     // Both FIFO snapshots stay owned until their own job completes. Keep
+     // CS and the pixel format can carry over only to a compatible, queued job.
+-    window_continues_=ok && can_pair && (!continuing || wide_feed_==8) &&
++    window_continues_=ok && can_pair && (!continuing || wide_feed_>=8) &&
+                       following_color_strip(frame);
+-    if(continuing && window_continues_) gaps.longer_window.store(1,std::memory_order_relaxed);
++    if(continuing && window_continues_) gaps.longer_window.store(gaps.longer_window.load(std::memory_order_relaxed)|1u,std::memory_order_relaxed);
+     if(!window_continues_) {
+         busy_wait_us(1);gpio_put(CS,1);busy_wait_us(1);
+         spi_set_format(spi1,8,SPI_CPOL_0,SPI_CPHA_0,SPI_MSB_FIRST);
+@@ -1143,6 +1180,7 @@
+     gaps.prev_valid=gaps.whole;
+     if(gaps.whole) {
+         gaps.prev_return=time_us_32();
++        if(wide_feed_==9) start_queued_chain();
+     }
+ }
+ 
+--- a/ports/picocalc/hardware.hpp
++++ b/ports/picocalc/hardware.hpp
+@@ -101,7 +101,7 @@
+     u32 queued_strips() const { return queued_strips_; }
+     ColorChainTiming color_chain_timing() const;
+     struct WideChainTiming { u32 mode,mode3_bytes,interstrip_us,interstrip_count,prefilled;
+-        u32 early_stalls,frame_gap_us,frame_gaps,close_us; u32 split[13]; bool longer_window; };
++        u32 early_stalls,frame_gap_us,frame_gaps,close_us; u32 split[13]; u8 window_flags; };
+     WideChainTiming wide_chain_timing() const;
+     void select_wide_feed(unsigned mode);
+     bool read_gram_sample(unsigned x,unsigned y,unsigned width,u8* output,unsigned size);
+@@ -174,7 +174,13 @@
+     bool strip_crc_ready_=false,window_continues_=false;
+     u32 strip_crc_=0;
+     const mk61_service_color_frame* following_color_strip(const mk61_service_color_frame& current) const;
+-    unsigned wide_feed_=7;
++    unsigned wide_feed_=8;
++    bool chain_prestarted_=false;
++    u32 prestart_us_=0;
++    u16* chain_buffer(unsigned slot);
++    unsigned publish_prefilled(unsigned count);
++    u32 start_chain_dma(unsigned pixels,bool timed);
++    void start_queued_chain();
+     std::atomic<u32> wide_spi3_bytes_{0},wide_interstrip_us_{0},wide_interstrip_count_{0},wide_prefilled_{0};
+     std::atomic<u32> wide_early_stalls_{0},wide_frame_gap_us_{0},wide_frame_gaps_{0},wide_close_us_{0};
+     bool prefill_queued_color(const mk61_service_color_frame& current,u16* pixels,unsigned buffer,unsigned block);
+--- a/ports/picocalc/main.cpp
++++ b/ports/picocalc/main.cpp
+@@ -177,7 +177,7 @@
+ 
+     const auto chain=panel.color_chain_timing();
+     const auto phase=panel.wide_chain_timing();
+-    result.longer_window=phase.longer_window;
++    result.longer_window=phase.window_flags;
+     const auto audio=picocalc::m3_audio::statistics();
+     const auto synth=picocalc::audio_stream::synth_statistics();
+     const auto io=picocalc::io_worker::statistics();
+@@ -682,7 +682,7 @@
+                 for(;;) tight_loop_contents();
+             }
+             if(id==CMD_DISPLAY) {
+-                if(std::strlen(args)==10 && !std::memcmp(args,"wide-feed",9) && args[9]>='7' && args[9]<='8') {
++                if(std::strlen(args)==10 && !std::memcmp(args,"wide-feed",9) && args[9]>='7' && args[9]<='9') {
+                     if(services.active() || m61_text::active() || picocalc::files::usb_active() ||
+                        remote_screen.attached() || !calculator.idle() || core_61::is_RUN()) return false;
+                     const unsigned mode=args[9]-'0';

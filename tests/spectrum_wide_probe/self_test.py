@@ -16,6 +16,7 @@ from fixtures import FRAMES, ORDER, dense_snapshot, paging_table, snapshot
 from report import RECORD, V1_FIELDS, V1_RECORD, decode_trace, summarize
 from resident import BANKS, COUNTERS, ERROR_COUNTERS, GRAM, MARKER, WORDS, checksum, verify_capture
 from window_metrics import measure, qualifies_for_long
+from lcd_windows import handoff_metrics
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -72,7 +73,8 @@ def test_window_metrics(packet):
     for i in range(len(split)):
         base[f"LCD_SPLIT{i}"] = 0xffffff00  # Timing counters can wrap during a run.
 
-    def sample(feed, frames=600, continued=None, proof=None, m3_blocks=None, window_total=None):
+    def sample(feed, frames=600, continued=None, proof=None, m3_blocks=None, window_total=None,
+               measure_run=measure):
         data = bytearray(packet)
         struct.pack_into("<I", data, 4 * WORDS.index("feed"), feed)
         if m3_blocks is not None:
@@ -86,7 +88,7 @@ def test_window_metrics(packet):
             struct.pack_into("<I", data, (39 + i) * 4, (base[f"LCD_SPLIT{i}"] + value) & 0xffffffff)
         data[371] = (feed == 8) if proof is None else proof
         struct.pack_into("<I", data, 372, checksum(data[:-4]))
-        return measure(data, base, build=0x445C5E9F, feed=feed, frames=frames)
+        return measure_run(data, base, build=0x445C5E9F, feed=feed, frames=frames)
 
     a = sample(7)
     b = sample(8, continued=1250)
@@ -102,6 +104,24 @@ def test_window_metrics(packet):
     assert qualifies_for_long([a, faster, faster, a])
     assert not qualifies_for_long([a, faster, b, a])
     assert not qualifies_for_long([a, faster, a, faster])
+
+    def handoff(feed, proof, continued=1330, frames=600, blocks=None):
+        return sample(feed, frames=frames, continued=continued, proof=proof, m3_blocks=blocks,
+                      measure_run=handoff_metrics.measure)
+
+    control, trial = handoff(8, 1), handoff(9, 3)
+    assert control["dma_adoptions"] == 0 and trial["dma_adoptions"] == split[9]
+    assert handoff(9, 3, frames=30000, blocks=120000)["guest_frames"] == 30000
+    for feed, flags in ((8, 3), (9, 0), (9, 1), (9, 2)):
+        must_fail(lambda: handoff(feed, flags))
+    must_fail(lambda: handoff(9, 3, continued=100))
+    must_fail(lambda: handoff(9, 3, frames=30000, blocks=2400))
+    fast = dict(trial, interstrip_us=control["interstrip_us"] - 50,
+                strip_equivalent_fps=control["strip_equivalent_fps"] + 0.1)
+    assert handoff_metrics.qualifies_for_long([control, fast, fast, control])
+    for change in (dict(interstrip_us=control["interstrip_us"]), dict(dma_adoptions=0),
+                   dict(strip_equivalent_fps=control["strip_equivalent_fps"])):
+        assert not handoff_metrics.qualifies_for_long([control, fast, dict(fast, **change), control])
 
 
 def test_capture_slot(output, packet, trace):

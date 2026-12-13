@@ -1,0 +1,52 @@
+"""Run the Wide FIFO and DMA handoff from the diagnostic firmware on a host."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+
+
+def extract(source, first, after):
+    if source.count(first) != 1 or source.count(after) != 1:
+        raise ValueError(f"driver changed near {first}")
+    return source[source.index(first):source.index(after)]
+
+
+def run(work, patched):
+    if patched is None:
+        patched = work / "ports/picocalc"
+        patched.mkdir(parents=True)
+        for name in ("hardware.cpp", "hardware.hpp", "main.cpp"):
+            shutil.copyfile(ROOT / "ports/picocalc" / name, patched / name)
+        for name in ("diagnostic.patch", "handoff.patch"):
+            subprocess.run(["patch", "-p1", "-F", "0", "-i", HERE / name], cwd=work, check=True)
+    source = (patched / "hardware.cpp").read_text()
+    gaps = extract(source, "enum Split :", "constexpr unsigned DC")
+    (work / "gap.inc").write_text(gaps.replace(' __attribute__((section(".lcd_dma.gaps")))', ""))
+    chain = extract(source, "const mk61_service_color_frame* Panel::following_color_strip", "bool Panel::finish_scanline")
+    target_assert = "static_assert(sizeof(lcd::Segment)==2*sizeof(u32));"
+    if chain.count(target_assert) != 1:
+        raise ValueError("missing target DMA descriptor ABI assertion")
+    # The ARM build checks the eight-byte hardware ABI. Native pointers widen
+    # both the host descriptor and its simulated control-channel cursor.
+    chain = chain.replace(target_assert, "static_assert(sizeof(lcd::Segment)==2*sizeof(uintptr_t));")
+    chain += extract(source, "bool Panel::transfer_color_rect", "void Panel::transfer_color_scroll() {")
+    (work / "chain.inc").write_text(chain)
+    binary = work / "handoff-test"
+    subprocess.run([os.environ.get("CXX", "clang++"), "-std=c++17", "-O1", "-g", "-fno-omit-frame-pointer",
+                    "-fsanitize=address,undefined", "-DMK61_PICOCALC_LCD_COLOR_CHAIN=1",
+                    "-I" + str(work), "-I" + str(patched), "-I" + str(ROOT / "ports/picocalc"),
+                    "-I" + str(ROOT / "code"), HERE / "handoff_test.cpp", "-o", binary], check=True)
+    subprocess.run([binary], check=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--patched", type=Path, help="already patched ports/picocalc directory from the ARM build")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as work:
+        run(Path(work), args.patched.resolve() if args.patched else None)
