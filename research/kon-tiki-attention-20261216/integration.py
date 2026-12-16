@@ -78,6 +78,9 @@ endmodule
         tb=one(tb,finish,finish+f'''
         if (writes != {19 if mixed else 524 if full else 20}*128*10 || chained == 0 || refreshes <= 2)
             $fatal(1,"SDRAM counters");''')
+    if rtl.name.startswith('kv-'):
+        from kv import instrument
+        tb=instrument(tb,dram)
     (build/'check.sv').write_text(tb)
     modules='model attention softmax silu matrix_scale fp32 fp_add fp_divsqrt exp32 dot_cdc one_trit_dot32 sdram_cdc trit_block_reader'.split()
     if dram:

@@ -17,11 +17,24 @@ from pipeline_results import (ARCHIVE, BITSTREAM, CASES, FREQ, HERE, MKA, TNG6,
 BASE='8b597c917f1187010e21e97d6048c489b9bb6240b40487a4238a2e3d324d9bd2'
 
 
-def verify_kit(root):
+def verify_kit(root, kv=False):
     sys.path.insert(0,str(HERE.parents[1]/'ports/tangnano20k'))
     import export
     data=root/'board'
-    assert sha(root/'prev-base/tang.fs')==BASE
+    if kv:
+        import kv_results
+        report=read(HERE/'kv.json')
+        assert report['reference_bitstream']==BITSTREAM
+        assert report['reference_results_sha256']==sha(HERE/'pipeline.json')
+        assert report['candidate']['bitstream_sha256']==kv_results.BITSTREAM
+        current=root/kv_results.WINNER/'tang.fs'
+        archive=HERE/kv_results.ARCHIVE
+        assert sha(current)==kv_results.BITSTREAM
+        assert sha(archive)==report['candidate']['archive_sha256']
+        assert lzma.decompress(archive.read_bytes())==current.read_bytes()
+        assert report['routes'][kv_results.WINNER]['pass']
+    else:
+        assert sha(root/'prev-base/tang.fs')==BASE
     assert sha(root/WINNER/'tang.fs')==BITSTREAM
     assert lzma.decompress((HERE/ARCHIVE).read_bytes())==(root/WINNER/'tang.fs').read_bytes()
     assert sha(data/'packed/MODEL.MKA')==MKA and sha(root/'model.tng')==TNG6
@@ -103,10 +116,11 @@ if __name__=='__main__':
         raise RuntimeError('Assertions required')
     p=argparse.ArgumentParser()
     p.add_argument('build',type=Path)
+    p.add_argument('--kv', action='store_true', help='Compare aligned and kv-ahead on TNG6')
     p.add_argument('--profiles',nargs=2,type=Path,metavar=('BASE_JSON','CANDIDATE_JSON'))
     args=p.parse_args()
     root=args.build.resolve()
-    expected=verify_kit(root)
+    expected=verify_kit(root, args.kv)
     selftest(expected)
     print('Offline kit and comparison self-test PASS. No device accessed.')
     if args.profiles:

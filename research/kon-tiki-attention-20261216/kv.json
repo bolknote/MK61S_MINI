@@ -1,0 +1,2678 @@
+{
+  "candidate": {
+    "archive": "tang-kv-108-54-216.fs.xz",
+    "archive_sha256": "2de98ef83caca6f335751b632042c5d0f392864a2134e99fda20ea53f1d8e00a",
+    "bitstream_bytes": 7261512,
+    "bitstream_sha256": "780d4bd7be77614a13b739460c0cc8a02fd9ab2df466934fe6cc12ebc028604a",
+    "fpga_measured": false,
+    "image_crc32": "613EE11E",
+    "repacked_identical": true,
+    "route": "route-map-kv-ahead-c16-9-wire"
+  },
+  "clocks_mhz": [
+    108,
+    54,
+    216
+  ],
+  "differential": {
+    "outputs": 7168,
+    "probabilities": 13298,
+    "runs": 74,
+    "subnormal": 2074,
+    "zeros": 1768
+  },
+  "fabric_hz": 108000000,
+  "image_sha256": "f76f18321e61c9313e10a4332b2896db593937ad74b78051e6d2f28b7acfdbc1",
+  "mean": {
+    "aligned": {
+      "decode_ms": 48.95375385802469,
+      "prefill_s": 9.538027481481482
+    },
+    "kv-ahead": {
+      "decode_ms": 41.917817129629626,
+      "prefill_s": 8.678024092592594
+    }
+  },
+  "method": "RTL simulation with SDRAM controller. Only cold includes all 512+12 positions. Short decode injects CPU KV for positions 4..507. No device timings.",
+  "model_sha256": "57ee291803eba4cae785bdda9bdf13dc3b8aa7396bc613d17fa267bf3e2ad674",
+  "reference_bitstream": "cb8f8a31eb65f2336ee3b618683af64c37fa257e7d611aa577b7de2f150dbe2f",
+  "reference_results_sha256": "f7992845dfff861f98127cdf0fb2d25b5aca178ca96ae2d9eeb3a3f4c7a9fb1b",
+  "routes": {
+    "route-map-kv-ahead-c16-3": {
+      "abc_script_sha256": "858bcf89ccc070e46c629dff0731c66e3437d14bf1e2827f1c1b307bcc6d5d03",
+      "critical": {
+        "clk": {
+          "route_ns": 3.322,
+          "sink": "model.cursor_DFFE_Q_4",
+          "source": "model.embedding_offsets.0.0"
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "route_ns": 3.213,
+          "sink": "separate_dsp.dot.issue_quarter_DFFRE_Q_1",
+          "source": "separate_dsp.dot.commands.read_resetn_DFFR_Q"
+        }
+      },
+      "image_sha256": "a2ee5b3c69b0befd7d02a1dcbc2e5858b431ac5b3e8c3ece3cd100018d23961e",
+      "netlist_sha256": "02391b5b38fa818507469ab34bd86828fc391b95226e3208c53e1536a2fbb8a0",
+      "pass": true,
+      "resources": {
+        "ALU": 2102,
+        "BSRAM": 40,
+        "DFF": 9852,
+        "LUT4": 15497,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "slack_ps": {
+        "clk": 72.0,
+        "divided_dsp_clk": 5580.0,
+        "separate_dsp.dot.commands.read_clk": 119.0
+      },
+      "timing": {
+        "clk": {
+          "achieved": 108.84945678710938,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 77.29170227050781,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 221.72947692871094,
+          "constraint": 216.0293731689453
+        }
+      },
+      "variant": "kv-ahead"
+    },
+    "route-map-kv-ahead-c16-9": {
+      "abc_script_sha256": "858bcf89ccc070e46c629dff0731c66e3437d14bf1e2827f1c1b307bcc6d5d03",
+      "critical": {
+        "clk": {
+          "route_ns": 5.555,
+          "sink": "model.matrix_reading_DFFRE_Q",
+          "source": "model.group_number_DFFE_Q_5"
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "route_ns": 1.987,
+          "sink": "separate_dsp.dot.staged_command_DFF_Q_64",
+          "source": "separate_dsp.dot.commands.queue.0.0"
+        }
+      },
+      "netlist_sha256": "02391b5b38fa818507469ab34bd86828fc391b95226e3208c53e1536a2fbb8a0",
+      "pass": false,
+      "resources": {
+        "ALU": 2102,
+        "BSRAM": 40,
+        "DFF": 9852,
+        "LUT4": 15497,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "slack_ps": {
+        "clk": 82.0,
+        "divided_dsp_clk": 4246.0,
+        "separate_dsp.dot.commands.read_clk": -22.0
+      },
+      "timing": {
+        "clk": {
+          "achieved": 108.96807098388672,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 70.0672607421875,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 215.0075225830078,
+          "constraint": 216.0293731689453
+        }
+      },
+      "variant": "kv-ahead"
+    },
+    "route-map-kv-ahead-c16-9-wire": {
+      "abc_script_sha256": "858bcf89ccc070e46c629dff0731c66e3437d14bf1e2827f1c1b307bcc6d5d03",
+      "critical": {
+        "clk": {
+          "route_ns": 5.555,
+          "sink": "model.matrix_reading_DFFRE_Q",
+          "source": "model.group_number_DFFE_Q_5"
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "route_ns": 1.772,
+          "sink": "separate_dsp.dot.staged_command_DFF_Q_64",
+          "source": "separate_dsp.dot.commands.queue.0.0"
+        }
+      },
+      "image_sha256": "780d4bd7be77614a13b739460c0cc8a02fd9ab2df466934fe6cc12ebc028604a",
+      "netlist_sha256": "02391b5b38fa818507469ab34bd86828fc391b95226e3208c53e1536a2fbb8a0",
+      "pass": true,
+      "resources": {
+        "ALU": 2102,
+        "BSRAM": 40,
+        "DFF": 9852,
+        "LUT4": 15497,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "slack_ps": {
+        "clk": 82.0,
+        "divided_dsp_clk": 4246.0,
+        "separate_dsp.dot.commands.read_clk": 193.0
+      },
+      "timing": {
+        "clk": {
+          "achieved": 108.96807098388672,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 70.0672607421875,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 225.42831420898438,
+          "constraint": 216.0293731689453
+        }
+      },
+      "variant": "kv-ahead"
+    },
+    "route-map-kv-row-c16-9": {
+      "abc_script_sha256": "858bcf89ccc070e46c629dff0731c66e3437d14bf1e2827f1c1b307bcc6d5d03",
+      "error": "ERROR: Unable to find legal placement for cell 'model.pack_DFFRE_Q_30' of type 'DFFRE' after 32527 attempts, check constraints and utilisation. Use `--placer-heap-cell-placement-timeout` to change the number of attempts.",
+      "netlist_sha256": "4af8b2c8007ebcb1fcfbc6106fe37e7f9138143d464cc27f2cf567e00af55349",
+      "pass": false,
+      "resources": {
+        "ALU": 2102,
+        "BSRAM": 40,
+        "DFF": 9947,
+        "LUT4": 15612,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "variant": "kv-row"
+    },
+    "route-map-kv-twin-c16-9": {
+      "abc_script_sha256": "858bcf89ccc070e46c629dff0731c66e3437d14bf1e2827f1c1b307bcc6d5d03",
+      "critical": {
+        "clk": {
+          "route_ns": 4.391,
+          "sink": "model.external_address_DFFE_Q_17",
+          "source": "model.state_DFFR_Q_7"
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "route_ns": 2.585,
+          "sink": "separate_dsp.dot.issue_lane_DFFE_Q_1",
+          "source": "separate_dsp.dot.testing_DFFE_Q"
+        }
+      },
+      "image_sha256": "1aa82f1a8b21fab2756381e743ef1346aa50e7af51ccec9f1dea71d47b505c95",
+      "netlist_sha256": "13e2e74ee3747cd0cbcd0efd0e69abe2abd2e28a3b4c0e15dd7c27176179e086",
+      "pass": true,
+      "resources": {
+        "ALU": 2102,
+        "BSRAM": 40,
+        "DFF": 9851,
+        "LUT4": 15475,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "slack_ps": {
+        "clk": 427.0,
+        "divided_dsp_clk": 5376.0,
+        "separate_dsp.dot.commands.read_clk": 377.0
+      },
+      "timing": {
+        "clk": {
+          "achieved": 113.22463989257812,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 76.0919189453125,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 235.18345642089844,
+          "constraint": 216.0293731689453
+        }
+      },
+      "variant": "kv-twin"
+    }
+  },
+  "source_sha256": {
+    "attention.v": "7c2f9123944a1c24a17347b8aabe19f2bf48a2fcc56bef33d746406a86297542",
+    "dot_cdc.v": "d359537c4667cf4f24e7908d3709f5954f98cb9f6cffb07166a563743215121d",
+    "exp32.v": "548e636d97673842af8221a8d29132fe12f2555c750942b171bdc8d270e81f7a",
+    "fp32.v": "b973e8cffd1c41313b7c46a4d14fa9dee0936fb42ea36416e205239335d0a212",
+    "fp_add.v": "57298589c4e3309ffd286a32992fb523fed799bb086efc300a64a383a8c384af",
+    "fp_divsqrt.v": "2b65a6cc180a2fbdf1304beb93b1008b458ab890355ec32cc9c4c788a55d8185",
+    "link.v": "caa751f2d9d7680e743fe84e1d22a7f4c6dfa28e9b13a0b3b607f645f2c9928f",
+    "matrix_scale.v": "f5b61c02ea0809256469ccb329ac8085e4542531ce4d25b71c3eb9fe42796659",
+    "model.v": "bac238d7f5d7eba1be1e0279950e535bbc138ac009344b7b804c38bfe66c5cce",
+    "one_trit_dot32.v": "97976a3ccf9ee379e590fede98124bb6ba4e6824ceba724ab1081b59e4221d4a",
+    "q4_dot.v": "694b6caf2fc8d935fda94d9078fba51fbf975b66fee9258bf134bdfa9e6d4a07",
+    "schedule.v": "7cb37be1fb2eaba32038d4bd19616d9b7e86151db63db570fdba7e655f96e0ae",
+    "sdram.v": "5e9fe31dd090c2699fddb930554b72a1164f26a99216d1cf2b65ae2867557832",
+    "sdram_cdc.v": "a0e13771fd7ab16ca01952816473942227026a9ed00cb6cc2e1782ff95190ba9",
+    "silu.v": "32048b887b41e5e0d848f68199d38f5435cfecd84859a76fae320920a27dad38",
+    "softmax.v": "8753ce89307a0ea6161e99efbc7075eef150607266e2b98752795513c25de3a3",
+    "tang_top.v": "12aa96268732230ffa63e0730352d4d8b25b4ab9881d4e4d7711ad56aeb28077",
+    "trit_block_reader.v": "75e064cf8e3dce5e7b987bb9880eb21ee2b7c9b59e290cec21bae47b1bec9cbd",
+    "trit_dot32.v": "deb7dfbd3872e52fca1dcffdda5420ef0f853b845603c4d7dd04b17e387854a5",
+    "uart.v": "487cc41409332f5ce3a80df2b7697ecac8abd033dbcddc9e602ff35a35e582bf"
+  },
+  "tests": {
+    "square_sin": {
+      "cold": {
+        "aligned": {
+          "bench_sha256": "6832d1492549f88009afba446918f7d12b9f643ecb378d18c005de2b255dbf84",
+          "computed_positions": 524,
+          "counters": [
+            {
+              "attention": 118448,
+              "cycles": 4785129,
+              "matrix": 2718583,
+              "memory_wait": 379522,
+              "positions": 4,
+              "softmax": 22960,
+              "trit_groups": 46080
+            },
+            {
+              "attention": 2495506,
+              "cycles": 39838515,
+              "matrix": 21747022,
+              "memory_wait": 3374990,
+              "positions": 32,
+              "softmax": 779520,
+              "trit_groups": 368640
+            },
+            {
+              "attention": 8281452,
+              "cycles": 82969493,
+              "matrix": 43493654,
+              "memory_wait": 7173470,
+              "positions": 64,
+              "softmax": 2920960,
+              "trit_groups": 737280
+            },
+            {
+              "attention": 17337408,
+              "cycles": 129370851,
+              "matrix": 65240922,
+              "memory_wait": 11374625,
+              "positions": 96,
+              "softmax": 6424320,
+              "trit_groups": 1105920
+            },
+            {
+              "attention": 29663052,
+              "cycles": 179041173,
+              "matrix": 86987330,
+              "memory_wait": 15978227,
+              "positions": 128,
+              "softmax": 11289600,
+              "trit_groups": 1474560
+            },
+            {
+              "attention": 45258172,
+              "cycles": 231980927,
+              "matrix": 108733582,
+              "memory_wait": 20984333,
+              "positions": 160,
+              "softmax": 17516800,
+              "trit_groups": 1843200
+            },
+            {
+              "attention": 64122544,
+              "cycles": 288190177,
+              "matrix": 130480094,
+              "memory_wait": 26392597,
+              "positions": 192,
+              "softmax": 25105920,
+              "trit_groups": 2211840
+            },
+            {
+              "attention": 86256466,
+              "cycles": 347669237,
+              "matrix": 152227194,
+              "memory_wait": 32202595,
+              "positions": 224,
+              "softmax": 34056960,
+              "trit_groups": 2580480
+            },
+            {
+              "attention": 111659492,
+              "cycles": 410418049,
+              "matrix": 173974792,
+              "memory_wait": 38414529,
+              "positions": 256,
+              "softmax": 44369920,
+              "trit_groups": 2949120
+            },
+            {
+              "attention": 140332120,
+              "cycles": 476435865,
+              "matrix": 195721491,
+              "memory_wait": 45029329,
+              "positions": 288,
+              "softmax": 56044800,
+              "trit_groups": 3317760
+            },
+            {
+              "attention": 172274310,
+              "cycles": 545723053,
+              "matrix": 217468497,
+              "memory_wait": 52045966,
+              "positions": 320,
+              "softmax": 69081600,
+              "trit_groups": 3686400
+            },
+            {
+              "attention": 207486450,
+              "cycles": 618280221,
+              "matrix": 239215313,
+              "memory_wait": 59465465,
+              "positions": 352,
+              "softmax": 83480320,
+              "trit_groups": 4055040
+            },
+            {
+              "attention": 245967820,
+              "cycles": 694106579,
+              "matrix": 260961875,
+              "memory_wait": 67287249,
+              "positions": 384,
+              "softmax": 99240960,
+              "trit_groups": 4423680
+            },
+            {
+              "attention": 287718822,
+              "cycles": 773202623,
+              "matrix": 282708641,
+              "memory_wait": 75511420,
+              "positions": 416,
+              "softmax": 116363520,
+              "trit_groups": 4792320
+            },
+            {
+              "attention": 332738254,
+              "cycles": 855567345,
+              "matrix": 304455363,
+              "memory_wait": 84136888,
+              "positions": 448,
+              "softmax": 134848000,
+              "trit_groups": 5160960
+            },
+            {
+              "attention": 381027332,
+              "cycles": 941202449,
+              "matrix": 326202029,
+              "memory_wait": 93165637,
+              "positions": 480,
+              "softmax": 154694400,
+              "trit_groups": 5529600
+            },
+            {
+              "attention": 432587188,
+              "cycles": 1030107179,
+              "matrix": 347948567,
+              "memory_wait": 102597176,
+              "positions": 512,
+              "softmax": 175902720,
+              "trit_groups": 5898240
+            },
+            {
+              "attention": 33328852,
+              "cycles": 63444048,
+              "matrix": 24150264,
+              "memory_wait": 15305108,
+              "positions": 12,
+              "softmax": 9858360,
+              "trit_groups": 6451200
+            }
+          ],
+          "decode_ms": 48.95374074074074,
+          "hex": "66 1C 22 50",
+          "prefill_s": 9.538029435185186,
+          "sdram_cumulative": [
+            {
+              "act": 3156,
+              "chained": 1008,
+              "max_gap": 687,
+              "pre": 3157,
+              "reads": 23620,
+              "refresh": 3674,
+              "writes": 5120
+            },
+            {
+              "act": 29865,
+              "chained": 34944,
+              "max_gap": 692,
+              "pre": 29865,
+              "reads": 224794,
+              "refresh": 30554,
+              "writes": 40960
+            },
+            {
+              "act": 71355,
+              "chained": 131328,
+              "max_gap": 692,
+              "pre": 71355,
+              "reads": 531514,
+              "refresh": 63623,
+              "writes": 81920
+            },
+            {
+              "act": 124612,
+              "chained": 289152,
+              "max_gap": 692,
+              "pre": 124612,
+              "reads": 920160,
+              "refresh": 99205,
+              "writes": 122880
+            },
+            {
+              "act": 189544,
+              "chained": 508416,
+              "max_gap": 692,
+              "pre": 189544,
+              "reads": 1390721,
+              "refresh": 137301,
+              "writes": 163840
+            },
+            {
+              "act": 266109,
+              "chained": 789120,
+              "max_gap": 692,
+              "pre": 266110,
+              "reads": 1943202,
+              "refresh": 177909,
+              "writes": 204800
+            },
+            {
+              "act": 354438,
+              "chained": 1131264,
+              "max_gap": 692,
+              "pre": 354438,
+              "reads": 2577606,
+              "refresh": 221027,
+              "writes": 245760
+            },
+            {
+              "act": 454506,
+              "chained": 1534848,
+              "max_gap": 692,
+              "pre": 454507,
+              "reads": 3293927,
+              "refresh": 266658,
+              "writes": 286720
+            },
+            {
+              "act": 566185,
+              "chained": 1999872,
+              "max_gap": 692,
+              "pre": 566185,
+              "reads": 4092171,
+              "refresh": 314800,
+              "writes": 327680
+            },
+            {
+              "act": 689604,
+              "chained": 2526336,
+              "max_gap": 692,
+              "pre": 689605,
+              "reads": 4972329,
+              "refresh": 365456,
+              "writes": 368640
+            },
+            {
+              "act": 824772,
+              "chained": 3114240,
+              "max_gap": 692,
+              "pre": 824772,
+              "reads": 5934407,
+              "refresh": 418624,
+              "writes": 409600
+            },
+            {
+              "act": 971582,
+              "chained": 3763584,
+              "max_gap": 692,
+              "pre": 971582,
+              "reads": 6978406,
+              "refresh": 474305,
+              "writes": 450560
+            },
+            {
+              "act": 1130141,
+              "chained": 4474368,
+              "max_gap": 692,
+              "pre": 1130141,
+              "reads": 8104326,
+              "refresh": 532496,
+              "writes": 491520
+            },
+            {
+              "act": 1300417,
+              "chained": 5246592,
+              "max_gap": 692,
+              "pre": 1300417,
+              "reads": 9312172,
+              "refresh": 593200,
+              "writes": 532480
+            },
+            {
+              "act": 1482372,
+              "chained": 6080256,
+              "max_gap": 692,
+              "pre": 1482373,
+              "reads": 10601935,
+              "refresh": 656417,
+              "writes": 573440
+            },
+            {
+              "act": 1676027,
+              "chained": 6975360,
+              "max_gap": 692,
+              "pre": 1676027,
+              "reads": 11973615,
+              "refresh": 722143,
+              "writes": 614400
+            },
+            {
+              "act": 1881414,
+              "chained": 7931904,
+              "max_gap": 692,
+              "pre": 1881414,
+              "reads": 13427220,
+              "refresh": 790384,
+              "writes": 655360
+            },
+            {
+              "act": 2053301,
+              "chained": 8682208,
+              "max_gap": 692,
+              "pre": 2053301,
+              "reads": 14686628,
+              "refresh": 838916,
+              "writes": 670720
+            }
+          ],
+          "tokens": [
+            40,
+            40,
+            223,
+            20,
+            37,
+            223,
+            20,
+            26,
+            223,
+            18,
+            24,
+            30
+          ]
+        },
+        "kv-ahead": {
+          "bench_sha256": "5499de19671c05956e1556e9f6da0991b25ff55e76dd09e84a8eb419929ac885",
+          "computed_positions": 524,
+          "counters": [
+            {
+              "attention": 103196,
+              "cycles": 4769571,
+              "matrix": 2718501,
+              "memory_wait": 366387,
+              "positions": 4,
+              "softmax": 20960,
+              "trit_groups": 46080
+            },
+            {
+              "attention": 1987800,
+              "cycles": 39328881,
+              "matrix": 21746340,
+              "memory_wait": 3020431,
+              "positions": 32,
+              "softmax": 651520,
+              "trit_groups": 368640
+            },
+            {
+              "attention": 6553731,
+              "cycles": 81237723,
+              "matrix": 43492447,
+              "memory_wait": 6065362,
+              "positions": 64,
+              "softmax": 2408960,
+              "trit_groups": 737280
+            },
+            {
+              "attention": 13683693,
+              "cycles": 125711929,
+              "matrix": 65239375,
+              "memory_wait": 9121378,
+              "positions": 96,
+              "softmax": 5272320,
+              "trit_groups": 1105920
+            },
+            {
+              "attention": 23377725,
+              "cycles": 172748917,
+              "matrix": 86985359,
+              "memory_wait": 12187340,
+              "positions": 128,
+              "softmax": 9241600,
+              "trit_groups": 1474560
+            },
+            {
+              "attention": 35636915,
+              "cycles": 222350837,
+              "matrix": 108731201,
+              "memory_wait": 15264985,
+              "positions": 160,
+              "softmax": 14316800,
+              "trit_groups": 1843200
+            },
+            {
+              "attention": 50458770,
+              "cycles": 274515637,
+              "matrix": 130477040,
+              "memory_wait": 18351839,
+              "positions": 192,
+              "softmax": 20497920,
+              "trit_groups": 2211840
+            },
+            {
+              "attention": 67846007,
+              "cycles": 329246513,
+              "matrix": 152223697,
+              "memory_wait": 21450212,
+              "positions": 224,
+              "softmax": 27784960,
+              "trit_groups": 2580480
+            },
+            {
+              "attention": 87797471,
+              "cycles": 386542689,
+              "matrix": 173970999,
+              "memory_wait": 24559743,
+              "positions": 256,
+              "softmax": 36177920,
+              "trit_groups": 2949120
+            },
+            {
+              "attention": 110314372,
+              "cycles": 446402903,
+              "matrix": 195717309,
+              "memory_wait": 27680641,
+              "positions": 288,
+              "softmax": 45676800,
+              "trit_groups": 3317760
+            },
+            {
+              "attention": 135394450,
+              "cycles": 508826559,
+              "matrix": 217464317,
+              "memory_wait": 30810908,
+              "positions": 320,
+              "softmax": 56281600,
+              "trit_groups": 3686400
+            },
+            {
+              "attention": 163039640,
+              "cycles": 573815701,
+              "matrix": 239211223,
+              "memory_wait": 33953210,
+              "positions": 352,
+              "softmax": 67992320,
+              "trit_groups": 4055040
+            },
+            {
+              "attention": 193248306,
+              "cycles": 641368681,
+              "matrix": 260958011,
+              "memory_wait": 37105840,
+              "positions": 384,
+              "softmax": 80808960,
+              "trit_groups": 4423680
+            },
+            {
+              "attention": 226022511,
+              "cycles": 711486841,
+              "matrix": 282704868,
+              "memory_wait": 40270177,
+              "positions": 416,
+              "softmax": 94731520,
+              "trit_groups": 4792320
+            },
+            {
+              "attention": 261361668,
+              "cycles": 784169551,
+              "matrix": 304451619,
+              "memory_wait": 43445257,
+              "positions": 448,
+              "softmax": 109760000,
+              "trit_groups": 5160960
+            },
+            {
+              "attention": 299264811,
+              "cycles": 859415967,
+              "matrix": 326198018,
+              "memory_wait": 46630749,
+              "positions": 480,
+              "softmax": 125894400,
+              "trit_groups": 5529600
+            },
+            {
+              "attention": 339732171,
+              "cycles": 937226825,
+              "matrix": 347944558,
+              "memory_wait": 49827142,
+              "positions": 512,
+              "softmax": 143134720,
+              "trit_groups": 5898240
+            },
+            {
+              "attention": 24213934,
+              "cycles": 54325578,
+              "matrix": 24149254,
+              "memory_wait": 9740831,
+              "positions": 12,
+              "softmax": 6753360,
+              "trit_groups": 6451200
+            }
+          ],
+          "decode_ms": 41.91788425925926,
+          "hex": "66 1C 22 50",
+          "kv": {
+            "decode": {
+              "beats": 7964160,
+              "commands": 31360,
+              "key_wait": 2517530,
+              "original_32_word_commands": 248880,
+              "value_wait": 4186644
+            },
+            "prefill": {
+              "beats": 84213760,
+              "commands": 332800,
+              "key_wait": 2793072,
+              "original_32_word_commands": 2631680,
+              "value_wait": 1293659
+            }
+          },
+          "prefill_s": 8.678026157407407,
+          "sdram_cumulative": [
+            {
+              "act": 3265,
+              "chained": 1150,
+              "max_gap": 667,
+              "pre": 3265,
+              "reads": 23610,
+              "refresh": 3661,
+              "writes": 5120
+            },
+            {
+              "act": 27147,
+              "chained": 43652,
+              "max_gap": 668,
+              "pre": 27148,
+              "reads": 224714,
+              "refresh": 30178,
+              "writes": 40960
+            },
+            {
+              "act": 57867,
+              "chained": 165680,
+              "max_gap": 668,
+              "pre": 57867,
+              "reads": 531354,
+              "refresh": 62323,
+              "writes": 81920
+            },
+            {
+              "act": 92157,
+              "chained": 366069,
+              "max_gap": 668,
+              "pre": 92157,
+              "reads": 919920,
+              "refresh": 96430,
+              "writes": 122880
+            },
+            {
+              "act": 129947,
+              "chained": 644848,
+              "max_gap": 668,
+              "pre": 129947,
+              "reads": 1390401,
+              "refresh": 132496,
+              "writes": 163840
+            },
+            {
+              "act": 171389,
+              "chained": 1001900,
+              "max_gap": 668,
+              "pre": 171390,
+              "reads": 1942802,
+              "refresh": 170524,
+              "writes": 204800
+            },
+            {
+              "act": 216381,
+              "chained": 1437361,
+              "max_gap": 668,
+              "pre": 216381,
+              "reads": 2577126,
+              "refresh": 210508,
+              "writes": 245760
+            },
+            {
+              "act": 264954,
+              "chained": 1951093,
+              "max_gap": 668,
+              "pre": 264954,
+              "reads": 3293367,
+              "refresh": 252455,
+              "writes": 286720
+            },
+            {
+              "act": 317205,
+              "chained": 2543073,
+              "max_gap": 668,
+              "pre": 317205,
+              "reads": 4091531,
+              "refresh": 296361,
+              "writes": 327680
+            },
+            {
+              "act": 373042,
+              "chained": 3213391,
+              "max_gap": 668,
+              "pre": 373043,
+              "reads": 4971609,
+              "refresh": 342229,
+              "writes": 368640
+            },
+            {
+              "act": 432409,
+              "chained": 3962110,
+              "max_gap": 668,
+              "pre": 432409,
+              "reads": 5933607,
+              "refresh": 390055,
+              "writes": 409600
+            },
+            {
+              "act": 495340,
+              "chained": 4789145,
+              "max_gap": 668,
+              "pre": 495340,
+              "reads": 6977526,
+              "refresh": 439841,
+              "writes": 450560
+            },
+            {
+              "act": 561898,
+              "chained": 5694553,
+              "max_gap": 668,
+              "pre": 561898,
+              "reads": 8103366,
+              "refresh": 491588,
+              "writes": 491520
+            },
+            {
+              "act": 632080,
+              "chained": 6678223,
+              "max_gap": 668,
+              "pre": 632080,
+              "reads": 9311132,
+              "refresh": 545293,
+              "writes": 532480
+            },
+            {
+              "act": 705899,
+              "chained": 7740238,
+              "max_gap": 668,
+              "pre": 705899,
+              "reads": 10600815,
+              "refresh": 600958,
+              "writes": 573440
+            },
+            {
+              "act": 783257,
+              "chained": 8880601,
+              "max_gap": 668,
+              "pre": 783257,
+              "reads": 11972415,
+              "refresh": 658584,
+              "writes": 614400
+            },
+            {
+              "act": 864201,
+              "chained": 10099302,
+              "max_gap": 668,
+              "pre": 864201,
+              "reads": 13425940,
+              "refresh": 718168,
+              "writes": 655360
+            },
+            {
+              "act": 937734,
+              "chained": 11055020,
+              "max_gap": 668,
+              "pre": 937735,
+              "reads": 14685248,
+              "refresh": 759516,
+              "writes": 670720
+            }
+          ],
+          "tokens": [
+            40,
+            40,
+            223,
+            20,
+            37,
+            223,
+            20,
+            26,
+            223,
+            18,
+            24,
+            30
+          ]
+        }
+      },
+      "emulator": [
+        64,
+        64
+      ],
+      "host": {
+        "crc32": {
+          "512": [
+            "d474cfea",
+            "6470e93a",
+            "d39cac6c",
+            "65151bd0",
+            "17eab3d5",
+            "c87312ff",
+            "26d9b3bb",
+            "2c91c08e",
+            "1fbb7e22",
+            "d22fcf03"
+          ],
+          "524": [
+            "f68a19e5",
+            "9351ddd3",
+            "5f2c737c",
+            "cabc6ce4",
+            "21764e0c",
+            "b2ff41bd",
+            "3d4f9859",
+            "caf1d1e9",
+            "db82ff7b",
+            "fc88bf20"
+          ]
+        },
+        "log": "PASS host reads and all vector widths, writes=1310740 max_gap=663"
+      },
+      "mixed": {
+        "kv-ahead": {
+          "bench_sha256": "52a7978a70822cbc7580672afa3b97f08305aa680fb1cdade2c32821fe960627",
+          "counters": {
+            "attention": 674136,
+            "cycles": 27116331,
+            "matrix": 17160237,
+            "memory_wait": 2319700,
+            "positions": 19,
+            "softmax": 166760,
+            "trit_groups": 322560
+          },
+          "sdram_cumulative": {
+            "act": 20800,
+            "chained": 11884,
+            "max_gap": 668,
+            "pre": 20800,
+            "reads": 166898,
+            "refresh": 20786,
+            "writes": 24320
+          }
+        },
+        "kv-row": {
+          "bench_sha256": "52a7978a70822cbc7580672afa3b97f08305aa680fb1cdade2c32821fe960627",
+          "counters": {
+            "attention": 706022,
+            "cycles": 27148205,
+            "matrix": 17160255,
+            "memory_wait": 2320688,
+            "positions": 19,
+            "softmax": 194260,
+            "trit_groups": 322560
+          },
+          "sdram_cumulative": {
+            "act": 20823,
+            "chained": 11863,
+            "max_gap": 668,
+            "pre": 20823,
+            "reads": 166898,
+            "refresh": 20811,
+            "writes": 24320
+          }
+        },
+        "kv-twin": {
+          "bench_sha256": "52a7978a70822cbc7580672afa3b97f08305aa680fb1cdade2c32821fe960627",
+          "counters": {
+            "attention": 701182,
+            "cycles": 27142463,
+            "matrix": 17159431,
+            "memory_wait": 2319818,
+            "positions": 19,
+            "softmax": 194260,
+            "trit_groups": 322560
+          },
+          "sdram_cumulative": {
+            "act": 20799,
+            "chained": 11870,
+            "max_gap": 668,
+            "pre": 20799,
+            "reads": 166898,
+            "refresh": 20807,
+            "writes": 24320
+          }
+        }
+      },
+      "oracle": {
+        "decode": [
+          [
+            513,
+            32,
+            40,
+            "afff9270",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            514,
+            40,
+            40,
+            "75df5ee7",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            515,
+            40,
+            223,
+            "037e8bf5",
+            [
+              223,
+              973,
+              1007,
+              1218,
+              1277,
+              1503,
+              1568
+            ]
+          ],
+          [
+            516,
+            223,
+            20,
+            "caefabce",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            517,
+            20,
+            37,
+            "56f4d9e5",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            518,
+            37,
+            223,
+            "6f3ff46b",
+            [
+              30,
+              223,
+              973,
+              1007,
+              1218,
+              1277,
+              1503,
+              1568
+            ]
+          ],
+          [
+            519,
+            223,
+            20,
+            "46647275",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            520,
+            20,
+            26,
+            "04870551",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            521,
+            26,
+            223,
+            "a4292946",
+            [
+              30,
+              223,
+              973,
+              1007,
+              1218,
+              1277,
+              1503,
+              1568
+            ]
+          ],
+          [
+            522,
+            223,
+            18,
+            "390ad16b",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            523,
+            18,
+            24,
+            "2214c6dd",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            524,
+            24,
+            30,
+            "b4bfb3b0",
+            [
+              30,
+              223,
+              973,
+              1007,
+              1218,
+              1277,
+              1503,
+              1568
+            ]
+          ]
+        ],
+        "hex": "66 1C 22 50",
+        "kv_crc32": {
+          "512": [
+            "d474cfea",
+            "6470e93a",
+            "d39cac6c",
+            "65151bd0",
+            "17eab3d5",
+            "c87312ff",
+            "26d9b3bb",
+            "2c91c08e",
+            "1fbb7e22",
+            "d22fcf03"
+          ],
+          "524": [
+            "f68a19e5",
+            "9351ddd3",
+            "5f2c737c",
+            "cabc6ce4",
+            "21764e0c",
+            "b2ff41bd",
+            "3d4f9859",
+            "caf1d1e9",
+            "db82ff7b",
+            "fc88bf20"
+          ]
+        },
+        "positions_sha256": "070ae7698351e4060b1495f21d898c47c8d838760eada99948027aad262d2830",
+        "sequence": "7b0fc43ec4c2577ce4e71cc7490747a4bd56d216d4651841de6ce4b599e18841",
+        "task": "sin"
+      },
+      "saved_cycles": {
+        "decode": {
+          "attention": 9114918,
+          "cycles": 9118470,
+          "matrix": 1010,
+          "memory_wait": 5564277,
+          "softmax": 3105000
+        },
+        "prefill": {
+          "attention": 92855017,
+          "cycles": 92880354,
+          "matrix": 4009,
+          "memory_wait": 52770034,
+          "softmax": 32768000
+        }
+      },
+      "savings_pct": {
+        "decode_ms": 14.3724593361382,
+        "prefill_s": 9.016571857131005
+      },
+      "short_decode": {
+        "kv-ahead": {
+          "bench_sha256": "2ebda7dd70164dc3ea98d10efaf7a45eede02dd5dc36191c762ce16ecd14004d",
+          "counters": {
+            "attention": 24213934,
+            "cycles": 54325578,
+            "matrix": 24149254,
+            "memory_wait": 9740831,
+            "positions": 12,
+            "softmax": 6753360,
+            "trit_groups": 645120
+          },
+          "decode_ms": 41.91788425925926,
+          "kv": {
+            "beats": 7964160,
+            "commands": 31360,
+            "key_wait": 2517530,
+            "original_32_word_commands": 248880,
+            "value_wait": 4186644
+          }
+        },
+        "kv-bus": {
+          "bench_sha256": "2ebda7dd70164dc3ea98d10efaf7a45eede02dd5dc36191c762ce16ecd14004d",
+          "counters": {
+            "attention": 27458356,
+            "cycles": 57569384,
+            "matrix": 24149006,
+            "memory_wait": 9430617,
+            "positions": 12,
+            "softmax": 9858360,
+            "trit_groups": 645120
+          },
+          "decode_ms": 44.420820987654324,
+          "kv": {
+            "beats": 7964160,
+            "commands": 31360,
+            "key_wait": 2518074,
+            "original_32_word_commands": 248880,
+            "value_wait": 3876602
+          }
+        },
+        "kv-row": {
+          "bench_sha256": "2ebda7dd70164dc3ea98d10efaf7a45eede02dd5dc36191c762ce16ecd14004d",
+          "counters": {
+            "attention": 27321263,
+            "cycles": 57433740,
+            "matrix": 24150353,
+            "memory_wait": 9619289,
+            "positions": 12,
+            "softmax": 9858360,
+            "trit_groups": 645120
+          },
+          "decode_ms": 44.31615740740741,
+          "kv": {
+            "beats": 7964160,
+            "commands": 31360,
+            "key_wait": 2517804,
+            "original_32_word_commands": 248880,
+            "value_wait": 4064259
+          }
+        },
+        "kv-twin": {
+          "bench_sha256": "2ebda7dd70164dc3ea98d10efaf7a45eede02dd5dc36191c762ce16ecd14004d",
+          "counters": {
+            "attention": 27317168,
+            "cycles": 57429502,
+            "matrix": 24150352,
+            "memory_wait": 9864081,
+            "positions": 12,
+            "softmax": 9858360,
+            "trit_groups": 645120
+          },
+          "decode_ms": 44.31288734567901,
+          "kv": {
+            "beats": 7964160,
+            "commands": 31360,
+            "key_wait": 2517750,
+            "original_32_word_commands": 248880,
+            "value_wait": 4309098
+          }
+        }
+      }
+    },
+    "square_sum": {
+      "cold": {
+        "aligned": {
+          "bench_sha256": "6832d1492549f88009afba446918f7d12b9f643ecb378d18c005de2b255dbf84",
+          "computed_positions": 524,
+          "counters": [
+            {
+              "attention": 118448,
+              "cycles": 4785129,
+              "matrix": 2718583,
+              "memory_wait": 379522,
+              "positions": 4,
+              "softmax": 22960,
+              "trit_groups": 46080
+            },
+            {
+              "attention": 2495536,
+              "cycles": 39838645,
+              "matrix": 21746804,
+              "memory_wait": 3375275,
+              "positions": 32,
+              "softmax": 779520,
+              "trit_groups": 368640
+            },
+            {
+              "attention": 8281482,
+              "cycles": 82969623,
+              "matrix": 43493436,
+              "memory_wait": 7173755,
+              "positions": 64,
+              "softmax": 2920960,
+              "trit_groups": 737280
+            },
+            {
+              "attention": 17337438,
+              "cycles": 129370981,
+              "matrix": 65240705,
+              "memory_wait": 11374910,
+              "positions": 96,
+              "softmax": 6424320,
+              "trit_groups": 1105920
+            },
+            {
+              "attention": 29663082,
+              "cycles": 179041303,
+              "matrix": 86987113,
+              "memory_wait": 15978512,
+              "positions": 128,
+              "softmax": 11289600,
+              "trit_groups": 1474560
+            },
+            {
+              "attention": 45258202,
+              "cycles": 231981057,
+              "matrix": 108733365,
+              "memory_wait": 20984618,
+              "positions": 160,
+              "softmax": 17516800,
+              "trit_groups": 1843200
+            },
+            {
+              "attention": 64122574,
+              "cycles": 288190307,
+              "matrix": 130479878,
+              "memory_wait": 26392882,
+              "positions": 192,
+              "softmax": 25105920,
+              "trit_groups": 2211840
+            },
+            {
+              "attention": 86256496,
+              "cycles": 347669367,
+              "matrix": 152226978,
+              "memory_wait": 32202880,
+              "positions": 224,
+              "softmax": 34056960,
+              "trit_groups": 2580480
+            },
+            {
+              "attention": 111659522,
+              "cycles": 410418179,
+              "matrix": 173974576,
+              "memory_wait": 38414814,
+              "positions": 256,
+              "softmax": 44369920,
+              "trit_groups": 2949120
+            },
+            {
+              "attention": 140332150,
+              "cycles": 476436017,
+              "matrix": 195721280,
+              "memory_wait": 45029605,
+              "positions": 288,
+              "softmax": 56044800,
+              "trit_groups": 3317760
+            },
+            {
+              "attention": 172274340,
+              "cycles": 545723205,
+              "matrix": 217468286,
+              "memory_wait": 52046242,
+              "positions": 320,
+              "softmax": 69081600,
+              "trit_groups": 3686400
+            },
+            {
+              "attention": 207486480,
+              "cycles": 618280373,
+              "matrix": 239215102,
+              "memory_wait": 59465741,
+              "positions": 352,
+              "softmax": 83480320,
+              "trit_groups": 4055040
+            },
+            {
+              "attention": 245967850,
+              "cycles": 694106731,
+              "matrix": 260961664,
+              "memory_wait": 67287525,
+              "positions": 384,
+              "softmax": 99240960,
+              "trit_groups": 4423680
+            },
+            {
+              "attention": 287718768,
+              "cycles": 773202247,
+              "matrix": 282708308,
+              "memory_wait": 75511323,
+              "positions": 416,
+              "softmax": 116363520,
+              "trit_groups": 4792320
+            },
+            {
+              "attention": 332738744,
+              "cycles": 855566923,
+              "matrix": 304454796,
+              "memory_wait": 84137040,
+              "positions": 448,
+              "softmax": 134848000,
+              "trit_groups": 5160960
+            },
+            {
+              "attention": 381027822,
+              "cycles": 941202027,
+              "matrix": 326201462,
+              "memory_wait": 93165789,
+              "positions": 480,
+              "softmax": 154694400,
+              "trit_groups": 5529600
+            },
+            {
+              "attention": 432587678,
+              "cycles": 1030106757,
+              "matrix": 347948000,
+              "memory_wait": 102597328,
+              "positions": 512,
+              "softmax": 175902720,
+              "trit_groups": 5898240
+            },
+            {
+              "attention": 33328942,
+              "cycles": 63444082,
+              "matrix": 24150158,
+              "memory_wait": 15305247,
+              "positions": 12,
+              "softmax": 9858360,
+              "trit_groups": 6451200
+            }
+          ],
+          "decode_ms": 48.95376697530864,
+          "hex": "61 62 10 50",
+          "prefill_s": 9.538025527777778,
+          "sdram_cumulative": [
+            {
+              "act": 3156,
+              "chained": 1008,
+              "max_gap": 687,
+              "pre": 3157,
+              "reads": 23620,
+              "refresh": 3674,
+              "writes": 5120
+            },
+            {
+              "act": 29859,
+              "chained": 34944,
+              "max_gap": 692,
+              "pre": 29859,
+              "reads": 224795,
+              "refresh": 30554,
+              "writes": 40960
+            },
+            {
+              "act": 71349,
+              "chained": 131328,
+              "max_gap": 692,
+              "pre": 71349,
+              "reads": 531515,
+              "refresh": 63623,
+              "writes": 81920
+            },
+            {
+              "act": 124606,
+              "chained": 289152,
+              "max_gap": 692,
+              "pre": 124606,
+              "reads": 920161,
+              "refresh": 99205,
+              "writes": 122880
+            },
+            {
+              "act": 189538,
+              "chained": 508416,
+              "max_gap": 692,
+              "pre": 189538,
+              "reads": 1390722,
+              "refresh": 137301,
+              "writes": 163840
+            },
+            {
+              "act": 266103,
+              "chained": 789120,
+              "max_gap": 692,
+              "pre": 266104,
+              "reads": 1943203,
+              "refresh": 177909,
+              "writes": 204800
+            },
+            {
+              "act": 354432,
+              "chained": 1131264,
+              "max_gap": 692,
+              "pre": 354432,
+              "reads": 2577607,
+              "refresh": 221027,
+              "writes": 245760
+            },
+            {
+              "act": 454500,
+              "chained": 1534848,
+              "max_gap": 692,
+              "pre": 454501,
+              "reads": 3293928,
+              "refresh": 266658,
+              "writes": 286720
+            },
+            {
+              "act": 566179,
+              "chained": 1999872,
+              "max_gap": 692,
+              "pre": 566179,
+              "reads": 4092172,
+              "refresh": 314800,
+              "writes": 327680
+            },
+            {
+              "act": 689599,
+              "chained": 2526336,
+              "max_gap": 692,
+              "pre": 689600,
+              "reads": 4972330,
+              "refresh": 365456,
+              "writes": 368640
+            },
+            {
+              "act": 824767,
+              "chained": 3114240,
+              "max_gap": 692,
+              "pre": 824767,
+              "reads": 5934408,
+              "refresh": 418624,
+              "writes": 409600
+            },
+            {
+              "act": 971577,
+              "chained": 3763584,
+              "max_gap": 692,
+              "pre": 971577,
+              "reads": 6978407,
+              "refresh": 474305,
+              "writes": 450560
+            },
+            {
+              "act": 1130136,
+              "chained": 4474368,
+              "max_gap": 692,
+              "pre": 1130136,
+              "reads": 8104327,
+              "refresh": 532496,
+              "writes": 491520
+            },
+            {
+              "act": 1300391,
+              "chained": 5246592,
+              "max_gap": 692,
+              "pre": 1300391,
+              "reads": 9312165,
+              "refresh": 593200,
+              "writes": 532480
+            },
+            {
+              "act": 1482398,
+              "chained": 6080256,
+              "max_gap": 692,
+              "pre": 1482399,
+              "reads": 10601928,
+              "refresh": 656416,
+              "writes": 573440
+            },
+            {
+              "act": 1676053,
+              "chained": 6975360,
+              "max_gap": 692,
+              "pre": 1676053,
+              "reads": 11973608,
+              "refresh": 722142,
+              "writes": 614400
+            },
+            {
+              "act": 1881440,
+              "chained": 7931904,
+              "max_gap": 692,
+              "pre": 1881440,
+              "reads": 13427213,
+              "refresh": 790383,
+              "writes": 655360
+            },
+            {
+              "act": 2053327,
+              "chained": 8682208,
+              "max_gap": 692,
+              "pre": 2053327,
+              "reads": 14686621,
+              "refresh": 838915,
+              "writes": 670720
+            }
+          ],
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            18,
+            223,
+            18,
+            19,
+            223,
+            18,
+            20,
+            30
+          ]
+        },
+        "kv-ahead": {
+          "bench_sha256": "5499de19671c05956e1556e9f6da0991b25ff55e76dd09e84a8eb419929ac885",
+          "computed_positions": 524,
+          "counters": [
+            {
+              "attention": 103196,
+              "cycles": 4769571,
+              "matrix": 2718501,
+              "memory_wait": 366387,
+              "positions": 4,
+              "softmax": 20960,
+              "trit_groups": 46080
+            },
+            {
+              "attention": 1987776,
+              "cycles": 39328821,
+              "matrix": 21746314,
+              "memory_wait": 3020468,
+              "positions": 32,
+              "softmax": 651520,
+              "trit_groups": 368640
+            },
+            {
+              "attention": 6553707,
+              "cycles": 81237663,
+              "matrix": 43492421,
+              "memory_wait": 6065399,
+              "positions": 64,
+              "softmax": 2408960,
+              "trit_groups": 737280
+            },
+            {
+              "attention": 13683669,
+              "cycles": 125711869,
+              "matrix": 65239350,
+              "memory_wait": 9121415,
+              "positions": 96,
+              "softmax": 5272320,
+              "trit_groups": 1105920
+            },
+            {
+              "attention": 23377701,
+              "cycles": 172748857,
+              "matrix": 86985334,
+              "memory_wait": 12187377,
+              "positions": 128,
+              "softmax": 9241600,
+              "trit_groups": 1474560
+            },
+            {
+              "attention": 35636891,
+              "cycles": 222350777,
+              "matrix": 108731176,
+              "memory_wait": 15265022,
+              "positions": 160,
+              "softmax": 14316800,
+              "trit_groups": 1843200
+            },
+            {
+              "attention": 50458746,
+              "cycles": 274515577,
+              "matrix": 130477016,
+              "memory_wait": 18351876,
+              "positions": 192,
+              "softmax": 20497920,
+              "trit_groups": 2211840
+            },
+            {
+              "attention": 67845983,
+              "cycles": 329246453,
+              "matrix": 152223673,
+              "memory_wait": 21450249,
+              "positions": 224,
+              "softmax": 27784960,
+              "trit_groups": 2580480
+            },
+            {
+              "attention": 87797447,
+              "cycles": 386542629,
+              "matrix": 173970975,
+              "memory_wait": 24559780,
+              "positions": 256,
+              "softmax": 36177920,
+              "trit_groups": 2949120
+            },
+            {
+              "attention": 110314348,
+              "cycles": 446402843,
+              "matrix": 195717268,
+              "memory_wait": 27680667,
+              "positions": 288,
+              "softmax": 45676800,
+              "trit_groups": 3317760
+            },
+            {
+              "attention": 135394426,
+              "cycles": 508826499,
+              "matrix": 217464276,
+              "memory_wait": 30810934,
+              "positions": 320,
+              "softmax": 56281600,
+              "trit_groups": 3686400
+            },
+            {
+              "attention": 163039616,
+              "cycles": 573815641,
+              "matrix": 239211182,
+              "memory_wait": 33953236,
+              "positions": 352,
+              "softmax": 67992320,
+              "trit_groups": 4055040
+            },
+            {
+              "attention": 193248282,
+              "cycles": 641368621,
+              "matrix": 260957970,
+              "memory_wait": 37105866,
+              "positions": 384,
+              "softmax": 80808960,
+              "trit_groups": 4423680
+            },
+            {
+              "attention": 226022726,
+              "cycles": 711486395,
+              "matrix": 282704440,
+              "memory_wait": 40270099,
+              "positions": 416,
+              "softmax": 94731520,
+              "trit_groups": 4792320
+            },
+            {
+              "attention": 261362140,
+              "cycles": 784169105,
+              "matrix": 304450984,
+              "memory_wait": 43445452,
+              "positions": 448,
+              "softmax": 109760000,
+              "trit_groups": 5160960
+            },
+            {
+              "attention": 299265283,
+              "cycles": 859415521,
+              "matrix": 326197383,
+              "memory_wait": 46630944,
+              "positions": 480,
+              "softmax": 125894400,
+              "trit_groups": 5529600
+            },
+            {
+              "attention": 339732643,
+              "cycles": 937226379,
+              "matrix": 347943923,
+              "memory_wait": 49827337,
+              "positions": 512,
+              "softmax": 143134720,
+              "trit_groups": 5898240
+            },
+            {
+              "attention": 24213788,
+              "cycles": 54325404,
+              "matrix": 24149192,
+              "memory_wait": 9740744,
+              "positions": 12,
+              "softmax": 6753360,
+              "trit_groups": 6451200
+            }
+          ],
+          "decode_ms": 41.91775,
+          "hex": "61 62 10 50",
+          "kv": {
+            "decode": {
+              "beats": 7964160,
+              "commands": 31360,
+              "key_wait": 2517486,
+              "original_32_word_commands": 248880,
+              "value_wait": 4186542
+            },
+            "prefill": {
+              "beats": 84213760,
+              "commands": 332800,
+              "key_wait": 2793098,
+              "original_32_word_commands": 2631680,
+              "value_wait": 1294105
+            }
+          },
+          "prefill_s": 8.678022027777779,
+          "sdram_cumulative": [
+            {
+              "act": 3265,
+              "chained": 1150,
+              "max_gap": 667,
+              "pre": 3265,
+              "reads": 23610,
+              "refresh": 3661,
+              "writes": 5120
+            },
+            {
+              "act": 27148,
+              "chained": 43650,
+              "max_gap": 668,
+              "pre": 27149,
+              "reads": 224715,
+              "refresh": 30178,
+              "writes": 40960
+            },
+            {
+              "act": 57868,
+              "chained": 165678,
+              "max_gap": 668,
+              "pre": 57868,
+              "reads": 531355,
+              "refresh": 62323,
+              "writes": 81920
+            },
+            {
+              "act": 92158,
+              "chained": 366067,
+              "max_gap": 668,
+              "pre": 92158,
+              "reads": 919921,
+              "refresh": 96430,
+              "writes": 122880
+            },
+            {
+              "act": 129948,
+              "chained": 644846,
+              "max_gap": 668,
+              "pre": 129948,
+              "reads": 1390402,
+              "refresh": 132496,
+              "writes": 163840
+            },
+            {
+              "act": 171390,
+              "chained": 1001898,
+              "max_gap": 668,
+              "pre": 171391,
+              "reads": 1942803,
+              "refresh": 170524,
+              "writes": 204800
+            },
+            {
+              "act": 216382,
+              "chained": 1437359,
+              "max_gap": 668,
+              "pre": 216382,
+              "reads": 2577127,
+              "refresh": 210508,
+              "writes": 245760
+            },
+            {
+              "act": 264955,
+              "chained": 1951091,
+              "max_gap": 668,
+              "pre": 264955,
+              "reads": 3293368,
+              "refresh": 252455,
+              "writes": 286720
+            },
+            {
+              "act": 317206,
+              "chained": 2543071,
+              "max_gap": 668,
+              "pre": 317206,
+              "reads": 4091532,
+              "refresh": 296361,
+              "writes": 327680
+            },
+            {
+              "act": 373043,
+              "chained": 3213389,
+              "max_gap": 668,
+              "pre": 373044,
+              "reads": 4971610,
+              "refresh": 342229,
+              "writes": 368640
+            },
+            {
+              "act": 432410,
+              "chained": 3962108,
+              "max_gap": 668,
+              "pre": 432410,
+              "reads": 5933608,
+              "refresh": 390055,
+              "writes": 409600
+            },
+            {
+              "act": 495341,
+              "chained": 4789143,
+              "max_gap": 668,
+              "pre": 495341,
+              "reads": 6977527,
+              "refresh": 439841,
+              "writes": 450560
+            },
+            {
+              "act": 561899,
+              "chained": 5694551,
+              "max_gap": 668,
+              "pre": 561899,
+              "reads": 8103367,
+              "refresh": 491588,
+              "writes": 491520
+            },
+            {
+              "act": 632108,
+              "chained": 6678203,
+              "max_gap": 668,
+              "pre": 632108,
+              "reads": 9311125,
+              "refresh": 545293,
+              "writes": 532480
+            },
+            {
+              "act": 705917,
+              "chained": 7740219,
+              "max_gap": 668,
+              "pre": 705917,
+              "reads": 10600808,
+              "refresh": 600958,
+              "writes": 573440
+            },
+            {
+              "act": 783275,
+              "chained": 8880582,
+              "max_gap": 668,
+              "pre": 783275,
+              "reads": 11972408,
+              "refresh": 658584,
+              "writes": 614400
+            },
+            {
+              "act": 864219,
+              "chained": 10099283,
+              "max_gap": 668,
+              "pre": 864219,
+              "reads": 13425933,
+              "refresh": 718168,
+              "writes": 655360
+            },
+            {
+              "act": 937746,
+              "chained": 11055003,
+              "max_gap": 668,
+              "pre": 937747,
+              "reads": 14685241,
+              "refresh": 759516,
+              "writes": 670720
+            }
+          ],
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            18,
+            223,
+            18,
+            19,
+            223,
+            18,
+            20,
+            30
+          ]
+        }
+      },
+      "emulator": [
+        10,
+        64
+      ],
+      "host": {
+        "crc32": {
+          "512": [
+            "ec56d6c4",
+            "77c1b9f2",
+            "47692048",
+            "084ceff5",
+            "2ae5f2a6",
+            "b5c7be84",
+            "55774762",
+            "f74e1c89",
+            "97333723",
+            "192e5072"
+          ],
+          "524": [
+            "a7054d45",
+            "26829c38",
+            "a3503b05",
+            "1e0075e8",
+            "ef9e6914",
+            "699dd284",
+            "5adacd6e",
+            "3012db16",
+            "a88e0b96",
+            "2fe959fa"
+          ]
+        },
+        "log": "PASS host reads and all vector widths, writes=1310740 max_gap=663"
+      },
+      "mixed": {
+        "kv-ahead": {
+          "bench_sha256": "52a7978a70822cbc7580672afa3b97f08305aa680fb1cdade2c32821fe960627",
+          "counters": {
+            "attention": 674142,
+            "cycles": 27116181,
+            "matrix": 17159877,
+            "memory_wait": 2319658,
+            "positions": 19,
+            "softmax": 166760,
+            "trit_groups": 322560
+          },
+          "sdram_cumulative": {
+            "act": 20790,
+            "chained": 11894,
+            "max_gap": 668,
+            "pre": 20790,
+            "reads": 166900,
+            "refresh": 20787,
+            "writes": 24320
+          }
+        },
+        "kv-row": {
+          "bench_sha256": "52a7978a70822cbc7580672afa3b97f08305aa680fb1cdade2c32821fe960627",
+          "counters": {
+            "attention": 706022,
+            "cycles": 27148111,
+            "matrix": 17160105,
+            "memory_wait": 2320764,
+            "positions": 19,
+            "softmax": 194260,
+            "trit_groups": 322560
+          },
+          "sdram_cumulative": {
+            "act": 20825,
+            "chained": 11863,
+            "max_gap": 668,
+            "pre": 20825,
+            "reads": 166900,
+            "refresh": 20811,
+            "writes": 24320
+          }
+        },
+        "kv-twin": {
+          "bench_sha256": "52a7978a70822cbc7580672afa3b97f08305aa680fb1cdade2c32821fe960627",
+          "counters": {
+            "attention": 701182,
+            "cycles": 27142329,
+            "matrix": 17159235,
+            "memory_wait": 2319844,
+            "positions": 19,
+            "softmax": 194260,
+            "trit_groups": 322560
+          },
+          "sdram_cumulative": {
+            "act": 20799,
+            "chained": 11870,
+            "max_gap": 668,
+            "pre": 20799,
+            "reads": 166900,
+            "refresh": 20807,
+            "writes": 24320
+          }
+        }
+      },
+      "oracle": {
+        "decode": [
+          [
+            513,
+            32,
+            40,
+            "e672467e",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            514,
+            40,
+            40,
+            "a6ec8e7c",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            515,
+            40,
+            223,
+            "113ed046",
+            [
+              223,
+              973,
+              1007,
+              1218,
+              1277,
+              1503,
+              1568
+            ]
+          ],
+          [
+            516,
+            223,
+            22,
+            "b895c4ce",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            517,
+            22,
+            18,
+            "4f979f6b",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            518,
+            18,
+            223,
+            "1c85e6f2",
+            [
+              30,
+              223,
+              973,
+              1007,
+              1218,
+              1277,
+              1503,
+              1568
+            ]
+          ],
+          [
+            519,
+            223,
+            18,
+            "017b87ba",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            520,
+            18,
+            19,
+            "0660f68c",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            521,
+            19,
+            223,
+            "bb44323a",
+            [
+              30,
+              223,
+              973,
+              1007,
+              1218,
+              1277,
+              1503,
+              1568
+            ]
+          ],
+          [
+            522,
+            223,
+            18,
+            "a3a8272a",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            523,
+            18,
+            20,
+            "27b6f7b8",
+            [
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40
+            ]
+          ],
+          [
+            524,
+            20,
+            30,
+            "3d56fc46",
+            [
+              30,
+              223,
+              973,
+              1007,
+              1218,
+              1277,
+              1503,
+              1568
+            ]
+          ]
+        ],
+        "hex": "61 62 10 50",
+        "kv_crc32": {
+          "512": [
+            "ec56d6c4",
+            "77c1b9f2",
+            "47692048",
+            "084ceff5",
+            "2ae5f2a6",
+            "b5c7be84",
+            "55774762",
+            "f74e1c89",
+            "97333723",
+            "192e5072"
+          ],
+          "524": [
+            "a7054d45",
+            "26829c38",
+            "a3503b05",
+            "1e0075e8",
+            "ef9e6914",
+            "699dd284",
+            "5adacd6e",
+            "3012db16",
+            "a88e0b96",
+            "2fe959fa"
+          ]
+        },
+        "positions_sha256": "ba7b4df9260969e2726949c0f83026b7f13c08eb8ba9e200b5e0075cff959bf4",
+        "sequence": "fd970bb49caaf7d913fe0a336d80586610adc7aca1f28dc6de91a5dfa42e0e5a",
+        "task": "sum"
+      },
+      "saved_cycles": {
+        "decode": {
+          "attention": 9115154,
+          "cycles": 9118678,
+          "matrix": 966,
+          "memory_wait": 5564503,
+          "softmax": 3105000
+        },
+        "prefill": {
+          "attention": 92855035,
+          "cycles": 92880378,
+          "matrix": 4077,
+          "memory_wait": 52769991,
+          "softmax": 32768000
+        }
+      },
+      "savings_pct": {
+        "decode_ms": 14.372779481622889,
+        "prefill_s": 9.016577880772015
+      },
+      "short_decode": {
+        "kv-ahead": {
+          "bench_sha256": "2ebda7dd70164dc3ea98d10efaf7a45eede02dd5dc36191c762ce16ecd14004d",
+          "counters": {
+            "attention": 24213788,
+            "cycles": 54325404,
+            "matrix": 24149192,
+            "memory_wait": 9740744,
+            "positions": 12,
+            "softmax": 6753360,
+            "trit_groups": 645120
+          },
+          "decode_ms": 41.91775,
+          "kv": {
+            "beats": 7964160,
+            "commands": 31360,
+            "key_wait": 2517486,
+            "original_32_word_commands": 248880,
+            "value_wait": 4186542
+          }
+        },
+        "kv-bus": {
+          "bench_sha256": "2ebda7dd70164dc3ea98d10efaf7a45eede02dd5dc36191c762ce16ecd14004d",
+          "counters": {
+            "attention": 27458186,
+            "cycles": 57568966,
+            "matrix": 24148656,
+            "memory_wait": 9430400,
+            "positions": 12,
+            "softmax": 9858360,
+            "trit_groups": 645120
+          },
+          "decode_ms": 44.42049845679012,
+          "kv": {
+            "beats": 7964160,
+            "commands": 31360,
+            "key_wait": 2518152,
+            "original_32_word_commands": 248880,
+            "value_wait": 3876354
+          }
+        },
+        "kv-row": {
+          "bench_sha256": "2ebda7dd70164dc3ea98d10efaf7a45eede02dd5dc36191c762ce16ecd14004d",
+          "counters": {
+            "attention": 27321256,
+            "cycles": 57433744,
+            "matrix": 24150398,
+            "memory_wait": 9619347,
+            "positions": 12,
+            "softmax": 9858360,
+            "trit_groups": 645120
+          },
+          "decode_ms": 44.31616049382716,
+          "kv": {
+            "beats": 7964160,
+            "commands": 31360,
+            "key_wait": 2517827,
+            "original_32_word_commands": 248880,
+            "value_wait": 4064229
+          }
+        },
+        "kv-twin": {
+          "bench_sha256": "2ebda7dd70164dc3ea98d10efaf7a45eede02dd5dc36191c762ce16ecd14004d",
+          "counters": {
+            "attention": 27317110,
+            "cycles": 57429568,
+            "matrix": 24150452,
+            "memory_wait": 9864221,
+            "positions": 12,
+            "softmax": 9858360,
+            "trit_groups": 645120
+          },
+          "decode_ms": 44.312938271604935,
+          "kv": {
+            "beats": 7964160,
+            "commands": 31360,
+            "key_wait": 2517722,
+            "original_32_word_commands": 248880,
+            "value_wait": 4309068
+          }
+        }
+      }
+    }
+  }
+}
