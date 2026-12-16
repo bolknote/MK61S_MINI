@@ -1,0 +1,1785 @@
+{
+  "checks": {
+    "both": {
+      "arithmetic": "PASS 8192 DIV/SQRT and 4096 EXP, II=25",
+      "silu_exact": 6
+    },
+    "both27": {
+      "arithmetic": "PASS 8192 DIV/SQRT and 4096 EXP, II=27",
+      "silu_exact": 6
+    },
+    "early": {
+      "arithmetic": "PASS 8192 DIV/SQRT and 4096 EXP, II=27",
+      "operand_conversions": 16384,
+      "silu_exact": 6
+    }
+  },
+  "measurements": "RTL differential replay; board times projected by replacing only softmax",
+  "microbench": {
+    "baseline": [
+      {
+        "clip": false,
+        "cycles": 205,
+        "position": 0,
+        "two_positions": false
+      },
+      {
+        "clip": true,
+        "cycles": 1409,
+        "position": 7,
+        "two_positions": true
+      },
+      {
+        "clip": true,
+        "cycles": 3054,
+        "position": 31,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 146169,
+        "position": 511,
+        "two_positions": true
+      },
+      {
+        "clip": false,
+        "cycles": 82476,
+        "position": 511,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 164908,
+        "position": 1023,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 291804,
+        "position": 1022,
+        "two_positions": true
+      },
+      {
+        "clip": true,
+        "cycles": 166904,
+        "position": 1022,
+        "two_positions": true
+      }
+    ],
+    "both": [
+      {
+        "clip": false,
+        "cycles": 193,
+        "position": 0,
+        "two_positions": false
+      },
+      {
+        "clip": true,
+        "cycles": 1231,
+        "position": 7,
+        "two_positions": true
+      },
+      {
+        "clip": true,
+        "cycles": 2246,
+        "position": 31,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 64311,
+        "position": 511,
+        "two_positions": true
+      },
+      {
+        "clip": false,
+        "cycles": 38518,
+        "position": 511,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 76918,
+        "position": 1023,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 128186,
+        "position": 1022,
+        "two_positions": true
+      },
+      {
+        "clip": true,
+        "cycles": 119258,
+        "position": 1022,
+        "two_positions": true
+      }
+    ],
+    "both27": [
+      {
+        "clip": false,
+        "cycles": 193,
+        "position": 0,
+        "two_positions": false
+      },
+      {
+        "clip": true,
+        "cycles": 1291,
+        "position": 7,
+        "two_positions": true
+      },
+      {
+        "clip": true,
+        "cycles": 2370,
+        "position": 31,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 68403,
+        "position": 511,
+        "two_positions": true
+      },
+      {
+        "clip": false,
+        "cycles": 40562,
+        "position": 511,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 81010,
+        "position": 1023,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 136366,
+        "position": 1022,
+        "two_positions": true
+      },
+      {
+        "clip": true,
+        "cycles": 127438,
+        "position": 1022,
+        "two_positions": true
+      }
+    ],
+    "divider": [
+      {
+        "clip": false,
+        "cycles": 193,
+        "position": 0,
+        "two_positions": false
+      },
+      {
+        "clip": true,
+        "cycles": 1361,
+        "position": 7,
+        "two_positions": true
+      },
+      {
+        "clip": true,
+        "cycles": 2874,
+        "position": 31,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 140013,
+        "position": 511,
+        "two_positions": true
+      },
+      {
+        "clip": false,
+        "cycles": 76332,
+        "position": 511,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 152620,
+        "position": 1023,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 279516,
+        "position": 1022,
+        "two_positions": true
+      },
+      {
+        "clip": true,
+        "cycles": 161312,
+        "position": 1022,
+        "two_positions": true
+      }
+    ],
+    "early": [
+      {
+        "clip": false,
+        "cycles": 193,
+        "position": 0,
+        "two_positions": false
+      },
+      {
+        "clip": true,
+        "cycles": 1291,
+        "position": 7,
+        "two_positions": true
+      },
+      {
+        "clip": true,
+        "cycles": 2370,
+        "position": 31,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 68403,
+        "position": 511,
+        "two_positions": true
+      },
+      {
+        "clip": false,
+        "cycles": 40562,
+        "position": 511,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 81010,
+        "position": 1023,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 136366,
+        "position": 1022,
+        "two_positions": true
+      },
+      {
+        "clip": true,
+        "cycles": 127438,
+        "position": 1022,
+        "two_positions": true
+      }
+    ],
+    "pipe": [
+      {
+        "clip": false,
+        "cycles": 205,
+        "position": 0,
+        "two_positions": false
+      },
+      {
+        "clip": true,
+        "cycles": 1279,
+        "position": 7,
+        "two_positions": true
+      },
+      {
+        "clip": true,
+        "cycles": 2426,
+        "position": 31,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 89217,
+        "position": 511,
+        "two_positions": true
+      },
+      {
+        "clip": false,
+        "cycles": 50918,
+        "position": 511,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 101777,
+        "position": 1023,
+        "two_positions": false
+      },
+      {
+        "clip": false,
+        "cycles": 178131,
+        "position": 1022,
+        "two_positions": true
+      },
+      {
+        "clip": true,
+        "cycles": 124850,
+        "position": 1022,
+        "two_positions": true
+      }
+    ]
+  },
+  "replay": {
+    "sin": {
+      "both": {
+        "decode": {
+          "after": 9361560,
+          "before": 20045640,
+          "previous_board": 65.685785,
+          "projection": 57.441896111111106,
+          "speedup": 2.141271326573776,
+          "unit": "ms_per_token",
+          "words": 248880
+        },
+        "prefill": {
+          "after": 165437440,
+          "before": 374835200,
+          "previous_board": 13.868017,
+          "projection": 11.929148851851853,
+          "speedup": 2.26572171329537,
+          "unit": "s_per_512",
+          "words": 5253120
+        }
+      },
+      "both27": {
+        "decode": {
+          "after": 9858360,
+          "before": 20045640,
+          "previous_board": 65.685785,
+          "projection": 57.82522944444444,
+          "speedup": 2.033364575852373,
+          "unit": "ms_per_token",
+          "words": 248880
+        },
+        "prefill": {
+          "after": 175902720,
+          "before": 374835200,
+          "previous_board": 13.868017,
+          "projection": 12.026049592592592,
+          "speedup": 2.1309232739550588,
+          "unit": "s_per_512",
+          "words": 5253120
+        }
+      },
+      "divider": {
+        "decode": {
+          "after": 18552360,
+          "before": 20045640,
+          "previous_board": 65.685785,
+          "projection": 64.53356277777777,
+          "speedup": 1.0804900293008544,
+          "unit": "ms_per_token",
+          "words": 248880
+        },
+        "prefill": {
+          "after": 359045120,
+          "before": 374835200,
+          "previous_board": 13.868017,
+          "projection": 13.721812555555555,
+          "speedup": 1.0439779824886632,
+          "unit": "s_per_512",
+          "words": 5253120
+        }
+      },
+      "early": {
+        "decode": {
+          "after": 9858360,
+          "before": 20045640,
+          "previous_board": 65.685785,
+          "projection": 57.82522944444444,
+          "speedup": 2.033364575852373,
+          "unit": "ms_per_token",
+          "words": 248880
+        },
+        "prefill": {
+          "after": 175902720,
+          "before": 374835200,
+          "previous_board": 13.868017,
+          "projection": 12.026049592592592,
+          "speedup": 2.1309232739550588,
+          "unit": "s_per_512",
+          "words": 5253120
+        }
+      },
+      "hex": "66 1C 22 50",
+      "integration": {
+        "cpu_oracle": {
+          "decode": [
+            [
+              513,
+              32,
+              40,
+              "afff9270",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              514,
+              40,
+              40,
+              "75df5ee7",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              515,
+              40,
+              223,
+              "037e8bf5",
+              [
+                223,
+                973,
+                1007,
+                1218,
+                1277,
+                1503,
+                1568
+              ]
+            ],
+            [
+              516,
+              223,
+              20,
+              "caefabce",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              517,
+              20,
+              37,
+              "56f4d9e5",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              518,
+              37,
+              223,
+              "6f3ff46b",
+              [
+                30,
+                223,
+                973,
+                1007,
+                1218,
+                1277,
+                1503,
+                1568
+              ]
+            ],
+            [
+              519,
+              223,
+              20,
+              "46647275",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              520,
+              20,
+              26,
+              "04870551",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              521,
+              26,
+              223,
+              "a4292946",
+              [
+                30,
+                223,
+                973,
+                1007,
+                1218,
+                1277,
+                1503,
+                1568
+              ]
+            ],
+            [
+              522,
+              223,
+              18,
+              "390ad16b",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              523,
+              18,
+              24,
+              "2214c6dd",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              524,
+              24,
+              30,
+              "b4bfb3b0",
+              [
+                30,
+                223,
+                973,
+                1007,
+                1218,
+                1277,
+                1503,
+                1568
+              ]
+            ]
+          ],
+          "hex": "66 1C 22 50",
+          "kv_crc32": {
+            "512": [
+              "d474cfea",
+              "6470e93a",
+              "d39cac6c",
+              "65151bd0",
+              "17eab3d5",
+              "c87312ff",
+              "26d9b3bb",
+              "2c91c08e",
+              "1fbb7e22",
+              "d22fcf03"
+            ],
+            "524": [
+              "f68a19e5",
+              "9351ddd3",
+              "5f2c737c",
+              "cabc6ce4",
+              "21764e0c",
+              "b2ff41bd",
+              "3d4f9859",
+              "caf1d1e9",
+              "db82ff7b",
+              "fc88bf20"
+            ]
+          },
+          "positions_sha256": "070ae7698351e4060b1495f21d898c47c8d838760eada99948027aad262d2830",
+          "sequence": "7b0fc43ec4c2577ce4e71cc7490747a4bd56d216d4651841de6ce4b599e18841",
+          "task": "sin"
+        },
+        "decode_total_savings_cycles": 10985400,
+        "emulator_passed": 64,
+        "emulator_total": 64,
+        "injected_positions": [
+          4,
+          507
+        ],
+        "rtl": {
+          "base": {
+            "decode12": {
+              "attention": 47217640,
+              "cycles": 87412636,
+              "matrix": 31937828,
+              "memory_wait": 17457099,
+              "softmax": 20045640,
+              "trit_groups": 645120
+            },
+            "first4": {
+              "attention": 132630,
+              "cycles": 6724161,
+              "matrix": 3898469,
+              "memory_wait": 314666,
+              "softmax": 32800,
+              "trit_groups": 46080
+            },
+            "last4": {
+              "attention": 10324470,
+              "cycles": 16916710,
+              "matrix": 3897123,
+              "memory_wait": 1740471,
+              "softmax": 5824000,
+              "trit_groups": 92160
+            }
+          },
+          "both27": {
+            "decode12": {
+              "attention": 37030360,
+              "cycles": 76427236,
+              "matrix": 31164476,
+              "memory_wait": 17457099,
+              "softmax": 9858360,
+              "trit_groups": 645120
+            },
+            "first4": {
+              "attention": 122790,
+              "cycles": 6454737,
+              "matrix": 3647045,
+              "memory_wait": 314666,
+              "softmax": 22960,
+              "trit_groups": 46080
+            },
+            "last4": {
+              "attention": 7225950,
+              "cycles": 13559182,
+              "matrix": 3646275,
+              "memory_wait": 1740431,
+              "softmax": 2725520,
+              "trit_groups": 92160
+            }
+          },
+          "early": {
+            "decode12": {
+              "attention": 37030360,
+              "cycles": 76427236,
+              "matrix": 31164476,
+              "memory_wait": 17457099,
+              "softmax": 9858360,
+              "trit_groups": 645120
+            },
+            "first4": {
+              "attention": 122790,
+              "cycles": 6454737,
+              "matrix": 3647045,
+              "memory_wait": 314666,
+              "softmax": 22960,
+              "trit_groups": 46080
+            },
+            "last4": {
+              "attention": 7225950,
+              "cycles": 13559182,
+              "matrix": 3646275,
+              "memory_wait": 1740431,
+              "softmax": 2725520,
+              "trit_groups": 92160
+            }
+          }
+        }
+      },
+      "pipe": {
+        "decode": {
+          "after": 12375600,
+          "before": 20045640,
+          "previous_board": 65.685785,
+          "projection": 59.76754425925925,
+          "speedup": 1.6197711626102977,
+          "unit": "ms_per_token",
+          "words": 248880
+        },
+        "prefill": {
+          "after": 228736180,
+          "before": 374835200,
+          "previous_board": 13.868017,
+          "projection": 12.515248296296296,
+          "speedup": 1.6387228290688425,
+          "unit": "s_per_512",
+          "words": 5253120
+        }
+      },
+      "score_sha256": "b1413134991006f1828a7d2c9fcd0fc36e78ae2189ffd3c0e7867233748f6b0a",
+      "sequence_sha256": "7b0fc43ec4c2577ce4e71cc7490747a4bd56d216d4651841de6ce4b599e18841"
+    },
+    "sum": {
+      "both": {
+        "decode": {
+          "after": 9361560,
+          "before": 20045640,
+          "previous_board": 65.685687,
+          "projection": 57.44179811111111,
+          "speedup": 2.141271326573776,
+          "unit": "ms_per_token",
+          "words": 248880
+        },
+        "prefill": {
+          "after": 165437440,
+          "before": 374835200,
+          "previous_board": 13.867989,
+          "projection": 11.929120851851852,
+          "speedup": 2.26572171329537,
+          "unit": "s_per_512",
+          "words": 5253120
+        }
+      },
+      "both27": {
+        "decode": {
+          "after": 9858360,
+          "before": 20045640,
+          "previous_board": 65.685687,
+          "projection": 57.825131444444445,
+          "speedup": 2.033364575852373,
+          "unit": "ms_per_token",
+          "words": 248880
+        },
+        "prefill": {
+          "after": 175902720,
+          "before": 374835200,
+          "previous_board": 13.867989,
+          "projection": 12.026021592592592,
+          "speedup": 2.1309232739550588,
+          "unit": "s_per_512",
+          "words": 5253120
+        }
+      },
+      "divider": {
+        "decode": {
+          "after": 18552360,
+          "before": 20045640,
+          "previous_board": 65.685687,
+          "projection": 64.53346477777778,
+          "speedup": 1.0804900293008544,
+          "unit": "ms_per_token",
+          "words": 248880
+        },
+        "prefill": {
+          "after": 359045120,
+          "before": 374835200,
+          "previous_board": 13.867989,
+          "projection": 13.721784555555555,
+          "speedup": 1.0439779824886632,
+          "unit": "s_per_512",
+          "words": 5253120
+        }
+      },
+      "early": {
+        "decode": {
+          "after": 9858360,
+          "before": 20045640,
+          "previous_board": 65.685687,
+          "projection": 57.825131444444445,
+          "speedup": 2.033364575852373,
+          "unit": "ms_per_token",
+          "words": 248880
+        },
+        "prefill": {
+          "after": 175902720,
+          "before": 374835200,
+          "previous_board": 13.867989,
+          "projection": 12.026021592592592,
+          "speedup": 2.1309232739550588,
+          "unit": "s_per_512",
+          "words": 5253120
+        }
+      },
+      "hex": "61 62 10 50",
+      "integration": {
+        "cpu_oracle": {
+          "decode": [
+            [
+              513,
+              32,
+              40,
+              "e672467e",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              514,
+              40,
+              40,
+              "a6ec8e7c",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              515,
+              40,
+              223,
+              "113ed046",
+              [
+                223,
+                973,
+                1007,
+                1218,
+                1277,
+                1503,
+                1568
+              ]
+            ],
+            [
+              516,
+              223,
+              22,
+              "b895c4ce",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              517,
+              22,
+              18,
+              "4f979f6b",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              518,
+              18,
+              223,
+              "1c85e6f2",
+              [
+                30,
+                223,
+                973,
+                1007,
+                1218,
+                1277,
+                1503,
+                1568
+              ]
+            ],
+            [
+              519,
+              223,
+              18,
+              "017b87ba",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              520,
+              18,
+              19,
+              "0660f68c",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              521,
+              19,
+              223,
+              "bb44323a",
+              [
+                30,
+                223,
+                973,
+                1007,
+                1218,
+                1277,
+                1503,
+                1568
+              ]
+            ],
+            [
+              522,
+              223,
+              18,
+              "a3a8272a",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              523,
+              18,
+              20,
+              "27b6f7b8",
+              [
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40
+              ]
+            ],
+            [
+              524,
+              20,
+              30,
+              "3d56fc46",
+              [
+                30,
+                223,
+                973,
+                1007,
+                1218,
+                1277,
+                1503,
+                1568
+              ]
+            ]
+          ],
+          "hex": "61 62 10 50",
+          "kv_crc32": {
+            "512": [
+              "ec56d6c4",
+              "77c1b9f2",
+              "47692048",
+              "084ceff5",
+              "2ae5f2a6",
+              "b5c7be84",
+              "55774762",
+              "f74e1c89",
+              "97333723",
+              "192e5072"
+            ],
+            "524": [
+              "a7054d45",
+              "26829c38",
+              "a3503b05",
+              "1e0075e8",
+              "ef9e6914",
+              "699dd284",
+              "5adacd6e",
+              "3012db16",
+              "a88e0b96",
+              "2fe959fa"
+            ]
+          },
+          "positions_sha256": "ba7b4df9260969e2726949c0f83026b7f13c08eb8ba9e200b5e0075cff959bf4",
+          "sequence": "fd970bb49caaf7d913fe0a336d80586610adc7aca1f28dc6de91a5dfa42e0e5a",
+          "task": "sum"
+        },
+        "decode_total_savings_cycles": 10985184,
+        "emulator_passed": 10,
+        "emulator_total": 64,
+        "injected_positions": [
+          4,
+          507
+        ],
+        "rtl": {
+          "base": {
+            "decode12": {
+              "attention": 47217640,
+              "cycles": 87412090,
+              "matrix": 31937324,
+              "memory_wait": 17457081,
+              "softmax": 20045640,
+              "trit_groups": 645120
+            },
+            "first4": {
+              "attention": 132630,
+              "cycles": 6724161,
+              "matrix": 3898469,
+              "memory_wait": 314666,
+              "softmax": 32800,
+              "trit_groups": 46080
+            },
+            "last4": {
+              "attention": 10324470,
+              "cycles": 16916710,
+              "matrix": 3897123,
+              "memory_wait": 1740471,
+              "softmax": 5824000,
+              "trit_groups": 92160
+            }
+          },
+          "both27": {
+            "decode12": {
+              "attention": 37030360,
+              "cycles": 76426906,
+              "matrix": 31164188,
+              "memory_wait": 17457081,
+              "softmax": 9858360,
+              "trit_groups": 645120
+            },
+            "first4": {
+              "attention": 122790,
+              "cycles": 6454737,
+              "matrix": 3647045,
+              "memory_wait": 314666,
+              "softmax": 22960,
+              "trit_groups": 46080
+            },
+            "last4": {
+              "attention": 7225950,
+              "cycles": 13559182,
+              "matrix": 3646275,
+              "memory_wait": 1740431,
+              "softmax": 2725520,
+              "trit_groups": 92160
+            }
+          },
+          "early": {
+            "decode12": {
+              "attention": 37030360,
+              "cycles": 76426906,
+              "matrix": 31164188,
+              "memory_wait": 17457081,
+              "softmax": 9858360,
+              "trit_groups": 645120
+            },
+            "first4": {
+              "attention": 122790,
+              "cycles": 6454737,
+              "matrix": 3647045,
+              "memory_wait": 314666,
+              "softmax": 22960,
+              "trit_groups": 46080
+            },
+            "last4": {
+              "attention": 7225950,
+              "cycles": 13559182,
+              "matrix": 3646275,
+              "memory_wait": 1740431,
+              "softmax": 2725520,
+              "trit_groups": 92160
+            }
+          }
+        }
+      },
+      "pipe": {
+        "decode": {
+          "after": 12375600,
+          "before": 20045640,
+          "previous_board": 65.685687,
+          "projection": 59.76744625925926,
+          "speedup": 1.6197711626102977,
+          "unit": "ms_per_token",
+          "words": 248880
+        },
+        "prefill": {
+          "after": 228736180,
+          "before": 374835200,
+          "previous_board": 13.867989,
+          "projection": 12.515220296296295,
+          "speedup": 1.6387228290688425,
+          "unit": "s_per_512",
+          "words": 5253120
+        }
+      },
+      "score_sha256": "b7e1cb27efbca21bfc0e76a0e5f218f2bf991175c02839d4ee55ba7226a99cbf",
+      "sequence_sha256": "fd970bb49caaf7d913fe0a336d80586610adc7aca1f28dc6de91a5dfa42e0e5a"
+    }
+  },
+  "route": {
+    "baseline": {
+      "clocks": {
+        "clk": {
+          "achieved": 111.9570083618164,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 82.987548828125,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 219.63540649414062,
+          "constraint": 216.0293731689453
+        }
+      },
+      "critical_path": {
+        "delay_ns": 8.93200008943677,
+        "routing_ns": 3.9239999800920486,
+        "sink": "model.compact_address_DFFE_Q",
+        "source": "model.i_DFFE_Q_10"
+      },
+      "image_sha256": "8b597c917f1187010e21e97d6048c489b9bb6240b40487a4238a2e3d324d9bd2",
+      "netlist_sha256": "0e573c3a1f049b194513eec5b5923cc52b03c1aa363f663b2b290bdb6f8ce5bb",
+      "resources": {
+        "ALU": 2066,
+        "BSRAM": 37,
+        "DFF": 9858,
+        "LUT4": 15379,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 9,
+      "timing_pass": true,
+      "timing_weight": 32
+    },
+    "both": {
+      "error": "ERROR: Unable to find legal placement for cell 'independent_memory.bridge.sdram_data_in_DFFE_Q_25' of type 'DFFE' after 19606 attempts, check constraints and utilisation. Use `--placer-heap-cell-placement-timeout` to change the number of attempts.",
+      "netlist_sha256": "cc3ea2ffb42ba8f0df40667b14ff419f3431f160c15a368df7b89d6840c4a260",
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10130,
+        "LUT4": 15456,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 9,
+      "timing_weight": 32
+    },
+    "both27": {
+      "clocks": {
+        "clk": {
+          "achieved": 106.36034393310547,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 79.9872055053711,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 239.46359252929688,
+          "constraint": 216.0293731689453
+        }
+      },
+      "critical_path": {
+        "delay_ns": 9.402000028640032,
+        "routing_ns": 4.669999942183495,
+        "sink": "model.fp.mul_registered_b_DFFE_Q_11",
+        "source": "model.fp.operand_a.stream_decode_DFFR_Q"
+      },
+      "netlist_sha256": "e340ab433e3c329bffad6b820cca1318f8395e9a25d949187ae09b40eb01ab22",
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10011,
+        "LUT4": 15458,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 9,
+      "timing_pass": false,
+      "timing_weight": 32
+    },
+    "early": {
+      "error": "ERROR: Unable to find legal placement for cell 'model.hash_output_DFFE_Q_27' of type 'DFFE' after 19476 attempts, check constraints and utilisation. Use `--placer-heap-cell-placement-timeout` to change the number of attempts.",
+      "netlist_sha256": "92a84f047d8852c344f92c4cd041a1231fad1a469711f38e789f5a1176696405",
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10009,
+        "LUT4": 15484,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 9,
+      "timing_weight": 32
+    },
+    "early_retry": {
+      "clocks": {
+        "clk": {
+          "achieved": 107.64262390136719,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 75.72315216064453,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 253.93600463867188,
+          "constraint": 216.0293731689453
+        }
+      },
+      "critical_path": {
+        "delay_ns": 9.290000047069043,
+        "routing_ns": 5.205999962519854,
+        "sink": "model.matrix_reading_DFFRE_Q",
+        "source": "model.group_number_DFFE_Q_5"
+      },
+      "netlist_sha256": "92a84f047d8852c344f92c4cd041a1231fad1a469711f38e789f5a1176696405",
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10009,
+        "LUT4": 15484,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 3,
+      "timing_pass": false,
+      "timing_weight": 32
+    },
+    "early_scale": {
+      "audit": {
+        "cells": 30035,
+        "logic_equal": true,
+        "moved": {
+          "X20Y24/LUT4": [
+            "independent_memory.bridge.cache_valid_LUT4_I0_I3_LUT2_F",
+            "model.matrix_scale_next_LUT4_I0_1_F_LUT2_I0"
+          ],
+          "X33Y29/LUT4": [
+            "model.matrix_scale_next_LUT4_I0_1_F_LUT2_I0",
+            "independent_memory.bridge.cache_valid_LUT4_I0_I3_LUT2_F"
+          ]
+        }
+      },
+      "clocks": {
+        "clk": {
+          "achieved": 106.17965698242188,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 74.9737548828125,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 252.78057861328125,
+          "constraint": 216.0293731689453
+        }
+      },
+      "critical_path": {
+        "delay_ns": 9.418000060133636,
+        "routing_ns": 5.254999979399145,
+        "sink": "model.cursor_DFFE_Q_5",
+        "source": "model.address_DFFE_Q_11"
+      },
+      "netlist_sha256": "92a84f047d8852c344f92c4cd041a1231fad1a469711f38e789f5a1176696405",
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10009,
+        "LUT4": 15484,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 3,
+      "timing_pass": false,
+      "timing_weight": 32
+    },
+    "early_wire": {
+      "archive_sha256": "3092410da2f4bf2b61013e9adc598e0fd6839cc27a823e0da476d237a4df6160",
+      "audit": {
+        "cells": 30035,
+        "changed_routes_sinks": {
+          "$PACKER_GND": 1894,
+          "$PACKER_VCC": 2960,
+          "clk": 5541,
+          "model.compact_blocks.reader.decoded[28]": 1,
+          "model.matrix_dots_done_LUT3_I1_F[2]": 2
+        },
+        "logic_equal": true,
+        "moved": {}
+      },
+      "clocks": {
+        "clk": {
+          "achieved": 108.27198028564453,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 75.72315216064453,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 253.93600463867188,
+          "constraint": 216.0293731689453
+        }
+      },
+      "critical_path": {
+        "delay_ns": 9.236000123433769,
+        "routing_ns": 5.073000042699277,
+        "sink": "model.cursor_DFFE_Q_5",
+        "source": "model.address_DFFE_Q_11"
+      },
+      "image_sha256": "cbb0821cb622af5e2cccb31e9340e1599af31fc6ac654ca6e3f1ab4c7f5b2dfb",
+      "netlist_sha256": "92a84f047d8852c344f92c4cd041a1231fad1a469711f38e789f5a1176696405",
+      "repeat_build_identical": true,
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10009,
+        "LUT4": 15484,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 3,
+      "timing_pass": true,
+      "timing_weight": 32
+    },
+    "local27": {
+      "error": "ERROR: Unable to find legal placement for cell 'model.attention.kv_tile.0.0_DO_1_DFFE_Q' of type 'DFFE' after 19443 attempts, check constraints and utilisation. Use `--placer-heap-cell-placement-timeout` to change the number of attempts.",
+      "netlist_sha256": "e340ab433e3c329bffad6b820cca1318f8395e9a25d949187ae09b40eb01ab22",
+      "placement": [
+        "stream_decode at X43Y29/DFF4"
+      ],
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10011,
+        "LUT4": 15458,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 9,
+      "timing_weight": 32
+    },
+    "paired27": {
+      "audit": {
+        "cells": 30089,
+        "logic_equal": true,
+        "moved": {
+          "X37Y29/DFF4": [
+            "model.fp.stream.valid_DFFR_Q_4",
+            "model.fp.operand_a.stream_decode_DFFR_Q"
+          ],
+          "X37Y29/LUT4": [
+            "model.fp.stream.valid_DFFR_Q_4_passthrough_lut$",
+            "model.fp.operand_a.stream_decode_DFFR_Q_passthrough_lut$"
+          ],
+          "X50Y44/DFF1": [
+            "model.fp.operand_a.stream_decode_DFFR_Q",
+            "model.fp.stream.valid_DFFR_Q_4"
+          ],
+          "X50Y44/LUT1": [
+            "model.fp.operand_a.stream_decode_DFFR_Q_passthrough_lut$",
+            "model.fp.stream.valid_DFFR_Q_4_passthrough_lut$"
+          ]
+        }
+      },
+      "clocks": {
+        "clk": {
+          "achieved": 103.69141387939453,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 79.6685791015625,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 250.81515502929688,
+          "constraint": 216.0293731689453
+        }
+      },
+      "critical_path": {
+        "delay_ns": 9.644000112544745,
+        "routing_ns": 4.422000016551465,
+        "sink": "transport.state_DFF_Q_19",
+        "source": "transport.command_code_DFFE_Q_2"
+      },
+      "netlist_sha256": "e340ab433e3c329bffad6b820cca1318f8395e9a25d949187ae09b40eb01ab22",
+      "placement": [
+        "stream_decode swap ['X50Y44/LUT1', 'X37Y29/LUT4', 'X50Y44/DFF1', 'X37Y29/DFF4']"
+      ],
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10011,
+        "LUT4": 15458,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 9,
+      "timing_pass": false,
+      "timing_weight": 32
+    },
+    "pipe": {
+      "error": "ERROR: Unable to find legal placement for cell 'model.attention.head_ram[1].accumulators.0.0_DO_13_DFFE_Q' of type 'DFFE' after 19213 attempts, check constraints and utilisation. Use `--placer-heap-cell-placement-timeout` to change the number of attempts.",
+      "netlist_sha256": "7d4b38b3612e57eb147a0d0b9b69c2c799b619f36dfcc5b3cc67eba5085e2f2a",
+      "resources": {
+        "ALU": 2038,
+        "BSRAM": 37,
+        "DFF": 10104,
+        "LUT4": 15282,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 9,
+      "timing_weight": 32
+    },
+    "router2": {
+      "error": "ERROR: Failed to route arc 12.0 of net 'model.fp.divider.resetn_LUT2_I1_F', from X41Y10/F4 to X41Y10/XD4.",
+      "netlist_sha256": "e340ab433e3c329bffad6b820cca1318f8395e9a25d949187ae09b40eb01ab22",
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10011,
+        "LUT4": 15458,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 9,
+      "timing_weight": 32
+    },
+    "seed-27-23": {
+      "error": "ERROR: Unable to find legal placement for cell 'independent_memory.memory.pending_address_DFFNE_Q_2' of type 'DFFNE' after 19443 attempts, check constraints and utilisation. Use `--placer-heap-cell-placement-timeout` to change the number of attempts.",
+      "netlist_sha256": "e340ab433e3c329bffad6b820cca1318f8395e9a25d949187ae09b40eb01ab22",
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10011,
+        "LUT4": 15458,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 23,
+      "timing_weight": 32
+    },
+    "seed-27-3": {
+      "clocks": {
+        "clk": {
+          "achieved": 100.56314849853516,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 78.7277603149414,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 220.79930114746094,
+          "constraint": 216.0293731689453
+        }
+      },
+      "critical_path": {
+        "delay_ns": 9.944000098854303,
+        "routing_ns": 5.1549999713897705,
+        "sink": "model.ram_address_DFFE_Q",
+        "source": "model.i_DFFE_Q_11"
+      },
+      "netlist_sha256": "e340ab433e3c329bffad6b820cca1318f8395e9a25d949187ae09b40eb01ab22",
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10011,
+        "LUT4": 15458,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 3,
+      "timing_pass": false,
+      "timing_weight": 32
+    },
+    "timed27": {
+      "clocks": {
+        "clk": {
+          "achieved": 106.36034393310547,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 79.9872055053711,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 239.46359252929688,
+          "constraint": 216.0293731689453
+        }
+      },
+      "critical_path": {
+        "delay_ns": 9.402000028640032,
+        "routing_ns": 4.669999942183495,
+        "sink": "model.fp.mul_registered_b_DFFE_Q_11",
+        "source": "model.fp.operand_a.stream_decode_DFFR_Q"
+      },
+      "netlist_sha256": "e340ab433e3c329bffad6b820cca1318f8395e9a25d949187ae09b40eb01ab22",
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10011,
+        "LUT4": 15458,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 9,
+      "timing_pass": false,
+      "timing_weight": 32
+    },
+    "tuned-27-7": {
+      "clocks": {
+        "clk": {
+          "achieved": 99.29500579833984,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 79.13896942138672,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 229.30520629882812,
+          "constraint": 216.0293731689453
+        }
+      },
+      "critical_path": {
+        "delay_ns": 10.071000073105097,
+        "routing_ns": 5.972000002861023,
+        "sink": "model.fp.operand_a.leading_zeros_DFFE_Q_4",
+        "source": "model.fp.operand_b.scalar_input_DFFE_Q_27"
+      },
+      "netlist_sha256": "e340ab433e3c329bffad6b820cca1318f8395e9a25d949187ae09b40eb01ab22",
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10011,
+        "LUT4": 15458,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 7,
+      "timing_pass": false,
+      "timing_weight": 32
+    },
+    "tuned-27-9": {
+      "clocks": {
+        "clk": {
+          "achieved": 100.61373901367188,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 80.12820434570312,
+          "constraint": 54.00151443481445
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 213.72088623046875,
+          "constraint": 216.0293731689453
+        }
+      },
+      "critical_path": {
+        "delay_ns": 9.939000125508755,
+        "routing_ns": 5.490000031422824,
+        "sink": "model.external_address_DFFE_Q_13",
+        "source": "model.i_DFFE_Q_11"
+      },
+      "netlist_sha256": "e340ab433e3c329bffad6b820cca1318f8395e9a25d949187ae09b40eb01ab22",
+      "resources": {
+        "ALU": 2120,
+        "BSRAM": 37,
+        "DFF": 10011,
+        "LUT4": 15458,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "seed": 9,
+      "timing_pass": false,
+      "timing_weight": 40
+    }
+  },
+  "tng": {
+    "bos": 1,
+    "context": 1024,
+    "image_bytes": 1481120,
+    "image_crc32": "613ee11e",
+    "image_sha256": "f76f18321e61c9313e10a4332b2896db593937ad74b78051e6d2f28b7acfdbc1",
+    "kv_base": 2228224,
+    "kv_bytes": 5242880,
+    "layers": 10,
+    "model_sha256": "57ee291803eba4cae785bdda9bdf13dc3b8aa7396bc613d17fa267bf3e2ad674",
+    "vocab": 8224,
+    "weight_format": "compact-w3a3-ffn"
+  }
+}

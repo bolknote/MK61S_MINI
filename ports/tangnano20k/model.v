@@ -4,7 +4,8 @@ module tang_model #(
     parameter PREFILL_LANES = 4,
     parameter TERNARY_FFN = 0,
     parameter TRIT_ACTIVATIONS = 0,
-    parameter PACKED_TRIT_FFN = 0
+    parameter PACKED_TRIT_FFN = 0,
+    parameter COMPACT_TRIT_FFN = 0
 ) (
     input wire clk, resetn, start, rewind,
     input wire [PREFILL_LANES*16-1:0] tokens,
@@ -71,6 +72,7 @@ module tang_model #(
     localparam [7:0] TERNARY_MATRIX=11;
     localparam [31:0] W3A3_IMAGE=32'h34474e54;
     localparam [31:0] PACKED_W3A3_IMAGE=32'h35474e54;
+    localparam [31:0] COMPACT_W3A3_IMAGE=32'h36474e54;
     localparam [7:0] W3A3_MATRIX=12;
     // Last 64 bytes of SDRAM, beyond all supported model and KV allocations.
     localparam [20:0] ALLOWED_ADDRESS=21'h1ffff0;
@@ -110,6 +112,7 @@ module tang_model #(
     reg classifier, masked_head;
     reg ternary_matrix;
     reg trit_matrix;
+    reg compact_matrix;
     reg [20:0] row_offset;
     reg [11:0] i, group_offset;
     reg [5:0] group_number;
@@ -172,10 +175,12 @@ module tang_model #(
 
     wire [20:0] rotary_cos = address + {5'b0,position,i[3:0],1'b0};
     wire [4:0] next_coordinate = i[4:0]+1'b1;
-    // The two short increments keep the element counter off a 12-bit carry path.
-    wire [5:0] next_i_low = i[5:0] + 6'd1;
-    wire [5:0] next_i_high = i[11:6] + {5'b0,(&i[5:0])};
-    wire [11:0] next_i = {next_i_high,next_i_low};
+    // A scratch read or write separates successive index advances. Prepare
+    // the carry inputs during that cycle so the three-bit adders run in parallel.
+    reg [2:0] index_carry;
+    always @(posedge clk) index_carry <= {&i[8:0],&i[5:0],&i[2:0]};
+    wire [11:0] next_i = {i[11:9] + {2'b0,index_carry[2]}, i[8:6] + {2'b0,index_carry[1]},
+                          i[5:3] + {2'b0,index_carry[0]}, i[2:0] + 3'd1};
     wire [11:0] output_coordinate = destination + {5'b0,head,i[4:0]};
     wire [3:0] embed_code = ext_word[4*i[2:0] +: 4] ^ 4'h8;
     wire [31:0] magnitude = {1'b0,vector_word[30:0]};
@@ -184,7 +189,8 @@ module tang_model #(
     // The exported schedule ends attention before writing gate/up. Reuse
     // their space: virtual 768..1535 overlaps physical 256..1023. The down
     // output can reuse the start of up after SiLU has consumed it.
-    localparam SCRATCH_WORDS = TERNARY_FFN ? 1024 : 1536;
+    localparam COMPACT_SCRATCH = TERNARY_FFN || COMPACT_TRIT_FFN;
+    localparam SCRATCH_WORDS = COMPACT_SCRATCH ? 1024 : 1536;
     (* ram_style="block" *) reg [31:0] scratch [0:PREFILL_LANES*SCRATCH_WORDS-1];
     reg [11:0] ram_address, pair_address;
     reg [31:0] vector_read, vector_word, first_operand, write_value;
@@ -197,7 +203,7 @@ module tang_model #(
     wire [LANE_BITS+1:0] segment = lane_segment + {{LANE_BITS{1'b0}},ram_address[10:9]};
     wire [9:0] compact_address = {ram_address[9] ^ (ram_address[10] || (&ram_address[9:8])),
                                   ram_address[8:0]};
-    wire [VECTOR_ADDR_BITS-1:0] vector_address = TERNARY_FFN ?
+    wire [VECTOR_ADDR_BITS-1:0] vector_address = COMPACT_SCRATCH ?
         VECTOR_ADDR_BITS'({lane,compact_address}) : {segment,ram_address[8:0]};
     always @(posedge clk) begin
         if (state[WRITE_RAM] || silu_write_pending) scratch[vector_address] <= write_value;
@@ -297,9 +303,39 @@ module tang_model #(
         .add_complete(add_complete), .add_value(add_value)
     );
 
+    // The FP unit samples the scalar operands only after an operation is issued.
+    // Decode its B input independently of issue/return control and keep the
+    // register next to the scalar unit. Inactive states can drive zero.
+    wire [31:0] scalar_b;
+    generate if (COMPACT_TRIT_FFN) begin: scalar_operand
+        reg [31:0] b;
+        always @(posedge clk) begin
+            (* parallel_case *) case (1'b1)
+                state[EMBED_SCALE_VALUE], state[NORM_PRODUCT]: b <= factor;
+                state[NORM_SQUARE], state[ADD_RESULT]: b <= vector_word;
+                state[NORM_ACCUMULATE], state[NORM_INVERSE],
+                    state[ROPE_RS], state[ROPE_RIGHT]: b <= fp_value;
+                state[NORM_NEXT]: b <= width == 32 ? 32'h42000000 : 32'h43000000;
+                state[NORM_EPSILON]: b <= configuration[3];
+                state[NORM_SCALE]: b <= ext_word;
+                state[QUANT_MAX_COMMIT]: b <= 32'h42fe0000;
+                state[QUANT_DIVIDE]: b <= factor == 0 ? ONE : factor;
+                state[ROPE_SIN], state[ROPE_RC]: b <= cosine;
+                state[ROPE_LC], state[ROPE_LS]: b <= sine;
+                state[SILU_RUN]: b <= silu_b;
+                default: b <= 0;
+            endcase
+        end
+        assign scalar_b = b;
+`ifdef TANG_SIM
+        always @(posedge clk) if (resetn && !tile_scalar && (state[FP_START] || silu_scalar_pending))
+            if (b !== fp_b) $fatal(1,"scalar B operand");
+`endif
+    end else assign scalar_b = fp_b;
+    endgenerate
     tang_fp32 #(.SCALAR_EXP(0)) fp(.clk(clk), .resetn(resetn), .start(state[FP_START] || tile_scalar || silu_scalar_pending),
                  .operation(tile_scalar ? tile_operation : fp_operation),
-                 .a(tile_scalar ? tile_a : fp_a), .b(tile_scalar ? tile_b : fp_b),
+                 .a(tile_scalar ? tile_a : fp_a), .b(tile_scalar ? tile_b : scalar_b),
                  .complete(fp_complete), .result(fp_value),
                  .add_start(tile_add || scale_add), .add_subtract(tile_subtract),
                  .add_a(matrix_scaling ? scale_add_a : add_a),
@@ -315,20 +351,41 @@ module tang_model #(
     assign busy = !state[IDLE];
     assign outcome = {5'b0,next_position,best_token};
     assign checksum = lane_checksums[last_lane];
-    assign memory_request = tile_request || state[READ_EXT] || state[WRITE_EXT] || matrix_reading;
+    wire begin_matrix_group = state[MATRIX_WORD] ||
+        (begin_matrix_scale && {1'b0,group_number} != final_group);
+    wire compact_fetch, compact_available;
+    wire [63:0] compact_weights;
+    wire [31:0] compact_scale;
+    wire compact_take = COMPACT_TRIT_FFN && compact_matrix && (matrix_reading || begin_matrix_group) && compact_available;
+    wire read_matrix_memory = (COMPACT_TRIT_FFN && compact_matrix) ? compact_fetch : matrix_reading;
+    generate if (COMPACT_TRIT_FFN) begin: compact_blocks
+        tang_trit_block_reader reader(
+            .clk(clk), .resetn(resetn), .matrix_start(state[EXECUTE] && compact_matrix),
+            .more_blocks(!last_row || matrix_activation_index[5:2] != final_group[3:0]),
+            .scale_base(descriptor[0][31:13]),
+            .fetch(compact_fetch), .complete(memory_complete), .data(memory_result),
+            .second(matrix_activation_index[2]), .take(compact_take), .available(compact_available),
+            .weights(compact_weights), .scale(compact_scale)
+        );
+    end else begin
+        assign compact_fetch = 0;
+        assign compact_available = 0;
+        assign compact_weights = 0;
+        assign compact_scale = 0;
+    end endgenerate
+    assign memory_request = tile_request || state[READ_EXT] || state[WRITE_EXT] || read_matrix_memory;
     assign memory_write = state[WRITE_EXT];
     assign memory_address = state[ATT_TILE_WAIT] ? tile_address : external_address;
     assign memory_burst = tile_burst;
     // Both formats end in a FP32 scale. Q4 has four weight words of eight
     // nibbles each, and a ternary group has two words of sixteen trits each.
     wire [4:0] extra_weight_words = dot_ternary ? 5'd2 : 5'd4;
-    assign memory_read_extra = tile_request ? 5'd31 : matrix_reading ? extra_weight_words : 5'd0;
+    assign memory_read_extra = tile_request ? 5'd31 : compact_fetch ? 5'd3 : matrix_reading ? extra_weight_words : 5'd0;
     assign dot_ternary = (TERNARY_FFN || PACKED_TRIT_FFN) && ternary_matrix;
     // The registered last_group can lag group_number when the already
     // fetched group starts scaling in the first clock of MATRIX_STREAM.
-    wire begin_matrix_group = state[MATRIX_WORD] ||
-        (begin_matrix_scale && {1'b0,group_number} != final_group);
-    wire matrix_read_word = matrix_reading && memory_complete;
+
+    wire matrix_read_word = matrix_reading && !(COMPACT_TRIT_FFN && compact_matrix) && memory_complete;
     wire matrix_weight_word = matrix_read_word && !matrix_scale_next;
     // Queue both ternary words as one 32-weight group. The Q4 path still
     // launches as soon as each word arrives from SDRAM.
@@ -351,7 +408,7 @@ module tang_model #(
         end
     end
     wire memory_stall = (!memory_complete && (state[READ_EXT] || state[WRITE_EXT] ||
-                          (state[MATRIX_STREAM] && matrix_reading))) || tile_wait_memory;
+                          (state[MATRIX_STREAM] && read_matrix_memory))) || tile_wait_memory;
     tang_cycle_counter matrix_cycles(clk, clear_profile, in_matrix, profile[31:0]);
     tang_cycle_counter attention_cycles(clk, clear_profile, in_attention, profile[63:32]);
     tang_cycle_counter softmax_cycles(clk, clear_profile, tile_softmax, profile[95:64]);
@@ -386,12 +443,12 @@ module tang_model #(
             matrix_reading <= 0;
             matrix_dots_done <= 0;
         end else if (begin_matrix_group) begin
-            matrix_reading <= 1;
+            matrix_reading <= !compact_take;
             matrix_scale_next <= 0;
             matrix_dots_done <= 0;
             matrix_dot_count <= 0;
         end else begin
-            if (matrix_read_word && matrix_scale_next) matrix_reading <= 0;
+            if ((matrix_read_word && matrix_scale_next) || compact_take) matrix_reading <= 0;
             if (matrix_weight_word && last_weight_word) matrix_scale_next <= 1;
             if (dot_ready) begin
                 matrix_dot_count <= matrix_dot_count + 1'b1;
@@ -399,19 +456,26 @@ module tang_model #(
             end
         end
         if (matrix_read_word && matrix_scale_next) fetched_weight_scale <= memory_result;
+        if (compact_take) fetched_weight_scale <= compact_scale;
         if (begin_matrix_scale) scale_weight <= fetched_weight_scale;
-        if (state[MATRIX_WORD]) matrix_activation_index <= 0;
+        if (state[MATRIX_WORD]) matrix_activation_index <= compact_take ? 6'd4 : 6'd0;
+        else if (compact_take) matrix_activation_index <= matrix_activation_index + 6'd4;
         else if (matrix_weight_word) matrix_activation_index <= matrix_activation_index + (dot_ternary ? 6'd2 : 6'd1);
     end
 
     // Read the quantized activations in parallel with the weight register.
     always @(posedge clk) begin
-        dot_valid <= resetn && launch_dot;
+        dot_valid <= resetn && (launch_dot || compact_take);
         if (matrix_weight_word && dot_ternary && !matrix_activation_index[1])
             dot_first_weights <= memory_result;
         if (launch_dot) begin
             dot_weights <= memory_result;
             dot_activation_index <= matrix_activation_index;
+        end
+        if (compact_take) begin
+            dot_first_weights <= compact_weights[31:0];
+            dot_weights <= compact_weights[63:32];
+            dot_activation_index <= state[MATRIX_WORD] ? 6'd0 : matrix_activation_index;
         end
     end
     // Both formats share the activation RAM. A packed FFN group has one
@@ -515,7 +579,7 @@ module tang_model #(
             if (silu_write) write_value <= fp_value;
             // Scalar operands are captured by FP32 on start. Pulsing them
             // removes the hold mux from the wide operand selectors.
-            if (TERNARY_FFN) begin
+            if (TERNARY_FFN || COMPACT_TRIT_FFN) begin
                 fp_a <= 0;
                 fp_b <= 0;
             end
@@ -525,7 +589,7 @@ module tang_model #(
                 fp_b <= silu_b;
             end
             if (busy) cycles <= cycles + 1'b1;
-            if (matrix_read_word) external_address <= external_address + 1'b1;
+            if (read_matrix_memory && memory_complete) external_address <= external_address + 1'b1;
             // The rounded result is ready as each lane retires. Only the
             // final group needs to visit the lane-by-lane vector write path.
             if (scale_accumulated && !last_group)
@@ -569,7 +633,8 @@ module tang_model #(
                     layout_valid <= (configuration[0] == Q4_IMAGE ||
                                     (TERNARY_FFN != 0 && configuration[0] == TERNARY_IMAGE) ||
                                     (TRIT_ACTIVATIONS != 0 && configuration[0] == W3A3_IMAGE) ||
-                                    (PACKED_TRIT_FFN != 0 && configuration[0] == PACKED_W3A3_IMAGE)) &&
+                                    (PACKED_TRIT_FFN != 0 && configuration[0] == PACKED_W3A3_IMAGE) ||
+                                    (COMPACT_TRIT_FFN != 0 && configuration[0] == COMPACT_W3A3_IMAGE)) &&
                                     configuration[2] == 1024 &&
                                     configuration[1] != 0 && configuration[1] <= 65535 &&
                                     configuration[4] < 21'h88000 && configuration[5] != 0 &&
@@ -607,11 +672,15 @@ module tang_model #(
                         classifier <= ext_word[7:0] == 8'd9;
                         ternary_matrix <= (TERNARY_FFN != 0 && configuration[0] == TERNARY_IMAGE &&
                                            ext_word[7:0] == TERNARY_MATRIX) ||
-                                          (PACKED_TRIT_FFN != 0 && configuration[0] == PACKED_W3A3_IMAGE &&
+                                          (((PACKED_TRIT_FFN != 0 && configuration[0] == PACKED_W3A3_IMAGE) ||
+                                            (COMPACT_TRIT_FFN != 0 && configuration[0] == COMPACT_W3A3_IMAGE)) &&
                                            ext_word[7:0] == W3A3_MATRIX);
                         trit_matrix <= ((TRIT_ACTIVATIONS != 0 && configuration[0] == W3A3_IMAGE) ||
-                                        (PACKED_TRIT_FFN != 0 && configuration[0] == PACKED_W3A3_IMAGE)) &&
+                                        (PACKED_TRIT_FFN != 0 && configuration[0] == PACKED_W3A3_IMAGE) ||
+                                        (COMPACT_TRIT_FFN != 0 && configuration[0] == COMPACT_W3A3_IMAGE)) &&
                                        ext_word[7:0] == W3A3_MATRIX;
+                        compact_matrix <= COMPACT_TRIT_FFN && configuration[0] == COMPACT_W3A3_IMAGE &&
+                                          ext_word[7:0] == W3A3_MATRIX;
                     end
                     // Decode loop limits once, keeping incrementers off the
                     // path from an inner-loop counter to the next state.
@@ -650,6 +719,7 @@ module tang_model #(
 
                 state[EXECUTE]: begin
                     i <= 0; group_offset <= 0; group_number <= 0; row <= 0; head <= 0;
+                    if (COMPACT_TRIT_FFN && compact_matrix) external_address <= address;
                     masked_head <= classifier && allowed_rows != 0;
                     accumulator <= 0; cursor <= address;
                     position <= lane_position;
@@ -786,7 +856,7 @@ module tang_model #(
                 state[ALLOWED_OFFSET]: begin row_offset <= row*21'd20; state <= state_bit(ALLOWED_ROW); end
                 state[ALLOWED_ROW]: begin cursor <= address+row_offset; group_number <= 0; state <= state_bit(MATRIX_WORD); end
                 state[MATRIX_WORD]: begin
-                    external_address <= cursor;
+                    if (!(COMPACT_TRIT_FFN && compact_matrix)) external_address <= cursor;
                     state <= state_bit(MATRIX_STREAM);
                 end
                 state[MATRIX_STREAM]: if (begin_matrix_scale) state <= state_bit(MATRIX_SCALE_WAIT);

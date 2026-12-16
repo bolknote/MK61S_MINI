@@ -62,7 +62,7 @@ module tang_attention (
     reg [13:0] load_row;
     reg [2:0] load_key, load_last;
     reg [4:0] load_coordinate;
-    reg [31:0] maxima [0:3];
+    reg maximum_sign [0:3];
     reg [31:0] probabilities [0:3];
     wire [1:0] final_stream = pair ? 2'd3 : 2'd1;
     reg [9:0] second_position;
@@ -150,11 +150,18 @@ module tang_attention (
     endfunction
     reg compare_score;
     reg [1:0] compare_stream;
-    reg [31:0] compare_value, compare_key;
+    reg compare_sign;
+    reg [31:0] compare_key;
     reg commit_score;
     reg [1:0] commit_stream;
-    reg [31:0] commit_value, commit_key;
+    reg commit_sign;
+    reg [31:0] commit_key;
     reg [31:0] maximum_key [0:3];
+    // The ordering key already stores the entire magnitude. Retain the
+    // original sign separately so tied positive and negative zero round-trip.
+    wire [31:0] softmax_key = maximum_key[maximum_head];
+    wire [31:0] softmax_maximum = {maximum_sign[maximum_head],
+                                  softmax_key[30:0] ^ {31{!softmax_key[31]}}};
     wire [31:0] previous_maximum = maximum_key[compare_stream];
     reg high_greater, high_equal, low_greater;
 
@@ -169,7 +176,7 @@ module tang_attention (
     tang_softmax softmax (
         .clk(clk), .resetn(resetn), .start(state[SCORE_DRAIN] && drain == 11 && final_tile),
         .first_position(first_position), .second_position(second_position), .last_head(final_stream),
-        .done(soft_done), .maximum_head(maximum_head), .maximum(maxima[maximum_head]),
+        .done(soft_done), .maximum_head(maximum_head), .maximum(softmax_maximum),
         .read_score(soft_read), .read_index(soft_read_index), .score(source_score),
         .write_score(soft_write), .write_index(soft_write_index), .written_score(soft_score),
         .add_start(soft_add), .add_subtract(add_subtract), .add_a(soft_add_a), .add_b(soft_add_b),
@@ -249,13 +256,13 @@ module tang_attention (
         compare_score <= resetn && store_score;
         if (store_score) begin
             compare_stream <= mul_tags[8][1:0];
-            compare_value <= mul_value;
+            compare_sign <= mul_value[31];
             compare_key <= ordered(mul_value);
         end
         commit_score <= resetn && compare_score;
         if (compare_score) begin
             commit_stream <= compare_stream;
-            commit_value <= compare_value;
+            commit_sign <= compare_sign;
             commit_key <= compare_key;
         end
         high_greater <= compare_key[31:16] > previous_maximum[31:16];
@@ -266,11 +273,11 @@ module tang_attention (
     generate for (h=0; h<4; h=h+1) begin: reduce_max
         always @(posedge clk) begin
             if (state[IDLE] && start) begin
-                maxima[h] <= NEG_MAX;
+                maximum_sign[h] <= NEG_MAX[31];
                 maximum_key[h] <= ordered(NEG_MAX);
             end else if (commit_score && commit_stream == h &&
                          (high_greater || (high_equal && low_greater))) begin
-                maxima[h] <= commit_value;
+                maximum_sign[h] <= commit_sign;
                 maximum_key[h] <= commit_key;
             end
         end

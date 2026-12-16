@@ -77,6 +77,7 @@ def main():
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--serial",required=True)
     p.add_argument("--lanes",type=int,choices=(2,4),required=True)
+    p.add_argument("--compact-image",type=Path,help="Use a TNG6 image reproduced from the sealed MKA")
     a=p.parse_args()
     data=a.dataset.resolve()
     seal=json.loads((data/"package.json").read_bytes())["files"]
@@ -85,11 +86,18 @@ def main():
     o=json.loads((data/"oracles.json").read_bytes())["packed"]
     image=(data/"packed/image.bin").read_bytes()
     assert zlib.crc32(image)==int(o["image_crc32"],16)==0x685e6981
+    feature, magic = 4, 0x344b544d
+    if a.compact_image:
+        import export
+        trusted, _ = export.pack((data/"packed/MODEL.MKA").read_bytes(),compact_trit_ffn=True)
+        image=a.compact_image.read_bytes()
+        assert image==trusted
+        feature, magic = 5, export.COMPACT_W3A3_PACKAGE_MAGIC
     a.output.mkdir(parents=True,exist_ok=True)
-    result=dict(model=o["model_sha256"],image_crc=o["image_crc32"],fabric_hz=108000000,lanes=a.lanes,cases={})
+    result=dict(model=o["model_sha256"],image_crc=f"{zlib.crc32(image):08x}",fabric_hz=108000000,lanes=a.lanes,cases={})
     with connect(port_for(a.serial)) as link:
         assert link.call(ID)==(0x54323031,108000000,SDRAM_BYTES)
-        assert link.call(FEATURES,4)==(0x344b544d,a.lanes,24)
+        assert link.call(FEATURES,feature)==(magic,a.lanes,24)
         checksum=link.call(CRC,0,struct.pack("<I",len(image)))[0]
         if checksum!=zlib.crc32(image): link.write(0,image)
         link.verify(0,image)

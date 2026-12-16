@@ -9,7 +9,8 @@ module tang_top #(
     parameter DSP_SDRAM_DIVIDER = 3,
     parameter TERNARY_FFN = 0,
     parameter TRIT_DOT = 0,
-    parameter TRIT_ACTIVATIONS = 0
+    parameter TRIT_ACTIVATIONS = 0,
+    parameter COMPACT_TRIT_FFN = 0
 ) (
     input wire clock27, host_rx,
     output wire host_tx, led_n,
@@ -100,7 +101,7 @@ module tang_top #(
 `endif
     tang_link_control #(.CLOCK_HZ(CLOCK_HZ), .MODEL_ENABLED(MODEL_ENABLED), .PREFILL_LANES(PREFILL_LANES),
                         .TERNARY_FFN(TERNARY_FFN), .TRIT_ACTIVATIONS(TRIT_ACTIVATIONS),
-                        .PACKED_TRIT_FFN(TRIT_DOT == 2)) transport (
+                        .PACKED_TRIT_FFN(TRIT_DOT == 2), .COMPACT_TRIT_FFN(COMPACT_TRIT_FFN)) transport (
         .clk(clk), .resetn(link_resetn), .host_input(host_byte), .pico_input(pico_byte),
         .host_available(host_ready), .pico_available(pico_ready), .host_tx_busy(host_busy), .pico_tx_busy(pico_busy),
         .host_pop(host_pop), .pico_pop(pico_pop), .host_push(host_push), .pico_push(pico_push),
@@ -118,7 +119,8 @@ module tang_top #(
     );
 `ifdef TANG_MODEL
     tang_model #(.PREFILL_LANES(PREFILL_LANES), .TERNARY_FFN(TERNARY_FFN),
-                 .TRIT_ACTIVATIONS(TRIT_ACTIVATIONS), .PACKED_TRIT_FFN(TRIT_DOT == 2)) model (
+                 .TRIT_ACTIVATIONS(TRIT_ACTIVATIONS), .PACKED_TRIT_FFN(TRIT_DOT == 2),
+                 .COMPACT_TRIT_FFN(COMPACT_TRIT_FFN)) model (
         .clk(clk), .resetn(model_resetn), .start(model_start), .rewind(model_reset),
         .tokens(model_tokens), .token_count(model_count), .output_logits(model_output), .verify_pair(model_verify_pair), .busy(model_busy), .done(model_done),
         .allowed_count(model_allowed), .allowed_second(model_allowed_second), .seek_position(model_seek),

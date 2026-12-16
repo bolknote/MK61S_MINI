@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module model_check #(parameter LANES = 2);
+module model_check #(parameter LANES = 2, parameter COMPACT = 0);
     reg clk=0, dsp=0, dram_clk=0, resetn=0, start=0, output_logits=0;
     always #10 clk=~clk;
     always #5 dsp=~dsp;
@@ -31,6 +31,11 @@ module model_check #(parameter LANES = 2);
     wire [127:0] profile;
     longint unsigned total, matrix, attention, softmax, stalls;
     integer trit_groups=0;
+    integer compact_words=0, overlapped_words=0;
+    always @(posedge clk) if (COMPACT && model.compact_fetch && mem_complete) begin
+        compact_words<=compact_words+1;
+        if (model.matrix_scaling) overlapped_words<=overlapped_words+1;
+    end
     always @(posedge clk) if(dot && dot_ternary) trit_groups<=trit_groups+1;
     wire dram_complete = dram_request && dram_ticks%3 != 0;
     wire [20:0] word_address = dram_write ? dram_address : dram_address+{18'b0,beat};
@@ -48,7 +53,8 @@ module model_check #(parameter LANES = 2);
         .sdram_address(dram_address), .sdram_data_in(dram_input),
         .sdram_complete(dram_complete), .sdram_data_out(mem[word_address])
     );
-    tang_model #(.PREFILL_LANES(LANES), .TRIT_ACTIVATIONS(1), .PACKED_TRIT_FFN(1)) model (
+    tang_model #(.PREFILL_LANES(LANES), .TRIT_ACTIVATIONS(1), .PACKED_TRIT_FFN(1),
+                 .COMPACT_TRIT_FFN(COMPACT)) model (
         .clk(clk), .resetn(resetn), .start(start), .rewind(1'b0), .tokens(tokens), .token_count(count),
         .output_logits(output_logits), .verify_pair(1'b0), .allowed_count(allowed), .allowed_second(5'b0),
         .seek_position(11'b0), .busy(), .done(done), .status(status), .outcome(outcome), .checksum(),
@@ -109,8 +115,15 @@ module model_check #(parameter LANES = 2);
         end
         check_kv(512);
         if (trit_groups == 0) $fatal(1,"packed FFN was bypassed");
+        if (COMPACT && (compact_words != 2*trit_groups || overlapped_words == 0))
+            $fatal(1,"prefill traffic/overlap: %0d words %0d groups %0d overlapped",compact_words,trit_groups,overlapped_words);
         total=0; matrix=0; attention=0; softmax=0; stalls=0;
         for (int j=0; j<12; j++) batch(512+j,1,j);
-        report(12); check_kv(524); $display("PASS prefix, decode and KV"); $finish;
+        report(12); check_kv(524);
+        if (COMPACT) begin
+            if (compact_words != 2*trit_groups) $fatal(1,"decode compact word count");
+            $display("compact_words=%0d groups=%0d words_during_scale=%0d",compact_words,trit_groups,overlapped_words);
+        end
+        $display("PASS prefix, decode and KV"); $finish;
     end
 endmodule

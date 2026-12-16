@@ -227,6 +227,8 @@ def main():
                 raise ValueError("This Tang bitstream does not support ternary FFN activations")
             if contents.startswith(b"TNG5") and link.call(FEATURES, 4)[0] != 0x344B544D:
                 raise ValueError("This Tang bitstream does not support packed W3/A3 groups")
+            if contents.startswith(b"TNG6") and link.call(FEATURES, 5)[0] != 0x354B544D:
+                raise ValueError("This Tang bitstream does not support compact W3/A3 groups")
             start = time.perf_counter()
             link.write(0, contents)
             link.verify(0, contents)

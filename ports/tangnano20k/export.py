@@ -24,6 +24,8 @@ W3A3_IMAGE_MAGIC = 0x34474E54
 W3A3_PACKAGE_MAGIC = 0x334B544D
 PACKED_W3A3_IMAGE_MAGIC = 0x35474E54
 PACKED_W3A3_PACKAGE_MAGIC = 0x344B544D
+COMPACT_W3A3_IMAGE_MAGIC = 0x36474E54
+COMPACT_W3A3_PACKAGE_MAGIC = 0x354B544D
 
 
 def nibble_group(data):
@@ -128,27 +130,80 @@ def ternarize_ffn(source):
     return bytes(out)
 
 
-def pack(source, *, ternary_ffn=False, packed_trit_ffn=False):
+def compact_scale_code(source, offset):
+    value, = struct.unpack_from("<e", source, offset)
+    if not math.isfinite(value) or value < 0:
+        raise ValueError("Invalid compact FFN weight scale")
+    # Widening a binary16 is exact. Its binary32 encoding has 13 trailing
+    # zero bits, including for half-precision subnormals.
+    return struct.unpack("<I", struct.pack("<f", value))[0] >> 13
+
+
+def compact_matrix(source, tensor, scale_base):
+    rows, cols, _, layout, data, scales, size, _ = tensor
+    if cols % 64 or rows * cols != 2 * size:
+        raise ValueError("Compact FFN rows must contain whole 64-weight blocks")
+    output = bytearray()
+    for pair in range(size // 32):
+        digits = []
+        for half in range(2):
+            at = data + 32 * pair + 16 * half
+            group = source[at:at+16]
+            for code in q4_codes(nibble_group(group) if layout else group):
+                if code not in (7, 8, 9):
+                    raise ValueError("Non-ternary weight in compact FFN")
+                digits.append((2, 0, 1)[code-7])
+        digits.append(0)
+        for j in range(0, 65, 5):
+            a, b, c, d, e = digits[j:j+5]
+            output.append(a + 3*b + 9*c + 27*d + 81*e)
+        low = compact_scale_code(source, scales + 4*pair) - scale_base
+        high = compact_scale_code(source, scales + 4*pair + 2) - scale_base
+        output.extend((low | high << 12).to_bytes(3, "little"))
+    return output
+
+
+def pack(source, *, ternary_ffn=False, packed_trit_ffn=False, compact_trit_ffn=False):
     header, tensors, _ = read_model(source)
     w3a3 = header[2] == 2
     if w3a3 and ternary_ffn:
         raise ValueError("The packed W3/A8 layout uses a different activation quantizer")
-    if packed_trit_ffn and not w3a3:
+    if (packed_trit_ffn or compact_trit_ffn) and not w3a3:
         raise ValueError("Packed W3/A3 requires trained ternary weights and activations in a v2 MKA")
+    if compact_trit_ffn and packed_trit_ffn:
+        raise ValueError("Choose one packed FFN format")
     layers, dim = header[4], header[9]
     vocab, context, bos, _, epsilon = header[10:15]
 
     image = bytearray(32)
+    scale_base = 0
+    if compact_trit_ffn:
+        codes = []
+        for index, tensor in enumerate(tensors):
+            if not ffn_tensor(index):
+                continue
+            if not q4_matrix(tensor) or tensor[5] + tensor[7] > len(source):
+                raise ValueError(f"Invalid compact FFN tensor {index}")
+            codes.extend(compact_scale_code(source, offset)
+                         for offset in range(tensor[5], tensor[5]+tensor[7], 2))
+        scale_base = min(codes)
+        if max(codes) - scale_base >= 4096:
+            raise ValueError("FFN scales exceed a lossless 12-bit window; use --packed-trit-ffn")
     offsets = []
     for index, tensor in enumerate(tensors):
         _, _, bits, layout, data, scale, size, scale_size = tensor
         if data+size > len(source) or scale+scale_size > len(source):
             raise ValueError("Tensor exceeds the MKA package")
+        compact = compact_trit_ffn and ffn_tensor(index)
+        if compact:
+            image.extend(bytes(-len(image) % 16))
         offsets.append(len(image)//4)
         ternary = (ternary_ffn or packed_trit_ffn) and ffn_tensor(index)
         if (ternary or (w3a3 and ffn_tensor(index))) and not q4_matrix(tensor):
             raise ValueError(f"Expected Q4-compatible trits at FFN tensor {index}")
-        if bits == 32 and not scale_size and size % 4 == 0:
+        if compact:
+            image += compact_matrix(source, tensor, scale_base)
+        elif bits == 32 and not scale_size and size % 4 == 0:
             image += source[data:data+size]
         elif q4_matrix(tensor):
             for group in range(size//16):
@@ -182,6 +237,10 @@ def pack(source, *, ternary_ffn=False, packed_trit_ffn=False):
 
     op(EMBED, destination=X, address=offsets[0], width=128)
     ffn_opcode = W3A3_MATRIX if w3a3 else TERNARY_MATRIX if ternary_ffn else MATRIX
+    # Store the common scale base in spare instruction bits. The tensor
+    # address and the existing per-group arithmetic stay independent.
+    if compact_trit_ffn:
+        ffn_opcode |= scale_base << 13
     for layer in range(layers):
         base = 2+layer*11
         cache = CACHE_BASE//4 + layer*context*128
@@ -208,7 +267,9 @@ def pack(source, *, ternary_ffn=False, packed_trit_ffn=False):
     op(HALT)
     if len(image) > CACHE_BASE:
         raise ValueError("Transposed weights collide with the KV cache")
-    if w3a3:
+    if compact_trit_ffn:
+        magic = COMPACT_W3A3_IMAGE_MAGIC
+    elif w3a3:
         magic = PACKED_W3A3_IMAGE_MAGIC if packed_trit_ffn else W3A3_IMAGE_MAGIC
     else:
         magic = TERNARY_IMAGE_MAGIC if ternary_ffn else IMAGE_MAGIC
@@ -229,6 +290,8 @@ def main():
     formats.add_argument("--ternary-ffn", action="store_true", help="Quantize and pack gate, up and down as ternary")
     formats.add_argument("--packed-trit-ffn", action="store_true",
                          help="Pack trained v2 MKA gate, up and down weights as 32 trits per 64-bit word")
+    formats.add_argument("--compact-trit-ffn", action="store_true",
+                         help="Pack 64 trained FFN weights and two exact scales in 16 bytes")
     parser.add_argument("--reference-mka", type=Path, help="Write the same weights in the CPU-compatible MKA format")
     args = parser.parse_args()
     if args.reference_mka and not args.ternary_ffn:
@@ -236,6 +299,8 @@ def main():
     if args.picocalc and args.ternary_ffn and not args.reference_mka:
         parser.error("Use --reference-mka to export the matching /AI/MODEL.MKA")
     outputs = [args.image]
+    if args.picocalc:
+        outputs.append(args.image.with_suffix(".TOK"))
     if args.reference_mka:
         outputs.append(args.reference_mka)
     if not args.picocalc:
@@ -245,7 +310,10 @@ def main():
     source = args.model.read_bytes()
     if args.ternary_ffn:
         source = ternarize_ffn(source)
-    image, metadata = pack(source, ternary_ffn=args.ternary_ffn, packed_trit_ffn=args.packed_trit_ffn)
+    image, metadata = pack(source, ternary_ffn=args.ternary_ffn, packed_trit_ffn=args.packed_trit_ffn,
+                           compact_trit_ffn=args.compact_trit_ffn)
+    if args.compact_trit_ffn:
+        metadata["weight_format"] = "compact-w3a3-ffn"
     if args.packed_trit_ffn:
         metadata["weight_format"] = "packed-w3a3-ffn"
     if args.ternary_ffn:
@@ -253,8 +321,16 @@ def main():
     args.image.parent.mkdir(parents=True, exist_ok=True)
     if args.picocalc:
         header_crc, = struct.unpack_from("<I", source, 124)
+        header = struct.unpack_from("<32I", source)
+        start, end = header[16], header[26]
+        if not 128 <= start < end <= len(source):
+            raise ValueError("Invalid MKA tokenizer extent")
+        index = struct.pack("<6I", 0x314b544d, header_crc, len(source), start, end-start,
+                            zlib.crc32(memoryview(source)[start:end]))
+        args.image.with_suffix(".TOK").write_bytes(index + struct.pack("<I", zlib.crc32(index)))
         magic = {b"TNG2": PACKAGE_MAGIC, b"TNG3": TERNARY_PACKAGE_MAGIC,
-                 b"TNG4": W3A3_PACKAGE_MAGIC, b"TNG5": PACKED_W3A3_PACKAGE_MAGIC}[bytes(image[:4])]
+                 b"TNG4": W3A3_PACKAGE_MAGIC, b"TNG5": PACKED_W3A3_PACKAGE_MAGIC,
+                 b"TNG6": COMPACT_W3A3_PACKAGE_MAGIC}[bytes(image[:4])]
         image.extend(struct.pack("<4I", magic, header_crc, len(source), zlib.crc32(image)))
     if args.reference_mka:
         args.reference_mka.parent.mkdir(parents=True, exist_ok=True)

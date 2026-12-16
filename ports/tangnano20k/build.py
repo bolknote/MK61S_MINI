@@ -13,7 +13,12 @@ HERE = Path(__file__).resolve().parent
 
 def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, prefill_lanes=4, seed=None,
           sdram_divider=None, dsp_clock=None, sdram_from_dsp=False, dsp_sdram_divider=3, ternary_ffn=False,
-          trit_dot=False, trit_activations=False, packed_trit_ffn=False):
+          trit_dot=False, trit_activations=False, packed_trit_ffn=False, compact_trit_ffn=False):
+    if compact_trit_ffn:
+        if not (hardfloat and dsp_clock and sdram_from_dsp) or ternary_ffn:
+            raise ValueError("Compact W3/A3 requires the model, fast DSP and burst SDRAM build")
+        packed_trit_ffn = True
+        trit_activations = True
     output.mkdir(parents=True, exist_ok=True)
 
     def run(tool, args, log):
@@ -31,6 +36,8 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
         rtl += [HERE / "trit_dot32.v"]
     if packed_trit_ffn:
         rtl += [HERE / "one_trit_dot32.v"]
+    if compact_trit_ffn:
+        rtl += [HERE / "trit_block_reader.v"]
     if sdram_from_dsp:
         rtl += [HERE / "sdram_cdc.v"]
     flags = ""
@@ -86,7 +93,7 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
         f'-set PREFILL_LANES {prefill_lanes} -set DSP_CLOCK_HZ {(dsp_clock or 0)*1000000} '
         f'-set SDRAM_FROM_DSP {int(sdram_from_dsp)} -set DSP_SDRAM_DIVIDER {dsp_sdram_divider} '
         f'-set TERNARY_FFN {int(ternary_ffn)} -set TRIT_DOT {2 if packed_trit_ffn else int(trit_dot)} '
-        f'-set TRIT_ACTIVATIONS {int(trit_activations)} tang_top; '
+        f'-set TRIT_ACTIVATIONS {int(trit_activations)} -set COMPACT_TRIT_FFN {int(compact_trit_ffn)} tang_top; '
         f'setattr -mod -set keep_hierarchy 1 {scalar_fp_hierarchy}tang_exp32 tang_fp_add tang_fp_divsqrt '
         'tang_attention tang_link_control tang_model tang_sdram_cdc; '
         f'{synthesis}; '
@@ -100,7 +107,7 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
     if four_packed:
         # This netlist fits when the placer groups compatible FF control sets.
         routing += ["--threads", "2", "--placer-heap-cell-placement-timeout", "40000",
-                    "--placer-heap-beta", "0.90", "--placer-heap-timingweight", "28"]
+                    "--placer-heap-beta", "0.90", "--placer-heap-timingweight", "32" if compact_trit_ffn else "28"]
     elif timing_108:
         routing += ["--threads", "2", "--placer-heap-cell-placement-timeout", "1600",
                     "--placer-heap-beta", "0.86", "--placer-heap-timingweight", "28",
@@ -110,7 +117,7 @@ def build(tools, output, clock, phase, hardfloat=None, half_sdram_clock=False, p
                     "--placer-heap-cell-placement-timeout", "500"]
     if seed is None and packed_datapath:
         if four_packed:
-            seed = 1
+            seed = 9 if compact_trit_ffn else 1
         elif timing_108:
             seed = 23
         elif batched_54:
@@ -169,7 +176,13 @@ def main():
     parser.add_argument("--trit-activations", action="store_true", help="Support v2 MKA with ternary FFN inputs and weights in the Q4 carrier")
     parser.add_argument("--packed-trit-ffn", action="store_true",
                         help="Support both v2 DSP images and packed W3/A3 groups with the 32-trit dot unit")
+    parser.add_argument("--compact-trit-ffn", action="store_true",
+                        help="Also stream 64 W3/A3 weights and two scales per 16-byte SDRAM block")
     args = parser.parse_args()
+    if args.compact_trit_ffn:
+        if not args.sdram_from_dsp:
+            parser.error("--compact-trit-ffn requires --sdram-from-dsp for burst reads")
+        args.packed_trit_ffn = True
     if args.sdram_from_dsp and not args.dsp_clock:
         parser.error("--sdram-from-dsp requires --dsp-clock")
     if args.dsp_sdram_divider != 3 and not args.sdram_from_dsp:
@@ -185,7 +198,7 @@ def main():
     build(args.tools.resolve(), args.output.resolve(), args.clock, args.phase,
           args.hardfloat.resolve() if args.hardfloat else None, args.half_sdram_clock, args.prefill_lanes, args.seed,
           args.sdram_divider, args.dsp_clock, args.sdram_from_dsp, args.dsp_sdram_divider, args.ternary_ffn,
-          args.trit_dot, args.trit_activations or args.packed_trit_ffn, args.packed_trit_ffn)
+          args.trit_dot, args.trit_activations or args.packed_trit_ffn, args.packed_trit_ffn, args.compact_trit_ffn)
 
 
 if __name__ == "__main__":

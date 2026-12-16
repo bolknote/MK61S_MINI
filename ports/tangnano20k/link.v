@@ -6,7 +6,8 @@ module tang_link_control #(
     parameter PREFILL_LANES = 4,
     parameter TERNARY_FFN = 0,
     parameter TRIT_ACTIVATIONS = 0,
-    parameter PACKED_TRIT_FFN = 0
+    parameter PACKED_TRIT_FFN = 0,
+    parameter COMPACT_TRIT_FFN = 0
 ) (
     input wire clk, resetn,
     input wire [7:0] host_input, pico_input,
@@ -197,7 +198,8 @@ module tang_link_control #(
                 4: result0 <= {{17{last_dot_sum[14]}},last_dot_sum};
                 5: begin result0 <= BUILD_ID; result1 <= CLOCK_HZ; result2 <= 8388608; end
                 FEATURES: begin
-                    result0 <= PACKED_TRIT_FFN != 0 && address == 4 ? 32'h344b544d :
+                    result0 <= COMPACT_TRIT_FFN != 0 && address == 5 ? 32'h354b544d :
+                               PACKED_TRIT_FFN != 0 && address == 4 ? 32'h344b544d :
                                TRIT_ACTIVATIONS != 0 && address == 3 ? 32'h334b544d :
                                TERNARY_FFN != 0 && address == 2 ? 32'h324b544d : 32'h314b544d;
                     result1 <= PREFILL_LANES;
