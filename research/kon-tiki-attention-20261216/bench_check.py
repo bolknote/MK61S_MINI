@@ -17,11 +17,11 @@ from pipeline_results import (ARCHIVE, BITSTREAM, CASES, FREQ, HERE, MKA, TNG6,
 BASE='8b597c917f1187010e21e97d6048c489b9bb6240b40487a4238a2e3d324d9bd2'
 
 
-def verify_kit(root, kv=False):
+def verify_kit(root, kv=False, flow=False):
     sys.path.insert(0,str(HERE.parents[1]/'ports/tangnano20k'))
     import export
     data=root/'board'
-    if kv:
+    if kv or flow:
         import kv_results
         report=read(HERE/'kv.json')
         assert report['reference_bitstream']==BITSTREAM
@@ -33,6 +33,22 @@ def verify_kit(root, kv=False):
         assert sha(archive)==report['candidate']['archive_sha256']
         assert lzma.decompress(archive.read_bytes())==current.read_bytes()
         assert report['routes'][kv_results.WINNER]['pass']
+        if flow:
+            import flow_results
+            latest=read(HERE/'flow.json')
+            assert latest['reference_bitstream']==kv_results.BITSTREAM
+            assert latest['reference_results_sha256']==sha(HERE/'kv.json')
+            assert latest['model_sha256']==MKA and latest['image_sha256']==TNG6
+            image=latest['candidate']
+            assert image['route']==flow_results.WINNER and image['archive']==flow_results.ARCHIVE
+            assert image['bitstream_sha256']==flow_results.BITSTREAM
+            route=latest['routes'][image['route']]
+            assert route['pass'] and route['variant']==flow_results.FINAL
+            current=root/image['route']/'tang.fs'
+            archive=HERE/flow_results.ARCHIVE
+            assert sha(current)==image['bitstream_sha256']==route['image_sha256']
+            assert sha(archive)==image['archive_sha256']
+            assert lzma.decompress(archive.read_bytes())==current.read_bytes()
     else:
         assert sha(root/'prev-base/tang.fs')==BASE
     assert sha(root/WINNER/'tang.fs')==BITSTREAM
@@ -116,11 +132,13 @@ if __name__=='__main__':
         raise RuntimeError('Assertions required')
     p=argparse.ArgumentParser()
     p.add_argument('build',type=Path)
-    p.add_argument('--kv', action='store_true', help='Compare aligned and kv-ahead on TNG6')
+    pair=p.add_mutually_exclusive_group()
+    pair.add_argument('--kv', action='store_true', help='Compare aligned and kv-ahead on TNG6')
+    pair.add_argument('--flow', action='store_true', help='Compare kv-ahead and the SiLU/RoPE/Q4 pipeline on TNG6')
     p.add_argument('--profiles',nargs=2,type=Path,metavar=('BASE_JSON','CANDIDATE_JSON'))
     args=p.parse_args()
     root=args.build.resolve()
-    expected=verify_kit(root, args.kv)
+    expected=verify_kit(root, args.kv, args.flow)
     selftest(expected)
     print('Offline kit and comparison self-test PASS. No device accessed.')
     if args.profiles:

@@ -81,6 +81,9 @@ endmodule
     if rtl.name.startswith('kv-'):
         from kv import instrument
         tb=instrument(tb,dram)
+    if rtl.name.startswith('kv-flow-block'):
+        from row_buffer import counters
+        tb=counters(tb)
     (build/'check.sv').write_text(tb)
     modules='model attention softmax silu matrix_scale fp32 fp_add fp_divsqrt exp32 dot_cdc one_trit_dot32 sdram_cdc trit_block_reader'.split()
     if dram:
