@@ -38,13 +38,15 @@ def verify_sources(root):
 
 def bursts(root, family, variant, i, result):
     d = root/family/variant
+    limit = 764 if family.endswith('-240') else 692
+    family = family.removesuffix('-240')
     tb = (d/'check.sv').read_text()
     assert 'mem[slot(layer,j)] !== expected[layer*524*128+j]' in tb
     assert 'refresh overdue' in tb and 'incomplete tile' in tb
     rows = counters((d/f'case{i}'/'check.log').read_text(), 'kv commands=')
     assert len(rows) == len(result['counters'])
     for row, bus, stage in zip(rows, result['sdram_cumulative'], result['counters'], strict=True):
-        assert 0 < bus['max_gap'] <= 692
+        assert 0 < bus['max_gap'] <= limit
         n = stage['positions']
         # Each pair of queries goes through ten layers, two KV heads and K then V.
         # Decode uses one query instead. Each logical vector is exactly 32 words.

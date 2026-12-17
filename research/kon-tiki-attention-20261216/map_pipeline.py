@@ -7,7 +7,7 @@ import sys
 from build_host import one, sha
 
 
-def build(root, variant, seed, cuts=12):
+def build(root, variant, seed, cuts=12, *, dsp_mhz=216):
     source = root/variant
     label = f'map-{variant}' if cuts==12 else f'map-{variant}-c{cuts}'
     work = root/label
@@ -33,7 +33,7 @@ def build(root, variant, seed, cuts=12):
     (out/'map.abc').write_text(abc.replace('; ','\n')+'\n')
     tools = root/'deps/prev/oss-cad-suite/bin'
     args = [sys.executable,'-B',work/'build.py','--tools',tools,'--hardfloat',
-            root/'deps/HardFloat-1','--output',out,'--clock','108','--dsp-clock','216',
+            root/'deps/HardFloat-1','--output',out,'--clock','108','--dsp-clock',str(dsp_mhz),
             '--sdram-from-dsp','--dsp-sdram-divider','4','--prefill-lanes','4',
             '--compact-trit-ffn','--seed',str(seed)]
     subprocess.run(args,check=True)

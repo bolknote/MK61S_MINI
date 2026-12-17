@@ -52,4 +52,5 @@ def compare(ctx):
     return ends
 
 
-print("verified sinks", json.dumps(compare(ctx), sort_keys=True))
+if 'ctx' in globals():
+    print("verified sinks", json.dumps(compare(ctx), sort_keys=True))

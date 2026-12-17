@@ -16,28 +16,30 @@ def replace_command(roots, wires, pips):
     return list(PATH)
 
 
-def reserve(ctx, strength, *, base=BASE, target=NET, replace=replace_command):
+def reserve(ctx, strength, *, base=BASE, target=NET, replace=replace_command, patches=None):
     module = json.loads((Path('..') / base / 'tang-routed.json').read_text())['modules']['top']
     for cell, desc in module['cells'].items():
         assert ctx.cells[cell].bel == desc['attributes']['NEXTPNR_BEL'], cell
     nets = module['netnames']
     reserved = 0
-    for name in [target, *(n for n in nets if n != target)]:
+    if patches is None:
+        patches = {target:replace}
+    for name in [*patches, *(n for n in nets if n not in patches)]:
         parts = nets[name]['attributes'].get('ROUTING', '').split(';')
         # Reserve only normal, fully routed trees. The architecture owns the clocks.
         if len(parts) < 3 or set(parts[2::3]) != {'1'}:
-            assert name != target
+            assert name not in patches
             continue
         net = ctx.getNetByAlias(name)
         roots = [wire for wire, pip in zip(parts[::3], parts[1::3]) if not pip]
         if net is None or len(roots) != 1 or not ctx.checkWireAvail(roots[0]):
-            assert name != target
+            assert name not in patches
             continue
         pips = [pip for pip in parts[1::3] if pip]
-        if name == target:
-            pips = replace(roots, parts[::3], pips)
+        if name in patches:
+            pips = patches[name](roots, parts[::3], pips)
         if any(not ctx.checkPipAvail(p) or not ctx.checkWireAvail(ctx.getPipDstWire(p)) for p in pips):
-            assert name != target
+            assert name not in patches
             continue
         ctx.bindWire(roots[0], net, strength)
         seen = set(roots)

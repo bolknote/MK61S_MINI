@@ -1,0 +1,81 @@
+[
+  {
+    "name": "transport.seek_shape_LUT4_I0_F_LUT4_F_I2_LUT3_F_I2_LUT3_F_I2[2]",
+    "src": "X20Y42/F7",
+    "dst": "X18Y44/C5",
+    "remove": [
+      "X18Y43/S220/W222",
+      "X18Y44/C5/S221",
+      "X20Y42/SN20/F7",
+      "X20Y43/W220/S121"
+    ],
+    "add": [
+      "X20Y42/S270/F7",
+      "X20Y44/W270/S272",
+      "X18Y44/X08/W272",
+      "X18Y44/C5/X08"
+    ]
+  },
+  {
+    "name": "transport.seek_shape_LUT4_I0_F[1]",
+    "src": "X18Y44/F3",
+    "dst": "X13Y44/C6",
+    "remove": [
+      "X13Y44/C6/W261",
+      "X14Y44/W260/W262",
+      "X16Y44/W260/W232",
+      "X18Y44/W230/F3"
+    ],
+    "add": [
+      "X18Y44/W100/F3",
+      "X17Y44/W240/W101",
+      "X15Y44/W240/W242",
+      "X13Y44/C6/W242"
+    ]
+  },
+  {
+    "name": "transport.forward_shape_LUT4_I1_F_LUT2_I1_F[3]",
+    "src": "X12Y47/F7",
+    "dst": "X12Y47/C1",
+    "remove": [
+      "X12Y47/C1/E100",
+      "X12Y47/E100/F7"
+    ],
+    "add": [
+      "X12Y47/X04/F7",
+      "X12Y47/C1/X04"
+    ]
+  },
+  {
+    "name": "transport.read_shape_LUT3_I1_F_LUT3_I0_F[2]",
+    "src": "X12Y44/F7",
+    "dst": "X17Y37/C6",
+    "remove": [
+      "X12Y36/E820/N828",
+      "X12Y44/N820/F7",
+      "X16Y36/S240/E824",
+      "X16Y37/E240/S241",
+      "X17Y37/C6/E241"
+    ],
+    "add": [
+      "X12Y44/E100/F7",
+      "X13Y44/E800/E101",
+      "X17Y44/N800/E804",
+      "X17Y36/S130/N808",
+      "X17Y37/C6/S131"
+    ]
+  },
+  {
+    "name": "transport.seek_shape_LUT4_I1_F_LUT3_I0_F[3]",
+    "src": "X17Y37/F6",
+    "dst": "X17Y37/D1",
+    "remove": [
+      "X17Y37/D1/W100",
+      "X17Y37/W100/F6"
+    ],
+    "add": [
+      "X17Y37/X03/F6",
+      "X17Y37/D1/X03"
+    ]
+  }
+]

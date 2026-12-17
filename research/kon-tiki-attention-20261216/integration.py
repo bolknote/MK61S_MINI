@@ -6,10 +6,14 @@ import shutil
 import subprocess as sp
 from build_host import one, HERE
 
-def simulate(root, rtl, full, dram=False, phase=0, mixed=False):
+def simulate(root, rtl, full, dram=False, phase=0, mixed=False, dsp_mhz=216):
+    if dsp_mhz not in (216,240) or (dsp_mhz==240 and not dram):
+        raise ValueError('108/60/240 requires the pin-level SDRAM bench')
     family='mixed' if mixed else 'complete' if full else 'integration'
     if dram:
         family += '-dram' + (f'-{phase}' if phase else '')
+    if dsp_mhz==240:
+        family += '-240'
     build=root/family/rtl.name
     build.mkdir(parents=True,exist_ok=True)
     tb=(HERE.parents[1]/'tests/tang_trit32/prefill_bench.sv').read_text()
@@ -84,6 +88,12 @@ endmodule
     if rtl.name.startswith('kv-flow-block'):
         from row_buffer import counters
         tb=counters(tb)
+    if dsp_mhz==240:
+        from clock240 import bench_clocks,memory_clock
+        tb=memory_clock(bench_clocks(tb))
+        if rtl.name.startswith('kv-'):
+            # Keep the original bound of 44 clocks beyond the refresh request.
+            tb=one(tb,'idle_gap > 692', 'idle_gap > 764')
     (build/'check.sv').write_text(tb)
     modules='model attention softmax silu matrix_scale fp32 fp_add fp_divsqrt exp32 dot_cdc one_trit_dot32 sdram_cdc trit_block_reader'.split()
     if dram:
@@ -117,10 +127,11 @@ if __name__=="__main__":
     ap.add_argument("--mixed",action="store_true",help="alternate lane counts and discard an existing KV suffix")
     ap.add_argument("--dram",action="store_true",help="simulate tang_sdram through its command and data pins")
     ap.add_argument("--phase",type=int,default=0,choices=range(40),help="SDRAM clock offset in testbench units")
+    ap.add_argument("--dsp-mhz",type=int,choices=(216,240),default=216,help="108 MHz fabric, memory at DSP / 4")
     args=ap.parse_args()
     if args.phase and not args.dram:
         ap.error("--phase is meaningful only with --dram")
     if args.mixed and args.full:
         ap.error("--mixed and --full have distinct input schedules")
     root=args.build.resolve()
-    simulate(root,root/args.variant,args.full,args.dram,args.phase,args.mixed)
+    simulate(root,root/args.variant,args.full,args.dram,args.phase,args.mixed,args.dsp_mhz)

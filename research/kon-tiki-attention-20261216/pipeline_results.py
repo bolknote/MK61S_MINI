@@ -82,12 +82,13 @@ def check_inputs(root, i, variant, path):
         assert sha(path/name) == sha(root/variant/name)
 
 
-def verify_mixed(root,i,variant):
-    directory = root/'mixed-dram-7'/variant
+def verify_mixed(root,i,variant,*,dsp_mhz=216):
+    family,half={216:('mixed-dram-7',20),240:('mixed-dram-7-240',36)}[dsp_mhz]
+    directory = root/family/variant
     path = directory/f'case{i}'
     check_inputs(root,i,variant,path)
     tb=(directory/'check.sv').read_text()
-    assert 'tang_sdram #(' in tb and '#7; forever #20 dram_clk' in tb
+    assert 'tang_sdram #(' in tb and f'#7; forever #{half} dram_clk' in tb
     assert 'rewind=1;' in tb and '=~expected[' in tb
     assert re.findall(r'batch\((\d+),(\d+),-1\); check_kv\((\d+)\);',tb) == [
         (str(a),str(n),str(a+n)) for a,n in [(0,1),(1,2),(3,3),(6,4),(1,4),(5,3),(8,2)]]
@@ -148,7 +149,7 @@ def verify(root,i,expected,family,variant):
     return result
 
 
-def placement(root,directory,variant):
+def placement(root,directory,variant,*,expected_clocks=(108,54,216)):
     d=root/directory
     for p in (d/'rtl').glob('*.v'):
         assert sha(p)==sha(root/variant/p.name)
@@ -164,7 +165,7 @@ def placement(root,directory,variant):
     if (d/'timing.json').exists():
         sta=read(d/'timing.json')
         clocks=sta['fmax']
-        assert sorted(round(c['constraint']) for c in clocks.values())==[54,108,216]
+        assert sorted(round(c['constraint']) for c in clocks.values())==sorted(expected_clocks)
         item['timing']=clocks
         item['slack_ps']={k:round(1e6/c['constraint']-1e6/c['achieved'],2)
                           for k,c in clocks.items()}
