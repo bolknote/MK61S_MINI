@@ -27,12 +27,14 @@ def reroute(change):
     return edit
 
 
-def check(ctx,changes):
+def check(ctx,changes,*,base=BASE,pin_map=None):
     """Run in the final output directory with --run and the same chip database."""
     from verify_wires import routes, terminals
-    before = routes(Path('..')/BASE/'tang-routed.json')
+    before = routes(Path('..')/base/'tang-routed.json')
     after = routes(Path('tang-routed.json'))
     assert before.keys()==after.keys()
+    pin_map = pin_map or {}
+    checked = set()
     for edit in changes:
         name = edit['name']
         a,b = set(before[name].values()),set(after[name].values())
@@ -43,10 +45,14 @@ def check(ctx,changes):
             continue
         drivers,sinks = terminals(ctx,before[n])
         new_drivers,new_sinks = terminals(ctx,after[n])
+        checked.update((drivers | sinks) & pin_map.keys())
+        drivers = {pin_map.get(w,w) for w in drivers}
+        sinks = {pin_map.get(w,w) for w in sinks}
         assert sinks==new_sinks,n
         if n not in ('$PACKER_GND','$PACKER_VCC'):
             assert drivers==new_drivers and len(drivers)==1,n
         changed[n]=len(sinks)
+    assert checked == pin_map.keys()
     print('Endpoints '+json.dumps(changed,sort_keys=True),flush=True)
 
 

@@ -6,20 +6,22 @@ import re
 import shutil
 import subprocess
 from build_host import HERE,sha
+from clock_bench import HALF_PERIODS, bench_clocks, family_name, memory_clock, refresh_limit
 
 
 def bench(name,dsp_mhz):
     s=(HERE/name).read_text()
     if dsp_mhz==216:
         return s
-    if dsp_mhz!=240:
+    if dsp_mhz not in HALF_PERIODS:
         raise ValueError(dsp_mhz)
-    from clock240 import bench_clocks,memory_clock
-    return memory_clock(s) if name=='dram_bus.svh' else bench_clocks(s,readback=True)
+    if name=='dram_bus.svh':
+        return memory_clock(s,dsp_mhz)
+    return bench_clocks(s,readback=True,dsp_mhz=dsp_mhz)
 
 
 def verify(root,v,i,*,dsp_mhz=216):
-    base=root/('readback' if dsp_mhz==216 else 'readback-240')/v
+    base=root/family_name('readback',dsp_mhz)/v
     for name in ('sdram_cdc.v','sdram.v','dot_cdc.v'):
         assert sha(base/name)==sha(root/v/name)
     for name in ('dram_bus.svh','kv_readback.sv'):
@@ -31,7 +33,7 @@ def verify(root,v,i,*,dsp_mhz=216):
     log=(case/'check.log').read_text()
     done=re.search(r'^PASS host reads and all vector widths, writes=(\d+) max_gap=(\d+)$',log,re.M)
     assert done and '%Error' not in log and 'Assertion failed' not in log
-    assert int(done[1])==10*(1024*128+2) and 0<int(done[2])<=(692 if dsp_mhz==216 else 764)
+    assert int(done[1])==10*(1024*128+2) and 0<int(done[2])<=refresh_limit(dsp_mhz)
     crcs=re.findall(r'^CRC (\d+) (\d+) ([0-9a-f]{8})$',log,re.M)
     assert crcs==[(str(layer),pos,expected[pos][layer]) for layer in range(10)
                   for pos in ('512','524')]
@@ -39,7 +41,7 @@ def verify(root,v,i,*,dsp_mhz=216):
 
 
 def run(root,v,*,dsp_mhz=216):
-    base=root/('readback' if dsp_mhz==216 else 'readback-240')/v
+    base=root/family_name('readback',dsp_mhz)/v
     base.mkdir(exist_ok=True,parents=True)
     for name in ('sdram_cdc.v','sdram.v','dot_cdc.v'):
         shutil.copyfile(root/v/name,base/name)
@@ -64,6 +66,6 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('build',type=Path)
     parser.add_argument('variant')
-    parser.add_argument('--dsp-mhz',type=int,choices=(216,240),default=216)
+    parser.add_argument('--dsp-mhz',type=int,choices=tuple(HALF_PERIODS),default=216)
     args=parser.parse_args()
     run(args.build.resolve(),args.variant,dsp_mhz=args.dsp_mhz)

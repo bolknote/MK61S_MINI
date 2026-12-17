@@ -48,7 +48,8 @@ def verify_sources(root):
 
 def profile(root,family,i,allowed):
     rows=counters((root/family/FINAL/f'case{i}'/'check.log').read_text(),'flow ')
-    family=family.removesuffix('-240')
+    from clock_bench import split_family
+    family, _ = split_family(family)
     if family=='mixed-dram-7':
         positions=[19]
         batches=[7]

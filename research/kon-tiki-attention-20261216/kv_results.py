@@ -8,6 +8,7 @@ import tempfile
 import zlib
 
 import kv
+from clock_bench import refresh_limit, split_family
 import kv_lanes
 import kv_readback
 import kv_route
@@ -38,8 +39,8 @@ def verify_sources(root):
 
 def bursts(root, family, variant, i, result):
     d = root/family/variant
-    limit = 764 if family.endswith('-240') else 692
-    family = family.removesuffix('-240')
+    family, dsp_mhz = split_family(family)
+    limit = refresh_limit(dsp_mhz)
     tb = (d/'check.sv').read_text()
     assert 'mem[slot(layer,j)] !== expected[layer*524*128+j]' in tb
     assert 'refresh overdue' in tb and 'incomplete tile' in tb

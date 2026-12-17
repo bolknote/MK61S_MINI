@@ -5,23 +5,11 @@ from pathlib import Path
 import shutil
 import subprocess
 from build_host import one
+from clock_bench import bench_clocks, memory_clock  # Preserve the original bench API.
 import map_pipeline
 
 BASE = 'kv-flow-block-early'
 FAST = BASE + '-240'
-
-
-def bench_clocks(tb, *, readback=False):
-    # Exact half-period ratios, with elapsed time counted in 108 MHz cycles.
-    tb = one(tb,'#10 clk=~clk;', '#20 clk=~clk;')
-    tb = one(tb,'#20 dram_clk=~dram_clk;', '#36 dram_clk=~dram_clk;')
-    if readback:
-        return one(tb,'max_gap>692','max_gap>764')
-    return one(tb,'#5 dsp=~dsp;', '#9 dsp=~dsp;')
-
-
-def memory_clock(tb):
-    return one(tb,'.CLOCK_HZ(54000000)', '.CLOCK_HZ(60000000)')
 
 
 def prepare(root):

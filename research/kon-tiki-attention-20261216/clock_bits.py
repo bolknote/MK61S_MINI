@@ -37,5 +37,7 @@ if __name__ == '__main__':
     bm = chipdb.tile_bitmap(db,read_bitstream(sys.argv[1])[0],empty=True)
     main,fast = decode(db,bm,55,-1),decode(db,bm,0,1)
     assert main==dict(IDIV=3,FDIV=12,ODIV=8,SDIV=2,INSEL=attrids.pll_attrvals['CLKIN1'])
-    assert fast==dict(IDIV=9,FDIV=20,ODIV=4,SDIV=4,INSEL=attrids.pll_attrvals['CLKIN1'])
+    mhz = int(sys.argv[2]) if len(sys.argv)>2 else 240
+    idiv,fbdiv = {240:(9,20),252:(3,28)}[mhz]
+    assert fast==dict(IDIV=idiv,FDIV=fbdiv,ODIV=4,SDIV=4,INSEL=attrids.pll_attrvals['CLKIN1'])
     print(json.dumps(dict(core=main,dsp=fast),sort_keys=True))

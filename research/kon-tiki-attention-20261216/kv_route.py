@@ -16,15 +16,31 @@ def replace_command(roots, wires, pips):
     return list(PATH)
 
 
-def reserve(ctx, strength, *, base=BASE, target=NET, replace=replace_command, patches=None):
+def reserve(ctx, strength, *, base=BASE, target=NET, replace=replace_command, patches=None,
+            moved=None):
     module = json.loads((Path('..') / base / 'tang-routed.json').read_text())['modules']['top']
+    # A matched register swap changes only the incident data wires. Clocks
+    # remain on the same physical pins and are still owned by the architecture.
+    moved = moved or {}
+    assert moved.keys() <= module['cells'].keys()
+    reroute = set()
     for cell, desc in module['cells'].items():
-        assert ctx.cells[cell].bel == desc['attributes']['NEXTPNR_BEL'], cell
+        site = desc['attributes']['NEXTPNR_BEL']
+        if cell in moved:
+            old, new = moved[cell]
+            assert site == old
+            site = new
+            reroute.update(port.net.name for pin, port in ctx.cells[cell].ports
+                           if pin != 'CLK' and port.net is not None)
+        assert ctx.cells[cell].bel == site, cell
     nets = module['netnames']
     reserved = 0
     if patches is None:
         patches = {target:replace}
+    assert not reroute.intersection(patches)
     for name in [*patches, *(n for n in nets if n not in patches)]:
+        if name in reroute:
+            continue
         parts = nets[name]['attributes'].get('ROUTING', '').split(';')
         # Reserve only normal, fully routed trees. The architecture owns the clocks.
         if len(parts) < 3 or set(parts[2::3]) != {'1'}:

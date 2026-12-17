@@ -83,7 +83,9 @@ def check_inputs(root, i, variant, path):
 
 
 def verify_mixed(root,i,variant,*,dsp_mhz=216):
-    family,half={216:('mixed-dram-7',20),240:('mixed-dram-7-240',36)}[dsp_mhz]
+    from clock_bench import HALF_PERIODS, family_name
+    family = family_name('mixed-dram-7',dsp_mhz)
+    half = HALF_PERIODS[dsp_mhz][1]
     directory = root/family/variant
     path = directory/f'case{i}'
     check_inputs(root,i,variant,path)

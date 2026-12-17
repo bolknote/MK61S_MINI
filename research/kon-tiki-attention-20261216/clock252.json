@@ -1,0 +1,665 @@
+{
+  "candidate": {
+    "archive": "tang-flow-108-63-252.fs.xz",
+    "archive_sha256": "85c8bed23f15a8b8372047cd1b0ed2e697f5d56aeb4975b991a6502d43143075",
+    "bitstream_sha256": "a601859397e1b11e8d25c67691a4bd19ae384f24bc6e0e07c3256807cd322e17",
+    "fpga_measured": false,
+    "repacked_identical": true,
+    "route": "route-map-kv-flow-block-early-252-trit-c16-13-fix",
+    "route_report": {
+      "abc_script_sha256": "858bcf89ccc070e46c629dff0731c66e3437d14bf1e2827f1c1b307bcc6d5d03",
+      "critical": {
+        "clk": {
+          "route_ns": 4.958,
+          "sink": "model.compact_address_DFFE_Q",
+          "source": "model.row_DFFRE_Q_13"
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "route_ns": 2.141,
+          "sink": "separate_dsp.dot.fetched_weights_DFF_Q_2",
+          "source": "separate_dsp.dot.issue_quarter_DFFRE_Q"
+        }
+      },
+      "image_sha256": "a601859397e1b11e8d25c67691a4bd19ae384f24bc6e0e07c3256807cd322e17",
+      "netlist_sha256": "3cd44989b9c9b7a1815725ce5bde36dec5ae1057b2f9cd759dadf889b4d48422",
+      "pass": true,
+      "path_slack_ps": {
+        "clk": 31,
+        "divided_dsp_clk": 1262,
+        "separate_dsp.dot.commands.read_clk": 88
+      },
+      "period_margin_ps": {
+        "clk": 31.0,
+        "divided_dsp_clk": 2525.0,
+        "separate_dsp.dot.commands.read_clk": 88.0
+      },
+      "pll": {
+        "core": {
+          "fbdiv": 12,
+          "idiv": 3,
+          "input_mhz": 27,
+          "odiv": 8,
+          "output_mhz": 108,
+          "vco_mhz": 864
+        },
+        "dsp": {
+          "fbdiv": 28,
+          "idiv": 3,
+          "input_mhz": 27,
+          "odiv": 4,
+          "output_mhz": 252,
+          "vco_mhz": 1008
+        },
+        "sdram_divider": 4
+      },
+      "pll_bits": {
+        "core": {
+          "FDIV": 12,
+          "IDIV": 3,
+          "INSEL": 19,
+          "ODIV": 8,
+          "SDIV": 2
+        },
+        "dsp": {
+          "FDIV": 28,
+          "IDIV": 3,
+          "INSEL": 19,
+          "ODIV": 4,
+          "SDIV": 4
+        }
+      },
+      "resources": {
+        "ALU": 2006,
+        "BSRAM": 41,
+        "DFF": 9836,
+        "LUT4": 15209,
+        "MULT36X36": 7,
+        "MULT9X9": 8
+      },
+      "timing": {
+        "clk": {
+          "achieved": 108.3658447265625,
+          "constraint": 108.0030288696289
+        },
+        "divided_dsp_clk": {
+          "achieved": 74.91759490966797,
+          "constraint": 63.00006103515625
+        },
+        "separate_dsp.dot.commands.read_clk": {
+          "achieved": 257.7319641113281,
+          "constraint": 252.01612854003906
+        }
+      },
+      "variant": "kv-flow-block-early-252-trit",
+      "wires": {
+        "before_mhz": {
+          "clk": 107.21561431884766,
+          "divided_dsp_clk": 74.91759490966797,
+          "separate_dsp.dot.commands.read_clk": 244.79803466796875
+        },
+        "logical_cells_unchanged": 29893,
+        "moved": {
+          "separate_dsp.dot.dot.dot_DFF_Q_4": [
+            "X19Y25/DFF1",
+            "X7Y29/DFF1"
+          ],
+          "separate_dsp.dot.dot.dot_DFF_Q_4_passthrough_lut$": [
+            "X19Y25/LUT1",
+            "X7Y29/LUT1"
+          ],
+          "separate_dsp.dot.one_trit_dot.block32.difference_DFF_Q_2": [
+            "X7Y29/DFF1",
+            "X19Y25/DFF1"
+          ],
+          "separate_dsp.dot.one_trit_dot.block32.difference_DFF_Q_2_passthrough_lut$": [
+            "X7Y29/LUT1",
+            "X19Y25/LUT1"
+          ]
+        },
+        "sinks_checked": {
+          "$PACKER_GND": 1512,
+          "$PACKER_VCC": 2781,
+          "clk": 5703,
+          "model.ext_word[31]": 11,
+          "model.fp_a_DFFE_Q_6_D_LUT4_F_I2[3]": 2,
+          "model.norm_first": 32,
+          "model.rot[6]": 1,
+          "separate_dsp.dot.dot.dot[10]": 1,
+          "separate_dsp.dot.dot.dot_DFF_Q_4$conn$D": 1,
+          "separate_dsp.dot.dot.dot_DFF_Q_4_D": 1,
+          "separate_dsp.dot.one_trit_dot.block32.difference[4]": 1,
+          "separate_dsp.dot.one_trit_dot.block32.difference_DFF_Q_2$conn$D": 1,
+          "separate_dsp.dot.one_trit_dot.block32.difference_DFF_Q_2_D": 1
+        }
+      }
+    },
+    "top_sha256": "12aa96268732230ffa63e0730352d4d8b25b4ab9881d4e4d7711ad56aeb28077"
+  },
+  "clocks_mhz": [
+    108,
+    63,
+    252
+  ],
+  "fabric_hz": 108000000,
+  "image_sha256": "f76f18321e61c9313e10a4332b2896db593937ad74b78051e6d2f28b7acfdbc1",
+  "mean": {
+    "fast": {
+      "decode_ms": 35.78452932098765,
+      "prefill_s": 7.38213862962963,
+      "total_s": 7.811552981481482
+    },
+    "reference": {
+      "decode_ms": 36.70320987654321,
+      "prefill_s": 7.40975412037037,
+      "total_s": 7.850192638888888
+    }
+  },
+  "method": "Verilator pin-level SDRAM, cold 512 + 12 greedy tokens per case. Shifted short and mixed checks excluded from cycle measurements.",
+  "model_sha256": "57ee291803eba4cae785bdda9bdf13dc3b8aa7396bc613d17fa267bf3e2ad674",
+  "reference_bitstream": "dd7c6dc9fe8ecf36d424e4f3a094f183cfbb6dbc2081438e1311d0de1639911f",
+  "reference_clocks_mhz": [
+    108,
+    60,
+    240
+  ],
+  "reference_results_sha256": "6bc150e496a18edafa346792fe086d12791ca0709a7cf8c2d9b8bc9f0f326c79",
+  "savings_pct": {
+    "decode_ms": 2.5029978539906517,
+    "prefill_s": 0.3726910541447248,
+    "total_s": 0.49221285622967903
+  },
+  "tests": {
+    "square_sin": {
+      "decode_hashes": [
+        "afff9270",
+        "75df5ee7",
+        "037e8bf5",
+        "caefabce",
+        "56f4d9e5",
+        "6f3ff46b",
+        "46647275",
+        "04870551",
+        "a4292946",
+        "390ad16b",
+        "2214c6dd",
+        "b4bfb3b0"
+      ],
+      "emulator": [
+        64,
+        64
+      ],
+      "fast": {
+        "bench_sha256": "5e26b04d33a233b41ea919ee78b1e66c35fa2991034aa4b30c24a00b0016ac33",
+        "bus_after_decode": {
+          "act": 859386,
+          "chained": 11884085,
+          "max_gap": 776,
+          "pre": 859386,
+          "reads": 14601408,
+          "refresh": 645726,
+          "writes": 670720
+        },
+        "bus_after_prefill": {
+          "act": 790257,
+          "chained": 10860480,
+          "max_gap": 776,
+          "pre": 790257,
+          "reads": 13344020,
+          "refresh": 610295,
+          "writes": 655360
+        },
+        "decode": {
+          "attention": 21761335,
+          "cycles": 46376816,
+          "matrix": 21342551,
+          "memory_wait": 6141583,
+          "positions": 12,
+          "softmax": 6753360,
+          "trit_groups": 6451200
+        },
+        "decode_ms": 35.78458024691358,
+        "kv": {
+          "decode": {
+            "beats": 7964160,
+            "commands": 31360,
+            "key_wait": 1282926,
+            "original_32_word_commands": 248880,
+            "value_wait": 2968649
+          },
+          "prefill": {
+            "beats": 84213760,
+            "commands": 332800,
+            "key_wait": 2395285,
+            "original_32_word_commands": 2631680,
+            "value_wait": 0
+          }
+        },
+        "prefill": {
+          "attention": 338040725,
+          "cycles": 797272016,
+          "matrix": 324095798,
+          "memory_wait": 32987964,
+          "positions": 512,
+          "softmax": 143134720,
+          "trit_groups": 5898240
+        },
+        "prefill_s": 7.382148296296296,
+        "work": {
+          "decode": {
+            "concurrent": 393120,
+            "gates": 46080,
+            "requests": 46239,
+            "rotations": 11520,
+            "tables": 240,
+            "words": 924780
+          },
+          "prefill": {
+            "concurrent": 3310725,
+            "gates": 1966080,
+            "requests": 491520,
+            "rotations": 491520,
+            "tables": 10240,
+            "words": 9830400
+          }
+        }
+      },
+      "hex": "66 1C 22 50",
+      "host": {
+        "crc32": {
+          "512": [
+            "d474cfea",
+            "6470e93a",
+            "d39cac6c",
+            "65151bd0",
+            "17eab3d5",
+            "c87312ff",
+            "26d9b3bb",
+            "2c91c08e",
+            "1fbb7e22",
+            "d22fcf03"
+          ],
+          "524": [
+            "f68a19e5",
+            "9351ddd3",
+            "5f2c737c",
+            "cabc6ce4",
+            "21764e0c",
+            "b2ff41bd",
+            "3d4f9859",
+            "caf1d1e9",
+            "db82ff7b",
+            "fc88bf20"
+          ]
+        },
+        "log": "PASS host reads and all vector widths, writes=1310740 max_gap=776"
+      },
+      "mixed": {
+        "bench_sha256": "c06af936faad79fd0828321519ced932e332fec658c9f09bd70fab8009e30eb3",
+        "counters": {
+          "attention": 662238,
+          "cycles": 21307389,
+          "matrix": 15604982,
+          "memory_wait": 1529934,
+          "positions": 19,
+          "softmax": 166760,
+          "trit_groups": 322560
+        },
+        "sdram_cumulative": {
+          "act": 18375,
+          "chained": 51443,
+          "max_gap": 776,
+          "pre": 18375,
+          "reads": 163858,
+          "refresh": 16331,
+          "writes": 24320
+        },
+        "work": {
+          "concurrent": 189846,
+          "gates": 72960,
+          "requests": 26880,
+          "rotations": 18240,
+          "tables": 380,
+          "words": 537600
+        }
+      },
+      "positions_sha256": "070ae7698351e4060b1495f21d898c47c8d838760eada99948027aad262d2830",
+      "reference": {
+        "bench_sha256": "01fac5a810d5b5804a3e5970ec53ff3b2401c0a379d34e2b2d37ab64dac4b877",
+        "bus_after_decode": {
+          "act": 867230,
+          "chained": 11872399,
+          "max_gap": 740,
+          "pre": 867230,
+          "reads": 14601408,
+          "refresh": 648837,
+          "writes": 670720
+        },
+        "bus_after_prefill": {
+          "act": 797569,
+          "chained": 10848654,
+          "max_gap": 740,
+          "pre": 797569,
+          "reads": 13344020,
+          "refresh": 612419,
+          "writes": 655360
+        },
+        "decode": {
+          "attention": 22492070,
+          "cycles": 47567396,
+          "matrix": 21795775,
+          "memory_wait": 7061863,
+          "positions": 12,
+          "softmax": 6753360,
+          "trit_groups": 6451200
+        },
+        "decode_ms": 36.703237654320986,
+        "kv": {
+          "decode": {
+            "beats": 7964160,
+            "commands": 31360,
+            "key_wait": 1651104,
+            "original_32_word_commands": 248880,
+            "value_wait": 3331206
+          },
+          "prefill": {
+            "beats": 84213760,
+            "commands": 332800,
+            "key_wait": 2512928,
+            "original_32_word_commands": 2631680,
+            "value_wait": 0
+          }
+        },
+        "prefill": {
+          "attention": 338158368,
+          "cycles": 800253706,
+          "matrix": 326771891,
+          "memory_wait": 34432707,
+          "positions": 512,
+          "softmax": 143134720,
+          "trit_groups": 5898240
+        },
+        "prefill_s": 7.409756537037037,
+        "work": {
+          "decode": {
+            "concurrent": 412899,
+            "gates": 46080,
+            "requests": 46239,
+            "rotations": 11520,
+            "tables": 240,
+            "words": 924780
+          },
+          "prefill": {
+            "concurrent": 3368523,
+            "gates": 1966080,
+            "requests": 491520,
+            "rotations": 491520,
+            "tables": 10240,
+            "words": 9830400
+          }
+        }
+      },
+      "sequence_sha256": "7b0fc43ec4c2577ce4e71cc7490747a4bd56d216d4651841de6ce4b599e18841",
+      "shifted_short_decode_ms": 35.801981481481484,
+      "tokens": [
+        40,
+        40,
+        223,
+        20,
+        37,
+        223,
+        20,
+        26,
+        223,
+        18,
+        24,
+        30
+      ]
+    },
+    "square_sum": {
+      "decode_hashes": [
+        "e672467e",
+        "a6ec8e7c",
+        "113ed046",
+        "b895c4ce",
+        "4f979f6b",
+        "1c85e6f2",
+        "017b87ba",
+        "0660f68c",
+        "bb44323a",
+        "a3a8272a",
+        "27b6f7b8",
+        "3d56fc46"
+      ],
+      "emulator": [
+        10,
+        64
+      ],
+      "fast": {
+        "bench_sha256": "5e26b04d33a233b41ea919ee78b1e66c35fa2991034aa4b30c24a00b0016ac33",
+        "bus_after_decode": {
+          "act": 859295,
+          "chained": 11884204,
+          "max_gap": 776,
+          "pre": 859295,
+          "reads": 14601401,
+          "refresh": 645727,
+          "writes": 670720
+        },
+        "bus_after_prefill": {
+          "act": 790207,
+          "chained": 10860570,
+          "max_gap": 776,
+          "pre": 790207,
+          "reads": 13344013,
+          "refresh": 610295,
+          "writes": 655360
+        },
+        "decode": {
+          "attention": 21761452,
+          "cycles": 46376684,
+          "matrix": 21342234,
+          "memory_wait": 6141364,
+          "positions": 12,
+          "softmax": 6753360,
+          "trit_groups": 6451200
+        },
+        "decode_ms": 35.784478395061726,
+        "kv": {
+          "decode": {
+            "beats": 7964160,
+            "commands": 31360,
+            "key_wait": 1283014,
+            "original_32_word_commands": 248880,
+            "value_wait": 2968678
+          },
+          "prefill": {
+            "beats": 84213760,
+            "commands": 332800,
+            "key_wait": 2394080,
+            "original_32_word_commands": 2631680,
+            "value_wait": 0
+          }
+        },
+        "prefill": {
+          "attention": 338039520,
+          "cycles": 797269928,
+          "matrix": 324095425,
+          "memory_wait": 32986670,
+          "positions": 512,
+          "softmax": 143134720,
+          "trit_groups": 5898240
+        },
+        "prefill_s": 7.382128962962963,
+        "work": {
+          "decode": {
+            "concurrent": 393133,
+            "gates": 46080,
+            "requests": 46239,
+            "rotations": 11520,
+            "tables": 240,
+            "words": 924780
+          },
+          "prefill": {
+            "concurrent": 3310695,
+            "gates": 1966080,
+            "requests": 491520,
+            "rotations": 491520,
+            "tables": 10240,
+            "words": 9830400
+          }
+        }
+      },
+      "hex": "61 62 10 50",
+      "host": {
+        "crc32": {
+          "512": [
+            "ec56d6c4",
+            "77c1b9f2",
+            "47692048",
+            "084ceff5",
+            "2ae5f2a6",
+            "b5c7be84",
+            "55774762",
+            "f74e1c89",
+            "97333723",
+            "192e5072"
+          ],
+          "524": [
+            "a7054d45",
+            "26829c38",
+            "a3503b05",
+            "1e0075e8",
+            "ef9e6914",
+            "699dd284",
+            "5adacd6e",
+            "3012db16",
+            "a88e0b96",
+            "2fe959fa"
+          ]
+        },
+        "log": "PASS host reads and all vector widths, writes=1310740 max_gap=776"
+      },
+      "mixed": {
+        "bench_sha256": "c06af936faad79fd0828321519ced932e332fec658c9f09bd70fab8009e30eb3",
+        "counters": {
+          "attention": 662302,
+          "cycles": 21307019,
+          "matrix": 15604627,
+          "memory_wait": 1530068,
+          "positions": 19,
+          "softmax": 166760,
+          "trit_groups": 322560
+        },
+        "sdram_cumulative": {
+          "act": 18371,
+          "chained": 51433,
+          "max_gap": 776,
+          "pre": 18372,
+          "reads": 163860,
+          "refresh": 16331,
+          "writes": 24320
+        },
+        "work": {
+          "concurrent": 189859,
+          "gates": 72960,
+          "requests": 26880,
+          "rotations": 18240,
+          "tables": 380,
+          "words": 537600
+        }
+      },
+      "positions_sha256": "ba7b4df9260969e2726949c0f83026b7f13c08eb8ba9e200b5e0075cff959bf4",
+      "reference": {
+        "bench_sha256": "01fac5a810d5b5804a3e5970ec53ff3b2401c0a379d34e2b2d37ab64dac4b877",
+        "bus_after_decode": {
+          "act": 867251,
+          "chained": 11872355,
+          "max_gap": 740,
+          "pre": 867251,
+          "reads": 14601401,
+          "refresh": 648836,
+          "writes": 670720
+        },
+        "bus_after_prefill": {
+          "act": 797596,
+          "chained": 10848618,
+          "max_gap": 740,
+          "pre": 797596,
+          "reads": 13344013,
+          "refresh": 612418,
+          "writes": 655360
+        },
+        "decode": {
+          "attention": 22492228,
+          "cycles": 47567324,
+          "matrix": 21795553,
+          "memory_wait": 7061750,
+          "positions": 12,
+          "softmax": 6753360,
+          "trit_groups": 6451200
+        },
+        "decode_ms": 36.70318209876543,
+        "kv": {
+          "decode": {
+            "beats": 7964160,
+            "commands": 31360,
+            "key_wait": 1651122,
+            "original_32_word_commands": 248880,
+            "value_wait": 3331346
+          },
+          "prefill": {
+            "beats": 84213760,
+            "commands": 332800,
+            "key_wait": 2513212,
+            "original_32_word_commands": 2631680,
+            "value_wait": 0
+          }
+        },
+        "prefill": {
+          "attention": 338158652,
+          "cycles": 800253184,
+          "matrix": 326771512,
+          "memory_wait": 34432768,
+          "positions": 512,
+          "softmax": 143134720,
+          "trit_groups": 5898240
+        },
+        "prefill_s": 7.409751703703703,
+        "work": {
+          "decode": {
+            "concurrent": 412853,
+            "gates": 46080,
+            "requests": 46239,
+            "rotations": 11520,
+            "tables": 240,
+            "words": 924780
+          },
+          "prefill": {
+            "concurrent": 3368735,
+            "gates": 1966080,
+            "requests": 491520,
+            "rotations": 491520,
+            "tables": 10240,
+            "words": 9830400
+          }
+        }
+      },
+      "sequence_sha256": "fd970bb49caaf7d913fe0a336d80586610adc7aca1f28dc6de91a5dfa42e0e5a",
+      "shifted_short_decode_ms": 35.801833333333335,
+      "tokens": [
+        40,
+        40,
+        223,
+        22,
+        18,
+        223,
+        18,
+        19,
+        223,
+        18,
+        20,
+        30
+      ]
+    }
+  }
+}
