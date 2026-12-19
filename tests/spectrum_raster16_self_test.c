@@ -1,0 +1,295 @@
+/* Run the actual PENRASTR renderer against a two-slot tape area and a busy LCD. */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#define main spectrum_app_main
+#include "../examples/portable-apps/SPECTRUM/main.c"
+#undef main
+
+enum { BYTES=128*SPECTRUM_BEAM_ROWS, STRIPS=192/SPECTRUM_BEAM_ROWS };
+typedef uint8_t image[STRIPS][BYTES];
+static image lcd,first,second;
+static spectrum guest;
+static spectrum_app_state state;
+static spectrum_tape cassette;
+static uint8_t storage[2*SPECTRUM_BEAM_FRAME_BYTES],work[12800];
+static unsigned reads,writes,traffic_bytes,submits,commits,now,until,overlap;
+static bool busy,failed,bad_read,bad_write,timed,opened;
+static uint8_t fixed[32768],pages[16384],rom[16384],ram[49152];
+static unsigned armed_at,armed;
+
+static void pump(void) {now+=30;}
+static uint32_t graphics(void) {return 1;}
+static const mk61_app_api api={.graphics_begin=graphics,.service=pump};
+const mk61_app_api* mk61_api=&api;
+static uint32_t call(uint32_t op,uint32_t a,uint32_t b,uint32_t n,void* arg) {
+    (void)b;(void)n;
+    if(op==MK61_SERVICE_CAPABILITIES) return MK61_SERVICE_CAP_BUFFERS;
+    if(op==MK61_SERVICE_MICROS) {
+        // Change the guest screen before the first beam fetch. Keep all
+        // thirty-two columns busy so the last strips span a frame boundary.
+        if(timed && machine.video_bytes && armed_at!=machine.frames && !machine.video_cell) {
+            assert(machine.frame_tstates<17988);
+            armed_at=machine.frames;
+            if(++armed%2) memset(fixed,0,16384);
+            else for(unsigned i=0;i<16384;++i) fixed[i]=(uint8_t)(i*13+i/32+1);
+        }
+        return now+=20;
+    }
+    if(op==MK61_SERVICE_BUFFER) {
+        mk61_service_buffer* io=arg;
+        const unsigned base=TAPE_BASE+(2u-(uintptr_t)tape->index_context)*SPECTRUM_TAPE_SLOT_BYTES-sizeof(storage);
+        assert(io->handle==external && (io->size==BYTES || io->size==128) && io->offset>=base);
+        assert(io->offset-base<=sizeof(storage)-io->size);
+        uint8_t* addr=storage+(io->offset-base);
+        traffic_bytes+=io->size;
+        if(a==MK61_BUFFER_READ) {
+            if(bad_read) return 0;
+            ++reads;memcpy(io->data,addr,io->size);
+        } else {
+            assert(a==MK61_BUFFER_WRITE);
+            if(bad_write) return 0;
+            ++writes;memcpy(addr,io->data,io->size);
+        }
+        return 1;
+    }
+    if(op==MK61_SERVICE_COLOR_DISPLAY) {
+        if(a==MK61_COLOR_FORMATS) return 1u<<MK61_COLOR_INDEX4;
+        if(a==MK61_COLOR_SPI_HZ) return 24000000;
+        if(a==MK61_COLOR_END) {opened=false;return 1;}
+        if(a==MK61_COLOR_SCROLL_BEGIN) {assert(!opened);opened=true;return 1;}
+        assert(opened);
+        if(timed && now<until) return 2;
+        if(a==MK61_COLOR_SCROLL_END) {
+            if(failed) {failed=false;memset(lcd,0xdd,sizeof(lcd));return 0;}
+            if(timed) assert(!memcmp(lcd,commits%2?second:first,sizeof(lcd)));
+            ++commits;opened=false;
+            return 1;
+        }
+        assert(a==MK61_COLOR_PRESENT);
+        if(busy) return 2;
+        const mk61_service_color_frame* f=arg;
+        assert((f->format&~MK61_COLOR_PRESERVE_OUTSIDE)==MK61_COLOR_INDEX4);
+        assert(f->width==256 && f->height==16 && f->pixel_bytes==BYTES && f->x==32);
+        assert(f->y>=64 && f->y<256 && !(f->y%16));
+        if(!(f->format&MK61_COLOR_PRESERVE_OUTSIDE)) memset(lcd,0,sizeof(lcd));
+        memcpy(lcd[(f->y-64)/16],f->pixels,BYTES);
+        if(machine.video_bytes) ++overlap;
+        ++submits;until=now+2731; // 256 x 16 RGB565 at 24 MHz, rounded up
+        return 1;
+    }
+    if(op==MK61_SERVICE_DISPLAY && a==MK61_SERVICE_DISPLAY_FRAMEBUFFER) {
+        mk61_service_framebuffer* f=arg;f->pixels=work;f->bytes=sizeof(work);return 1;
+    }
+    if(op==MK61_SERVICE_AUDIO_STREAM) {
+        assert(a==MK61_AUDIO_PSG_CONFIG_OPEN || a==MK61_AUDIO_CLOSE);
+        return a==MK61_AUDIO_CLOSE?1:2;
+    }
+    if(op==MK61_SERVICE_DEBUG_WRITE) return 1;
+    if(op==MK61_SERVICE_KEYBOARD) {
+        assert(now<2000000);
+        memset(arg,0,32);
+        if(commits>=3) ((uint8_t*)arg)[27/8]|=1u<<(27&7);
+        return 1;
+    }
+    assert(false);return 0;
+}
+static const mk61_app_services common={.call=call};
+static void reset(void) {
+    reads=writes=traffic_bytes=submits=commits=now=until=overlap=0;
+    timed=opened=busy=failed=bad_read=bad_write=false;
+    memset(storage,0x55,sizeof(storage));
+    memset(work,0xa5,sizeof(work));
+    memset(lcd,0x77,sizeof(lcd));
+    memset(&state,0,sizeof(state));memset(&guest,0,sizeof(guest));
+    active_machine=&guest;active_app=&state;
+    machine.memory=&bank_memory;bank_memory.extended=true;bank_memory.control=1;
+    services=&common;tape=&cassette;external=1;
+}
+static void draw(raster_output* r) {
+    for(unsigned i=0;r->next!=RASTER_IDLE;++i) {
+        assert(i<110);
+        assert(raster_present(work,r));
+    }
+    assert(!opened);
+    for(unsigned i=SPECTRUM_VIDEO_WORK_BYTES;i<sizeof(work);++i) assert(work[i]==0xa5);
+}
+static void capture(raster_output* r,const image data) {
+    raster16_arm(r,work);
+    assert(machine.video_bytes && !machine.beam_geometry_changed);
+    for(unsigned i=0;i<STRIPS;++i) {
+        memcpy(machine.video_bytes,data[i],BYTES);
+        assert(machine.video_store(machine.video_context,i,machine.video_bytes));
+    }
+    spectrum_raster_end(&machine);raster16_finish(r);
+}
+static void texture(image dst,unsigned seed) {
+    for(unsigned y=0;y<STRIPS;++y)
+        for(unsigned i=0;i<BYTES;++i)
+            dst[y][i]=(uint8_t)(i*17+(i>>4)+y*29+seed*(1+i/64));
+}
+static void traffic(void) {
+    reset();
+    raster_output r={.next=RASTER_IDLE,.clear=true};
+    texture(first,1);texture(second,17);
+    capture(&r,first);draw(&r);
+    assert(!memcmp(first,lcd,sizeof(lcd)) && submits==STRIPS);
+    assert(reads==11 && writes==11);
+    printf("16C textured first frame %u reads %u writes\n",reads,writes);
+    reads=writes=submits=0;
+    capture(&r,first);draw(&r);
+    assert(!memcmp(first,lcd,sizeof(lcd)) && !submits && reads==11 && !writes);
+    printf("16C unchanged texture %u reads %u writes\n",reads,writes);
+    // Index 57 is outside the sampled signature. A collision must still repaint.
+    first[7][57]^=128;
+    capture(&r,first);draw(&r);
+    assert(!memcmp(first,lcd,sizeof(lcd)) && submits==1);
+    reads=writes=submits=traffic_bytes=0;
+    for(unsigned i=0;i<STRIPS;++i)
+        for(unsigned x=0;x<BYTES;++x) second[i][x]=(uint8_t)(i+(x&127));
+    capture(&r,second);draw(&r);
+    assert(!memcmp(second,lcd,sizeof(lcd)) && submits==STRIPS);
+    assert(traffic_bytes==22*128);
+    printf("16C repeated rows %u bytes\n",traffic_bytes);
+    second[1][10]^=8;
+    capture(&r,second);draw(&r);
+    assert(!memcmp(second,lcd,sizeof(lcd)) && submits==STRIPS+1);
+    for(unsigned i=0;i<STRIPS;++i)
+        for(unsigned x=0;x<BYTES;++x) second[i][x]=(uint8_t)(i+(x&3));
+    reads=writes=submits=0;
+    capture(&r,second);draw(&r);
+    assert(!memcmp(second,lcd,sizeof(lcd)) && submits==STRIPS && !reads && !writes);
+    capture(&r,second);draw(&r);
+    assert(!memcmp(second,lcd,sizeof(lcd)) && submits==STRIPS && !reads && !writes);
+    printf("16C repeated four-byte cells %u reads %u writes\n",reads,writes);
+    // Alternating shared and replaced strips exercise both physical copies.
+    reads=writes=traffic_bytes=submits=0;
+    for(unsigned n=0;n<128;++n) {
+        for(unsigned i=0;i<STRIPS;++i) if((n*13+i*5)%7<3)
+            second[i][(n*31+i*37)%BYTES]^=(uint8_t)(1+n);
+        capture(&r,second);draw(&r);
+        assert(!memcmp(second,lcd,sizeof(lcd)));
+    }
+    // The old two full copies took 4584 transfers for the same 658 changes.
+    assert(submits==658 && reads+writes<=2547 && traffic_bytes<=2547*BYTES);
+    printf("16C 128 sparse frames: %u LCD strips, %u reads %u writes, %u bytes\n",
+           submits,reads,writes,traffic_bytes);
+}
+static void pipeline(void) {
+    reset();
+    raster_output r={.next=RASTER_IDLE,.clear=true};
+    texture(first,3);texture(second,4);
+    memcpy(second[0],first[0],BYTES);memcpy(second[9],first[9],BYTES);
+    capture(&r,first);
+    raster16_arm(&r,work);assert(!machine.video_bytes);
+    while(r.next<6 || !r.ready) assert(raster_present(work,&r));
+    busy=true;
+    assert(raster_present(work,&r) && r.ready && r.next==6);
+    capture(&r,second);
+    assert(r.pending && r.ready && !memcmp(work,first[6],BYTES));
+    raster16_arm(&r,work);assert(!machine.video_bytes);
+    busy=false;failed=true;
+    for(unsigned i=0;!commits;++i) {assert(i<64);assert(raster_present(work,&r));}
+    assert(!memcmp(first,lcd,sizeof(lcd)) && submits==2*STRIPS);
+    assert(!r.pending && r.next==0);
+    draw(&r);
+    assert(!memcmp(second,lcd,sizeof(lcd)) && submits==3*STRIPS-2);
+    // A discarded partial capture cannot replace even the first pinned strip.
+    raster16_arm(&r,work);
+    for(unsigned i=0;i<5;++i) assert(raster_store(&r,i,first[i]));
+    machine.beam_geometry_changed=true;
+    spectrum_raster_end(&machine);raster16_finish(&r);
+    assert(r.next==RASTER_IDLE && !r.pending);
+    unsigned before=submits;
+    capture(&r,second);draw(&r);
+    assert(!memcmp(second,lcd,sizeof(lcd)) && submits==before);
+    raster16_arm(&r,work);
+    bad_read=true;assert(!raster_store(&r,1,second[1]));bad_read=false;
+    bad_write=true;assert(!raster_store(&r,2,first[2]));
+    spectrum_raster_end(&machine);
+    puts("16C pending snapshot, LCD BUSY, failed END, geometry cancellation and memory errors PASS");
+}
+static bool memory_read(void* ctx,uint32_t at,uint8_t* out,uint32_t count) {
+    if(ctx) {
+        assert(at+count<=8*SPECTRUM_BANK_BYTES);
+        memcpy(out,(uint8_t*)ctx+at,count);
+    } else memset(out,0,count);
+    return true;
+}
+static bool memory_write(void* ctx,uint32_t at,const uint8_t* in,uint32_t count) {
+    if(ctx) {
+        assert(at+count<=8*SPECTRUM_BANK_BYTES);
+        memcpy((uint8_t*)ctx+at,in,count);
+    }
+    return true;
+}
+static bool memory_clear(void* ctx,uint32_t at,uint32_t count) {
+    (void)ctx;(void)at;(void)count;return true;
+}
+static void init_guest(uint8_t* backing) {
+    reset();
+    spectrum_init(&machine,ram,rom);
+    uint8_t* tails[]={fixed+15360,fixed+31744};
+    uint8_t* runs[]={pages,pages+8192,pages+10240,pages+14336};
+    assert(spectrum_memory_init_fragmented(&bank_memory,fixed,fixed+16384,tails,runs,64,
+        (spectrum_memory_io){backing,memory_read,memory_write,memory_clear}));
+    spectrum_attach_memory(&machine,&bank_memory);
+    machine.cpu.port_out(&machine.cpu,0xeff7,1);
+}
+static void planes(void) {
+    static uint8_t backing[8*SPECTRUM_BANK_BYTES];
+    init_guest(backing);
+    for(unsigned i=4*SPECTRUM_BANK_BYTES;i<sizeof(backing);++i)
+        backing[i]=(uint8_t)(i*13+i/256+17*(i/SPECTRUM_BANK_BYTES));
+    memcpy(fixed,backing+5*SPECTRUM_BANK_BYTES,SPECTRUM_BANK_HEAP_BYTES);
+    // Alternate banks mid-line. The shadow screen alone exceeds the 16 KiB
+    // cache. A dirty page must be read from SRAM before eventual eviction.
+    uint8_t* dirty=spectrum_memory_external_byte(&bank_memory,6*SPECTRUM_BANK_BYTES+31,true);
+    assert(dirty);*dirty^=0xff;
+    const uint8_t changed=*dirty;
+    bool seen[256]={0};
+    machine.beam_io=true;
+    for(unsigned y=0;y<192;++y) {
+        unsigned split=1+y%31;
+        uint8_t row[128];
+        bank_memory.paging=0;
+        assert(spectrum_beam_span(&machine,SPECTRUM_VIDEO_16C,y,0,split,row));
+        bank_memory.paging=8;
+        assert(spectrum_beam_span(&machine,SPECTRUM_VIDEO_16C,y,split,32,row));
+        for(unsigned x=0;x<32;++x) for(unsigned plane=0;plane<4;++plane) {
+            unsigned bank=(x<split?4:6)+(plane&1);
+            unsigned offset=(y/64)*2048+(y%8)*256+((y/8)%8)*32+x+(plane/2)*8192;
+            uint8_t v=bank==6 && offset==31?changed:backing[bank*SPECTRUM_BANK_BYTES+offset];
+            seen[v]=true;
+            unsigned left=(v&7)|((v&64)>>3),right=((v>>3)&7)|((v&128)>>4);
+            assert(row[4*x+plane]==(left<<4|right));
+        }
+    }
+    for(unsigned i=0;i<256;++i) assert(seen[i]);
+    assert(!bank_memory.fault && bank_memory.writebacks==1 && bank_memory.loads==36);
+    puts("16C all pixel pairs, split rows, dirty cache and both screens in 36 page loads PASS");
+}
+static void session(void) {
+    init_guest(NULL);
+    machine.cpu.halted=true;machine.cpu.pc=0x8001;machine.cpu.sp=0xbfff;
+    memset(first,0,sizeof(first));
+    for(unsigned i=0;i<16384;++i) fixed[i]=(uint8_t)(i*13+i/32+1);
+    for(unsigned i=0;i<3;++i) {
+        mk61_service_color_frame f;
+        assert(spectrum_video_strip(&machine,SPECTRUM_VIDEO_16C,i,work,&f));
+        memcpy(second+4*i,f.pixels,4*BYTES);
+    }
+    timed=true;
+    emulate_session();
+    assert(commits>=3 && overlap && !opened && !machine.video_bytes && !bank_memory.fault);
+    printf("16C paced session %u LCD strips submitted during the next guest capture, %u guest frames PASS\n",
+           overlap,machine.frames);
+}
+int main(void) {
+    for(unsigned slot=0;slot<2;++slot) {
+        cassette.index_context=(void*)(uintptr_t)slot;
+        traffic();pipeline();
+    }
+    planes();session();
+    return 0;
+}

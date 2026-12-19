@@ -186,7 +186,18 @@ void spectrum_timex_frame(const spectrum_video_snapshot* saved,unsigned mode,uns
 #if SPECTRUM_HAS_PENTAGON
 static uint8_t colors(uint8_t byte) {
     // 16C packs the two brightness bits together above the two GRB triples.
+#if SPECTRUM_HAS_BEAM_VIDEO
+    // Each consecutive group of eight increments the left colour. The
+    // four 64-byte groups select neither, left, right or both bright bits.
+#define LEFT8(b) (b),(b)+16,(b)+32,(b)+48,(b)+64,(b)+80,(b)+96,(b)+112
+#define PAIRS64(b) LEFT8(b),LEFT8(b+1),LEFT8(b+2),LEFT8(b+3),LEFT8(b+4),LEFT8(b+5),LEFT8(b+6),LEFT8(b+7)
+    static const uint8_t pairs[256]={PAIRS64(0),PAIRS64(0x80),PAIRS64(8),PAIRS64(0x88)};
+#undef PAIRS64
+#undef LEFT8
+    return pairs[byte];
+#else
     return (uint8_t)(((byte&7)<<4)|((byte&0x40)>>3<<4)|((byte&0x80)>>4)|((byte&0x38)>>3));
+#endif
 }
 
 static bool color_strip(const spectrum* s,const spectrum_video_snapshot* saved,unsigned bank,unsigned strip,uint8_t* pixels) {
@@ -417,8 +428,19 @@ bool spectrum_pentagon_patch(const spectrum* s,unsigned mode,unsigned strip,cons
         for(unsigned y=d->top;y<d->bottom;++y,pixels+=4*cols) {
             const unsigned first=2048*strip+ula_line(y)+d->left;
             for(unsigned part=0;part<4;++part) {
-                if(!video_read(s,NULL,bank-1+(part&1),first+(part&2?8192:0),row,cols)) return false;
-                for(unsigned x=0;x<cols;++x)pixels[4*x+part]=colors(row[x]);
+                const unsigned page=bank-1+(part&1),at=first+(part&2?8192:0);
+                const uint8_t* src=row;
+#if SPECTRUM_HAS_BEAM_VIDEO
+                if(s->beam_io) {
+                    // A 32-byte plane row fits in one 1 KiB cache page. Read
+                    // it before fetching the next plane can evict that page.
+                    src=page==5?s->memory->cache+at:
+                        spectrum_memory_external_byte(s->memory,page*SPECTRUM_BANK_BYTES+at,false);
+                    if(!src) return false;
+                } else
+#endif
+                if(!video_read(s,NULL,page,at,row,cols)) return false;
+                for(unsigned x=0;x<cols;++x)pixels[4*x+part]=colors(src[x]);
             }
         }
     } else {

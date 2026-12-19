@@ -92,6 +92,12 @@ for profile in 7 8; do
         "$root/third_party/z80/z80.c" "$root/third_party/emu2149/emu2149.c" -o "$build/beam"
     "$build/beam"
 done
+clang -std=c11 -O2 -Wall -Wextra -Werror "${flags[@]}" -DSPECTRUM_APP_PROFILE=7 -DZ80_NO_WAIT_STATES \
+    -I"$root/sdk/portable/include" -I"$root/code" \
+    "$root/tests/spectrum_raster16_self_test.c" "$app/spectrum.c" "$app/memory.c" "$app/peripherals.c" \
+    "$app/fdc.c" "$app/spi.c" "$app/mapper.c" "$app/media.c" "$app/timex.c" "$app/ui.c" "${media[@]}" \
+    "$root/third_party/z80/z80.c" "$root/third_party/emu2149/emu2149.c" -o "$build/raster16"
+"$build/raster16"
 # The actual APP renderer needs no SD image for the video-only scenarios.
 clang -std=c11 -O2 -Wall -Wextra -Werror "${flags[@]}" \
     -I"$root/sdk/portable/include" -I"$root/code" \
