@@ -18,7 +18,7 @@
 #ifndef SPECTRUM_WIDE_PAIR
 #define SPECTRUM_WIDE_PAIR 1
 #endif
-#define SPECTRUM_RASTER_16C (SPECTRUM_HAS_BEAM_VIDEO && SPECTRUM_HAS_PENTAGON)
+#define SPECTRUM_PENTAGON_RASTER (SPECTRUM_HAS_BEAM_VIDEO && SPECTRUM_HAS_PENTAGON)
 
 static const mk61_app_services* services;
 static inline uint32_t pacing_clock_us(void) {
@@ -73,10 +73,11 @@ typedef struct {
     uint8_t next,bank,mode,strips,captured;
     bool clear,ready,selected,transaction,valid,repainted;
     uint32_t signatures[2][RASTER_MAX_STRIPS];
-#if SPECTRUM_RASTER_16C
+#if SPECTRUM_PENTAGON_RASTER
     // bank owns the complete image on its way to the LCD. The beam writes
     // the opposite generation, sharing unchanged strips until the next END.
-    uint16_t side[2],same[2],solid[2],repeat[2];
+    uint32_t side[2],same[2];
+    uint16_t bytes[2][RASTER_MAX_STRIPS];
     bool known,pending;
     uint8_t* work;
 #endif
@@ -220,67 +221,89 @@ static uint32_t raster_address(const raster_output* output,unsigned bank,unsigne
     }
     return (bank?WIDE_REFERENCE:RASTER_BASE)+strip*SPECTRUM_RASTER_PACKED_STRIP_BYTES;
 }
-#if SPECTRUM_RASTER_16C
-// Five independent 2 KiB slots in the existing display workspace. Slot 0
-// survives LCD BUSY, 1 compares the previous image, 2/3 pin strip zero and
-// 4 belongs exclusively to the Z80 beam until the end of the guest frame.
-enum { R16_ROW=256/2, R16_BYTES=R16_ROW*SPECTRUM_BEAM_ROWS, R16_STRIPS=192/SPECTRUM_BEAM_ROWS };
-_Static_assert(5*R16_BYTES<=SPECTRUM_VIDEO_WORK_BYTES && R16_STRIPS<=16,"16C workspace");
-_Static_assert((R16_BYTES&(R16_BYTES-1))==0,"16C strip expansion doubles a power of two");
-static bool raster16_load(const raster_output* r,unsigned strip,uint8_t* dst,unsigned bytes) {
+#if SPECTRUM_PENTAGON_RASTER
+// Two 4 KiB regions followed by the beam's private 2 KiB. Region 0 holds
+// a stable LCD submission and the comparison/decode buffer (2048+2048
+// for 16C, 2560+1536 for Wide). Region 1 pins the first strips of each
+// generation. A Wide strip too large for its 1 KiB slot stays in PSRAM.
+enum { R16_ROW=256/2, RASTER_SLOT=R16_ROW*SPECTRUM_BEAM_ROWS, RASTER_PAIR=2*RASTER_SLOT };
+_Static_assert(5*RASTER_SLOT<=SPECTRUM_VIDEO_WORK_BYTES && RASTER_MAX_STRIPS<=32,"Pentagon workspace");
+_Static_assert(SPECTRUM_WIDE_BEAM_BYTES+SPECTRUM_WIDE_WIDTH*SPECTRUM_BEAM_ROWS/2<=RASTER_PAIR,
+               "Wide comparison overlaps pinned strips");
+_Static_assert((RASTER_SLOT&(RASTER_SLOT-1))==0,"16C strip expansion doubles a power of two");
+static uint8_t* pentagon_raster_pin(const raster_output* r,unsigned side,unsigned strip,unsigned bytes) {
+    const unsigned slot=r->mode==SPECTRUM_VIDEO_WIDE?RASTER_SLOT/2:RASTER_SLOT;
+    if(bytes>slot || strip*slot>=RASTER_SLOT) return NULL;
+    return r->work+RASTER_PAIR+side*RASTER_SLOT+strip*slot;
+}
+static bool pentagon_raster_load(const raster_output* r,unsigned strip,uint8_t* dst,unsigned bytes) {
     const unsigned side=(r->side[r->bank]>>strip)&1u;
-    if(strip) return external_read(NULL,raster_address(r,side,strip),dst,bytes);
-    memcpy(dst,r->work+(2+side)*R16_BYTES,bytes);
+    const uint8_t* pinned=pentagon_raster_pin(r,side,strip,bytes);
+    if(!pinned) return external_read(NULL,raster_address(r,side,strip),dst,bytes);
+    memcpy(dst,pinned,bytes);
     return true;
 }
-static bool raster16_store(raster_output* r,unsigned strip,const uint8_t* data) {
+static bool pentagon_raster_store(raster_output* r,unsigned strip,const uint8_t* data) {
     const unsigned old=r->bank,next=old^1u,bit=1u<<strip;
-    // Keep an exact word for uniform cells or one packed row for stripes.
-    const bool repeat=!memcmp(data,data+R16_ROW,R16_BYTES-R16_ROW);
-    const unsigned bytes=repeat?R16_ROW:R16_BYTES;
-    if(repeat) r->repeat[next]|=bit;
-    const bool solid=repeat && !memcmp(data,data+4,R16_ROW-4);
+    unsigned bytes=RASTER_SLOT;
+    if(r->mode==SPECTRUM_VIDEO_WIDE) {
+        uint8_t* packed=r->work+2*RASTER_PAIR;
+        bytes=spectrum_wide_beam_pack(packed,data);
+        data=packed;
+    } else if(!memcmp(data,data+R16_ROW,RASTER_SLOT-R16_ROW)) {
+        bytes=!memcmp(data,data+4,R16_ROW-4)?4:R16_ROW;
+    }
+    r->bytes[next][strip]=(uint16_t)bytes;
     uint32_t signature=0;
-    if(solid) {
-        r->solid[next]|=bit;
-        memcpy(&signature,data,4);
+    if(bytes==4) memcpy(&signature,data,4);
+    else if(r->mode==SPECTRUM_VIDEO_WIDE && !((uintptr_t)data&3)) {
+        // Wide stores whole words. Checking every word rejects even a
+        // one-bit change without bringing the reference back from PSRAM.
+        const uint8_t* aligned=__builtin_assume_aligned(data,4);
+        for(unsigned i=0;i<bytes;i+=4) {
+            uint32_t cell;
+            __builtin_memcpy(&cell,aligned+i,4);
+            signature=(signature^cell)*16777619u;
+        }
     } else {
-        // Sample all four planes. A match still needs exact verification.
-        for(unsigned i=0;i+4<=bytes;i+=68) {
+        // Sample the four 16C planes together. A match still needs an exact
+        // comparison. The framebuffer ABI also allows unaligned buffers.
+        const unsigned step=r->mode==SPECTRUM_VIDEO_WIDE?4:68;
+        for(unsigned i=0;i+4<=bytes;i+=step) {
             const uint32_t cell=data[i]|(data[i+1]<<8)|(data[i+2]<<16)|((uint32_t)data[i+3]<<24);
             signature=(signature^cell)*16777619u;
         }
     }
     r->signatures[next][strip]=signature;
-    if(r->known && signature==r->signatures[old][strip] &&
-       !(((r->solid[old]^r->solid[next])|(r->repeat[old]^r->repeat[next]))&bit)) {
-        uint8_t* previous=r->work+R16_BYTES;
-        if(!solid && !raster16_load(r,strip,previous,bytes)) return false;
-        if(solid || !memcmp(data,previous,bytes)) {
+    if(r->known && bytes==r->bytes[old][strip] && signature==r->signatures[old][strip]) {
+        uint8_t* previous=r->work+RASTER_PAIR-raster_strip_bytes(r);
+        if(bytes!=4 && !pentagon_raster_load(r,strip,previous,bytes)) return false;
+        if(bytes==4 || !memcmp(data,previous,bytes)) {
             r->same[next]|=bit;
             return true;
         }
     }
-    if(solid) return true;
+    if(bytes==4) return true;
     // Keep every source of the active transaction intact, even if its END
     // fails and the whole image must be submitted a second time.
     r->side[next]^=bit;
     const unsigned side=(r->side[next]>>strip)&1u;
-    if(strip) return external_write(NULL,raster_address(r,side,strip),data,bytes);
-    memcpy(r->work+(2+side)*R16_BYTES,data,bytes);
+    uint8_t* pinned=pentagon_raster_pin(r,side,strip,bytes);
+    if(!pinned) return external_write(NULL,raster_address(r,side,strip),data,bytes);
+    memcpy(pinned,data,bytes);
     return true;
 }
-static void raster16_select(raster_output* r) {
+static void pentagon_raster_select(raster_output* r) {
     r->bank^=1u;
     r->next=0;
     r->pending=r->selected=r->repainted=false;
     r->known=true;
 }
-static void raster16_finish(raster_output* r) {
+static void pentagon_raster_finish(raster_output* r) {
     // Changing EFF7 mid-frame discards only the incomplete generation.
     if(machine.beam_geometry_changed) return;
     r->pending=true;
-    if(r->next==RASTER_IDLE) raster16_select(r);
+    if(r->next==RASTER_IDLE) pentagon_raster_select(r);
 }
 #endif
 #if SPECTRUM_HAS_TIMEX_2068
@@ -356,9 +379,9 @@ static unsigned raster_shift(const raster_output* r) {
  * bounded and avoid re-entering the guest while the beam is being caught up. */
 static bool raster_store(void* context,unsigned strip,const uint8_t* data) {
     raster_output* output=context;
-#if SPECTRUM_RASTER_16C
-    if(output->mode==SPECTRUM_VIDEO_16C) return raster16_store(output,strip,data);
-#endif
+#if SPECTRUM_PENTAGON_RASTER
+    return pentagon_raster_store(output,strip,data);
+#else
     const uint32_t at=raster_address(output,output->bank,strip);
     unsigned bytes=raster_strip_bytes(output);
     uint32_t signature=0;
@@ -380,21 +403,25 @@ static bool raster_store(void* context,unsigned strip,const uint8_t* data) {
     if(!SPECTRUM_HAS_BEAM_VIDEO) pacing_video_io=false;
     if(SPECTRUM_HAS_BEAM_VIDEO && SPECTRUM_HAS_TIMEX && ok) output->captured=(uint8_t)(strip+1);
     return ok;
+#endif
 }
-#if SPECTRUM_RASTER_16C
-static void raster16_arm(raster_output* r,uint8_t* work) {
-    // Six full strips take 16.384 ms on SPI24, just under a guest frame.
-    // Start near the tail so a slow panel cannot build a queue of old frames.
-    if(machine.video_bytes || r->pending || spectrum_pentagon_video_mode(&machine)!=SPECTRUM_VIDEO_16C ||
-       (r->next!=RASTER_IDLE && (r->mode!=SPECTRUM_VIDEO_16C || r->next<R16_STRIPS-6))) return;
+#if SPECTRUM_PENTAGON_RASTER
+static void pentagon_raster_arm(raster_output* r,uint8_t* work) {
+    // At SPI24, five Wide strips need 17.07 ms and six 16C strips need
+    // 16.38 ms. Keep at most one waiting frame and never mix geometries.
+    const unsigned mode=spectrum_pentagon_video_mode(&machine);
+    const unsigned tail=mode==SPECTRUM_VIDEO_WIDE?5:6;
+    if(machine.video_bytes || r->pending || !mode ||
+       (r->next!=RASTER_IDLE && (r->mode!=mode || r->next+tail<r->strips))) return;
+    if(r->mode!=mode) r->known=false;
     if(!r->known) {r->valid=false;r->clear=true;}
-    r->mode=SPECTRUM_VIDEO_16C;
-    r->strips=R16_STRIPS;
+    r->mode=(uint8_t)mode;
+    r->strips=(uint8_t)(spectrum_beam_height(mode)/SPECTRUM_BEAM_ROWS);
     r->work=work;
     const unsigned next=r->bank^1u;
-    r->same[next]=r->solid[next]=r->repeat[next]=0;
+    r->same[next]=0;
     r->side[next]=r->side[r->bank];
-    spectrum_beam_begin(&machine,r->mode,work+4*R16_BYTES,r,raster_store);
+    spectrum_beam_begin(&machine,r->mode,work+2*RASTER_PAIR,r,raster_store);
 }
 #endif
 static __attribute__((noinline)) bool raster_present(uint8_t* buffer,raster_output* raster) {
@@ -420,9 +447,9 @@ static __attribute__((noinline)) bool raster_present(uint8_t* buffer,raster_outp
 #endif
         return true;
     }
-#if SPECTRUM_RASTER_16C
-    if(raster->mode==SPECTRUM_VIDEO_16C && raster->valid)
-        while(raster->next<R16_STRIPS && (raster->same[raster->bank]&(1u<<raster->next))) ++raster->next;
+#if SPECTRUM_PENTAGON_RASTER
+    if(raster->valid)
+        while(raster->next<raster->strips && (raster->same[raster->bank]&(1u<<raster->next))) ++raster->next;
 #endif
     if(raster->next==raster_strips(raster)) {
         if(raster->transaction) {
@@ -438,8 +465,8 @@ static __attribute__((noinline)) bool raster_present(uint8_t* buffer,raster_outp
         }
         raster->valid=raster->transaction;
         raster->next=RASTER_IDLE;
-#if SPECTRUM_RASTER_16C
-        if(raster->pending) raster16_select(raster);
+#if SPECTRUM_PENTAGON_RASTER
+        if(raster->pending) pentagon_raster_select(raster);
 #endif
         return true;
     }
@@ -469,20 +496,20 @@ static __attribute__((noinline)) bool raster_present(uint8_t* buffer,raster_outp
         // Compare against the last accepted raster frame. Keep both captures
         // until the LCD commits, so a failed transfer can repaint every row.
         const unsigned strip=raster->next;
-#if SPECTRUM_RASTER_16C
-        if(raster->mode==SPECTRUM_VIDEO_16C) {
-            unsigned bytes=raster->repeat[raster->bank]&(1u<<strip)?R16_ROW:R16_BYTES;
-            if(raster->solid[raster->bank]&(1u<<strip)) {
-                bytes=4;
-                memcpy(buffer,&raster->signatures[raster->bank][strip],bytes);
-            } else if(!raster16_load(raster,strip,buffer,bytes)) return false;
+#if SPECTRUM_PENTAGON_RASTER
+        const bool wide=raster->mode==SPECTRUM_VIDEO_WIDE;
+        uint8_t* packed=wide?buffer+RASTER_PAIR-SPECTRUM_WIDE_BEAM_BYTES:buffer;
+        unsigned bytes=raster->bytes[raster->bank][strip];
+        if(bytes==4) memcpy(packed,&raster->signatures[raster->bank][strip],4);
+        else if(!pentagon_raster_load(raster,strip,packed,bytes)) return false;
+        if(wide) {
+            if(!spectrum_wide_beam_expand(buffer,packed,bytes)) return false;
+        } else {
             // The APP uses the resident memcpy service. Double the prefix
             // instead of crossing the service boundary once for each cell.
-            for(;bytes<R16_BYTES;bytes*=2) memcpy(buffer+bytes,buffer,bytes);
-            raster->ready=true;
-            return true;
+            for(;bytes<RASTER_SLOT;bytes*=2) memcpy(buffer+bytes,buffer,bytes);
         }
-#endif
+#else
         unsigned bytes=raster_strip_bytes(raster);
         uint8_t* packed=buffer;
         bool compare=raster->valid && raster->signatures[0][strip]==raster->signatures[1][strip];
@@ -503,6 +530,7 @@ static __attribute__((noinline)) bool raster_present(uint8_t* buffer,raster_outp
         spectrum_timex_beam_expand(buffer,SPECTRUM_BEAM_ROWS);
 #endif
         if(SPECTRUM_HAS_RASTER) spectrum_raster_expand(buffer);
+#endif
         raster->ready=true;
         return true;
     }
@@ -518,7 +546,7 @@ static __attribute__((noinline)) bool raster_present(uint8_t* buffer,raster_outp
         part.pixels+=TIMEX_ROW_BYTES*raster->first;
         part.y+=raster->first;part.height=raster->height;
 #endif
-        part.pixel_bytes=SPECTRUM_HAS_PENTAGON?raster_strip_bytes(raster):2*part.width*part.height;
+        part.pixel_bytes=SPECTRUM_HAS_PENTAGON?part.width*part.height/2:2*part.width*part.height;
         part.format=SPECTRUM_HAS_PENTAGON?MK61_COLOR_INDEX4:MK61_COLOR_RGB565;
         if(SPECTRUM_HAS_PENTAGON) for(unsigned i=0;i<16;++i) part.palette[i]=spectrum_color(i);
     } else {
@@ -1939,7 +1967,7 @@ static __attribute__((noinline)) void emulate_session(void) {
     // Keep the live scanline separate so LCD DMA can consume completed
     // Timex strips while the beam captures the rest of this frame.
     _Alignas(4) uint8_t capture[4*32*SPECTRUM_BEAM_ROWS];
-#else
+#elif !SPECTRUM_PENTAGON_RASTER
     uint8_t* capture=scratch.pixels;
 #endif
 #endif
@@ -1996,48 +2024,27 @@ static __attribute__((noinline)) void emulate_session(void) {
             if(raster) {
                 if(machine.video_bytes) {
                     spectrum_raster_end(&machine);
-#if SPECTRUM_RASTER_16C
-                    if(machine.beam_mode==SPECTRUM_VIDEO_16C) {
-                        raster16_finish(&output);
-                        goto paced;
-                    }
+#if SPECTRUM_PENTAGON_RASTER
+                    pentagon_raster_finish(&output);
+                    goto paced;
+#elif !SPECTRUM_HAS_BEAM_VIDEO
+                    output.next=0;
+                    output.selected=output.repainted=false;
+                    goto paced;
 #endif
-#if SPECTRUM_HAS_BEAM_VIDEO
-                    if(SPECTRUM_HAS_PENTAGON && machine.beam_geometry_changed) {
-                        output.valid=false;output.clear=true;
-                        goto paced;
-                    }
-#endif
-                    if(!(SPECTRUM_HAS_BEAM_VIDEO && SPECTRUM_HAS_TIMEX)) {
-                        output.next=0;
-                        output.selected=output.repainted=false;
-                        goto paced;
-                    }
                 }
-                if(SPECTRUM_HAS_BEAM_VIDEO && SPECTRUM_HAS_TIMEX) goto paced;
-                // Other geometries share the capture and presentation buffer.
-                if(output.next!=RASTER_IDLE) goto paced;
-#if SPECTRUM_HAS_BEAM_VIDEO
-                const unsigned mode=SPECTRUM_HAS_PENTAGON?spectrum_pentagon_video_mode(&machine):SPECTRUM_VIDEO_HICOLOR;
-#if SPECTRUM_RASTER_16C
-                if(mode==SPECTRUM_VIDEO_16C) goto paced;
+#if SPECTRUM_PENTAGON_RASTER
+                // Arm at the end of the pacing wait. An ordinary Spectrum
+                // screen reuses the workspace and invalidates pinned strips.
+                if(output.next!=RASTER_IDLE || spectrum_pentagon_video_mode(&machine)) goto paced;
                 output.known=false;
-#endif
-                if(mode) {
-                    if(SPECTRUM_HAS_PENTAGON) {
-                        if(output.mode!=mode) {output.valid=false;output.clear=true;}
-                        output.mode=(uint8_t)mode;
-                        output.strips=(uint8_t)(spectrum_beam_height(mode)/SPECTRUM_BEAM_ROWS);
-                    }
-                    output.bank^=1u;
-                    spectrum_beam_begin(&machine,mode,capture,&output,raster_store);
-                    goto paced;
-                }
-                output.valid=false;output.clear=true;
+#elif SPECTRUM_HAS_BEAM_VIDEO
+                goto paced;
 #else
-                    output.bank^=1u;
-                    spectrum_raster_begin(&machine,capture,&output,raster_store);
-                    goto paced;
+                if(output.next!=RASTER_IDLE) goto paced;
+                output.bank^=1u;
+                spectrum_raster_begin(&machine,capture,&output,raster_store);
+                goto paced;
 #endif
             }
 #endif
@@ -2079,8 +2086,8 @@ paced:
 #endif
 #endif
                        )) goto done;
-#if SPECTRUM_RASTER_16C && !defined(SPECTRUM_HIL_SNAPSHOT_ONLY)
-        if(raster) raster16_arm(&output,scratch.pixels);
+#if SPECTRUM_PENTAGON_RASTER && !defined(SPECTRUM_HIL_SNAPSHOT_ONLY)
+        if(raster) pentagon_raster_arm(&output,scratch.pixels);
 #elif SPECTRUM_HAS_BEAM_VIDEO && SPECTRUM_HAS_TIMEX && !defined(SPECTRUM_HIL_SNAPSHOT_ONLY)
         // END may have become ready during the pacing wait. Arm the next
         // capture before its first instruction can touch either plane.

@@ -1,7 +1,7 @@
 #include "ui.h"
 #include <string.h>
 
-enum { COLOR_WIDTH=256, COLOR_LINES=64, WIDE_WIDTH=SPECTRUM_WIDE_WIDTH, WIDE_COLUMNS=48,
+enum { COLOR_WIDTH=256, COLOR_LINES=64, WIDE_WIDTH=SPECTRUM_WIDE_WIDTH, WIDE_COLUMNS=SPECTRUM_WIDE_BEAM_CELLS,
        WIDE_GROUP_PIXELS=20, WIDE_PLANE_BLOCK_BYTES=2048, WIDE_NATIVE_GROUP=9*WIDE_COLUMNS,
        WIDE_NATIVE_ROW_BYTES=WIDE_NATIVE_GROUP/8 };
 _Static_assert(WIDE_WIDTH*SPECTRUM_WIDE_STRIP_ROWS/2+2*WIDE_NATIVE_ROW_BYTES*SPECTRUM_WIDE_STRIP_ROWS
@@ -562,13 +562,97 @@ void spectrum_timex_beam_expand(uint8_t* pixels,unsigned rows) {
 }
 #endif
 
+#if SPECTRUM_HAS_PENTAGON
+_Static_assert(2*SPECTRUM_BEAM_ROWS==32,"Wide strip uses one bit per bitmap or colour row");
+static bool wide_beam_row(const spectrum* s,unsigned bank,unsigned offset,unsigned x,unsigned count,uint8_t* row) {
+    if(count!=WIDE_COLUMNS || !s->beam_io)
+        return wide_live_cells(s,bank,offset,x,count,row);
+    // Both wings come from the same cache page. Consume them together
+    // before fetching the middle, which can evict that page. Only the
+    // central area can use bank 5, below the fixed bank's split tail.
+    const unsigned base=bank*SPECTRUM_BANK_BYTES+offset;
+    const uint8_t* low=bank==5?s->memory->cache+offset:spectrum_memory_external_byte(s->memory,base,false);
+    if(!low) return false;
+    memcpy(row,low+24,8);
+    memcpy(row+40,low+8,8);
+    const uint8_t* high=bank==5?s->memory->cache+offset+8192:spectrum_memory_external_byte(s->memory,base+8192,false);
+    if(!high) return false;
+    memcpy(row+8,high,32);
+    return true;
+}
+
+unsigned spectrum_wide_beam_pack(uint8_t* dst,const uint8_t* src) {
+    // The two planes can change independently on *any* line. Keep each
+    // changed row once, compacting in place behind the beam's read pointer.
+    const uint8_t* last[2]={NULL,NULL};
+    uint32_t mask=0;
+    unsigned bytes=0;
+    for(unsigned i=0;i<2*SPECTRUM_BEAM_ROWS;++i,src+=WIDE_COLUMNS) {
+        if(last[i&1] && !memcmp(src,last[i&1],WIDE_COLUMNS)) continue;
+        if(dst+bytes!=src) memcpy(dst+bytes,src,WIDE_COLUMNS);
+        last[i&1]=dst+bytes;
+        mask|=1u<<i;
+        bytes+=WIDE_COLUMNS;
+    }
+    if(mask==3 && !memcmp(dst+WIDE_COLUMNS,dst+WIDE_COLUMNS+1,WIDE_COLUMNS-1)) {
+        const unsigned pair=dst[WIDE_COLUMNS],ink=pair&15,paper=pair>>4;
+        const bool full=dst[0]==0xdf && dst[1]==0x7d && dst[2]==0xf7;
+        const bool empty=!(dst[0]|dst[1]|dst[2]);
+        if(ink==paper || ((full || empty) && !memcmp(dst,dst+3,WIDE_COLUMNS-3))) {
+            memset(dst,(full?ink:paper)*17,4);
+            return 4;
+        }
+    }
+    // No room or need for a mask if all 32 rows are present.
+    if(mask!=UINT32_MAX) {memcpy(dst+bytes,&mask,4);bytes+=4;}
+    return bytes;
+}
+bool spectrum_wide_beam_expand(uint8_t* pixels,const uint8_t* packed,unsigned bytes) {
+    if(bytes==4) {
+        memset(pixels,packed[0],WIDE_WIDTH*SPECTRUM_BEAM_ROWS/2);
+        return true;
+    }
+    uint32_t mask=UINT32_MAX;
+    if(bytes!=SPECTRUM_WIDE_BEAM_BYTES) {
+        // A bad mask in PSRAM must not read the previous LCD strip or
+        // decode past the end of the compact buffer.
+        if(bytes<2*WIDE_COLUMNS+4 || bytes>SPECTRUM_WIDE_BEAM_BYTES) return false;
+        memcpy(&mask,packed+bytes-4,4);
+        if((mask&3)!=3 || (unsigned)__builtin_popcount(mask)*WIDE_COLUMNS+4!=bytes) return false;
+    }
+    const uint8_t *bits=packed,*attrs=packed+WIDE_COLUMNS;
+    for(unsigned y=0;y<SPECTRUM_BEAM_ROWS;++y,mask>>=2,pixels+=WIDE_WIDTH/2) {
+        if(mask&1) {bits=packed;packed+=WIDE_COLUMNS;}
+        if(mask&2) {attrs=packed;packed+=WIDE_COLUMNS;}
+        if(mask&3) wide_pixels(pixels,bits,attrs,WIDE_COLUMNS);
+        else memcpy(pixels,pixels-WIDE_WIDTH/2,WIDE_WIDTH/2);
+    }
+    return true;
+}
+#endif
+
 bool spectrum_beam_span(const spectrum* s,unsigned mode,unsigned y,unsigned first,unsigned last,uint8_t* pixels) {
 #if SPECTRUM_HAS_PENTAGON
-    const unsigned rows=mode==SPECTRUM_VIDEO_WIDE?SPECTRUM_WIDE_STRIP_ROWS:COLOR_LINES;
-    const unsigned group=mode==SPECTRUM_VIDEO_WIDE?WIDE_GROUP_PIXELS:8;
-    const unsigned local=y%rows;
+    if(mode==SPECTRUM_VIDEO_WIDE) {
+        const wide_area* area=wide_area_at(y);
+        const unsigned row=y-area->first,bank=((s->memory->paging&8)?7:5)-area->outer;
+        const unsigned x=3*first,cols=3*(last-first);
+        uint8_t* attrs=pixels+WIDE_COLUMNS+x;
+        if(!wide_beam_row(s,bank,area->bitmap+ula_line(row),x,cols,pixels+x) ||
+           !wide_beam_row(s,bank,area->attribute+(row/8)*32,x,cols,attrs)) return false;
+        // Ignore the four source pixels dropped by wide_pixels. Changes
+        // confined to them must not force a new strip onto the LCD.
+        for(unsigned i=x;i<x+cols;i+=3) {
+            pixels[i]&=0xdf;pixels[i+1]&=0x7d;pixels[i+2]&=0xf7;
+        }
+        // Resolve FLASH and 7FFD here. Neither is necessarily the same when
+        // this strip reaches the LCD, or even for the next span of this row.
+        wide_attributes(attrs,cols,(s->frames&16)!=0);
+        return true;
+    }
+    const unsigned local=y%COLOR_LINES;
     const spectrum_video_damage damage={first,last,local,local+1};
-    return spectrum_pentagon_patch(s,mode,y/rows,&damage,pixels+first*group/2,0);
+    return spectrum_pentagon_patch(s,SPECTRUM_VIDEO_16C,y/COLOR_LINES,&damage,pixels+first*4,0);
 #else
     (void)mode;timex_beam(s,y,first,last,pixels);
     return true;

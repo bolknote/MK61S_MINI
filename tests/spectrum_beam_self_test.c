@@ -12,7 +12,12 @@ static bool save_strip(void* context,unsigned index,const uint8_t* bytes) {
     unsigned mode=*(const unsigned*)context;
     assert(index==strips++);
     if(!index) {
-        memcpy(first_strip,bytes,spectrum_beam_row_bytes(mode)*SPECTRUM_BEAM_ROWS);
+        unsigned size=spectrum_beam_row_bytes(mode)*SPECTRUM_BEAM_ROWS;
+#if SPECTRUM_HAS_PENTAGON
+        if(mode==SPECTRUM_VIDEO_WIDE) assert(spectrum_wide_beam_expand(first_strip,bytes,size));
+        else
+#endif
+        memcpy(first_strip,bytes,size);
 #if SPECTRUM_HAS_TIMEX
         spectrum_timex_beam_expand(first_strip,SPECTRUM_BEAM_ROWS);
 #endif

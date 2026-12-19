@@ -50,10 +50,13 @@ enum { SPECTRUM_WIDE_WIDTH=320, SPECTRUM_WIDE_HEIGHT=304,
        SPECTRUM_WIDE_CAPTURE_ROWS=64 };
 enum { SPECTRUM_BEAM_ROWS=16, SPECTRUM_BEAM_FRAME_BYTES=SPECTRUM_HAS_PENTAGON?
        SPECTRUM_WIDE_WIDTH*SPECTRUM_WIDE_HEIGHT/2:4*32*192 };
+// Each Wide beam row contains 48 bitmap bytes and their sampled ink/paper
+// pairs. Scaling to the 320-pixel LCD happens only for submitted strips.
+enum { SPECTRUM_WIDE_BEAM_CELLS=48, SPECTRUM_WIDE_BEAM_BYTES=2*SPECTRUM_WIDE_BEAM_CELLS*SPECTRUM_BEAM_ROWS };
 static inline unsigned spectrum_beam_width(unsigned mode) { return mode==SPECTRUM_VIDEO_16C?256:320; }
 static inline unsigned spectrum_beam_height(unsigned mode) { return mode==SPECTRUM_VIDEO_WIDE?304:192; }
 static inline unsigned spectrum_beam_row_bytes(unsigned mode) {
-    return SPECTRUM_HAS_PENTAGON?spectrum_beam_width(mode)/2:4*32;
+    return SPECTRUM_HAS_PENTAGON && mode==SPECTRUM_VIDEO_WIDE?2*SPECTRUM_WIDE_BEAM_CELLS:4*32;
 }
 typedef struct { uint8_t left,right,top,bottom; } spectrum_video_damage;
 typedef struct {
@@ -188,6 +191,10 @@ void spectrum_raster_begin(spectrum*,uint8_t*,void*,bool (*)(void*,unsigned,cons
 #if SPECTRUM_HAS_BEAM_VIDEO
 void spectrum_beam_begin(spectrum*,unsigned,uint8_t*,void*,bool (*)(void*,unsigned,const uint8_t*));
 bool spectrum_beam_span(const spectrum*,unsigned mode,unsigned row,unsigned first,unsigned last,uint8_t* pixels);
+#if SPECTRUM_HAS_PENTAGON
+unsigned spectrum_wide_beam_pack(uint8_t* dst,const uint8_t* src);
+bool spectrum_wide_beam_expand(uint8_t* pixels,const uint8_t* packed,unsigned bytes);
+#endif
 #if SPECTRUM_HAS_TIMEX
 void spectrum_timex_beam_expand(uint8_t* pixels,unsigned rows);
 #endif
