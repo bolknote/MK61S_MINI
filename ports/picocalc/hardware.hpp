@@ -141,6 +141,7 @@ private:
     u32 pages_scan_changed_at_=0;
     mk61_service_color_frame color_frames_[2]{};
     u8 color_slot_=0;
+    bool chain_prestarted_=false;
     u32 queued_strips_=0;
     lcd::Index4Pairs index4_pairs_;
     u16 color_palette_[64]{};
@@ -175,6 +176,10 @@ private:
     u32 strip_crc_=0;
     const mk61_service_color_frame* following_color_strip(const mk61_service_color_frame& current) const;
     bool prefill_queued_color(const mk61_service_color_frame& current,u16* pixels,unsigned buffer,unsigned block);
+    u16* chain_buffer(unsigned slot);
+    unsigned publish_prefilled(unsigned count);
+    u32 start_chain_dma(unsigned total,bool timed,const mk61_service_color_frame* wide,unsigned next_slot);
+    void start_queued_chain();
     bool transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_color_frame* frame=nullptr);
     bool transfer_fill(u16 color,unsigned width,unsigned height);
     void abort_dma();

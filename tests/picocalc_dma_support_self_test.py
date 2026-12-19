@@ -34,11 +34,12 @@ inline void progress() {
 }
 inline void reset_progress() {services=max_gap=0;serviced=now;}
 }
-struct mock_dma_hw { uint32_t ints0=0,ints1=0; };
+struct mock_dma_hw { uint32_t ints0=0,ints1=0; struct { uintptr_t read_addr=0; } ch[12]; };
 inline mock_dma_hw registers;
 inline auto* dma_hw=&registers;
 inline unsigned get_core_num() {return endpoint::core;}
 #define __sev() ((void)0)
+#define __scratch_y(group)
 inline uint64_t time_us_64() {return endpoint::now;}
 inline uint64_t make_timeout_time_us(unsigned n) {return endpoint::now+n;}
 inline void best_effort_wfe_or_timeout(uint64_t deadline) {
@@ -84,6 +85,7 @@ inline void dma_channel_configure(unsigned channel,const dma_channel_config* c,u
 TEST=r'''
 #include "mock_sdk.hpp"
 #include "dma_support.hpp"
+#include "lcd_wide_dma.hpp"
 #include <array>
 #include <cstdio>
 using namespace picocalc::dma_support;
@@ -115,6 +117,26 @@ int main() {
     assert(!irq1_enabled[7] && irq1_enabled[9] && ack1[7]==1);
     registers.ints1=(1u<<7)|(1u<<9)|(1u<<11);handlers[1]();assert(registers.ints1==(1u<<9));
     enable_irq(7);registers.ints1=1u<<7;handlers[1]();assert(registers.ints1==(1u<<7));
+    // Other DMA clients can interrupt on core 1 while the LCD owns the ring.
+    using namespace picocalc::lcd;
+    Stream stream;
+    stream.reset({0,0,WIDTH,10});
+    mk61_service_color_frame f{};
+    f.pixels=data.data(); f.height=10; f.width=WIDTH;
+    Index4Pairs pairs; pairs.refresh(f.palette);
+    alignas(4) uint16_t buffers[3][WIDTH*STRIP_ROWS]{};
+    auto arm=[&] { wide_refill.arm(7,9,stream,2,f,pairs,buffers[0],buffers[1],buffers[2]); };
+    enable_irq(5);arm();
+    registers.ch[9].read_addr=(uintptr_t)(stream.segments+1);
+    registers.ints1=1u<<5;handlers[1]();assert(wide_refill.published==2);
+    registers.ints1=(1u<<5)|(1u<<9);handlers[1]();
+    assert(wide_refill.published==3 && stream.segments[2].source==(uintptr_t)buffers[2]);
+    registers.ch[9].read_addr=(uintptr_t)(stream.segments+2);
+    registers.ints1=1u<<9;handlers[1]();
+    assert(!wide_refill.mask.load() && stream.segments[3].count==WIDTH);
+    arm();registers.ints1=(1u<<7)|(1u<<9);handlers[1]();
+    assert(!wide_refill.mask.load() && wide_refill.published==2);
+    registers.ints1=1u<<9;handlers[1]();assert(wide_refill.published==2);
     std::puts("Production DMA: 50-us service, completion, bounded abort, exact CRC, serviced contention/no-channel fallback PASS");
 }
 '''

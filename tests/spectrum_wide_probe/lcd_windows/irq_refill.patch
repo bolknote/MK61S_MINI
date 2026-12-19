@@ -1,32 +1,39 @@
 --- a/ports/picocalc/dma_support.cpp
 +++ b/ports/picocalc/dma_support.cpp
-@@ -20,4 +20,8 @@
+@@ -19,9 +19,9 @@
+ #include "pico/mutex.h"
  #include "pico/stdlib.h"
  #include <atomic>
+-#include "lcd_wide_dma.hpp"
+-namespace picocalc::lcd {
+-WideRefill wide_refill __scratch_y("wide_dma_state"){};
 +#include "wide_dma_trace.hpp"
 +namespace picocalc::wide_dma {
 +State state __attribute__((section(".scratch_y.wide_dma_state"))){};
-+}
+ }
  namespace picocalc::dma_support {
  namespace {
-@@ -27,5 +31,16 @@
+@@ -30,13 +30,16 @@
+ bool installed[2]{};
  int crc_channel[2]{-1,-1};
  void irq0() { const u32 bits=dma_hw->ints0 & masks[0].load();dma_hw->ints0=bits;__sev(); }
--void irq1() { const u32 bits=dma_hw->ints1 & masks[1].load();dma_hw->ints1=bits;__sev(); }
+-__scratch_y("wide_dma_irq")
 +__attribute__((section(".scratch_y.wide_dma_irq")))
-+void irq1() {
-+    const u32 bits=dma_hw->ints1 & masks[1].load();
-+    dma_hw->ints1=bits;
+ void irq1() {
+     const u32 bits=dma_hw->ints1 & masks[1].load();
+     dma_hw->ints1=bits;
+-    auto& refill=lcd::wide_refill;
+-    const u32 pending=bits & refill.mask.load(std::memory_order_acquire);
+-    if(pending) refill.interrupt(pending,dma_hw->ch[refill.control].read_addr);
 +    auto& s=wide_dma::state;
 +    if(bits & s.mask.load(std::memory_order_acquire)) {
 +        const auto cursor=dma_hw->ch[s.control].read_addr;
 +        const unsigned loaded=(cursor-reinterpret_cast<uintptr_t>(s.segments))/sizeof(lcd::Segment);
 +        s.interrupt(bits,loaded,[]{ return time_us_32(); },wide_dma::worker_mark);
 +    }
-+    __sev();
-+}
+     __sev();
  }
- void enable_irq(unsigned channel) {
+ }
 --- a/ports/picocalc/hardware.cpp
 +++ b/ports/picocalc/hardware.cpp
 @@ -1,2 +1,3 @@

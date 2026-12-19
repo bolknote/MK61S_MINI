@@ -1,4 +1,4 @@
-// Run with handoff_self_test.py using the patched RP2040 driver.
+// Run with handoff_self_test.py using the stock or instrumented RP2040 driver.
 #include "rust_types.h"
 #include "lcd_shell_update.hpp"
 #include "lcd_scroll.hpp"
@@ -19,7 +19,10 @@ struct Screen { static constexpr unsigned WIDTH=lcd::WIDTH, HEIGHT=lcd::HEIGHT, 
 #define private public
 #include "hardware.hpp"
 #undef private
-#ifdef TEST_IRQ_REFILL
+#ifdef TEST_STOCK
+#include "lcd_wide_dma.hpp"
+namespace picocalc::lcd { WideRefill wide_refill{}; }
+#elif defined(TEST_IRQ_REFILL)
 #include "wide_dma_trace.hpp"
 namespace picocalc::wide_dma { State state{}; }
 #endif
@@ -27,7 +30,7 @@ namespace picocalc::wide_dma { State state{}; }
 namespace picocalc {
 namespace {
 constexpr unsigned tx=0, rx=1, ctrl=2;
-struct Channel { uintptr_t read_addr=0; unsigned transfer_count=0,al3_transfer_count=0; };
+struct Channel { uintptr_t read_addr=0; unsigned transfer_count=0,al3_transfer_count=0,ctrl_trig=0; };
 struct { Channel ch[3]; } registers;
 auto* dma_hw=&registers;
 struct Spi { unsigned cr0=1; } spi;
@@ -40,6 +43,8 @@ struct Mock {
     bool selected=false;
     bool drain_before_trigger=false;
     unsigned skip_irq=0;
+    unsigned core=1;
+    bool stall=false;
     unsigned site=6;
     u64 usec=0;
     std::vector<u16> wire;
@@ -49,7 +54,12 @@ struct Mock {
         control.read_addr+=sizeof(lcd::Segment);
         pixels=reinterpret_cast<const u16*>(segment.source);
         registers.ch[tx].transfer_count=pixels?segment.count:0;
-#ifdef TEST_IRQ_REFILL
+#ifdef TEST_STOCK
+        auto& irq=lcd::wide_refill;
+        if(!irq.mask.load()) return;
+        if(skip_irq) { --skip_irq; return; }
+        irq.interrupt((1u<<ctrl)|(pixels?0u:1u<<tx),control.read_addr);
+#elif defined(TEST_IRQ_REFILL)
         auto& irq=wide_dma::state;
         if(!irq.mask.load()) return;
         const unsigned loaded=(control.read_addr-reinterpret_cast<uintptr_t>(irq.segments))/sizeof(lcd::Segment);
@@ -71,6 +81,16 @@ struct Mock {
         }
     }
 } mock;
+#ifdef TEST_STOCK
+unsigned get_core_num() { return mock.core; }
+constexpr unsigned DMA_CH0_CTRL_TRIG_EN_BITS=1;
+void hw_clear_bits(unsigned* word,unsigned bits) { *word &= ~bits; }
+void dma_channel_abort(unsigned channel) {
+    assert(!lcd::wide_refill.mask.load());
+    registers.ch[channel]={};
+    ++mock.aborts;
+}
+#endif
 io_worker::FrameTransfer following=nullptr;
 Config dma_channel_get_default_config(unsigned id) { assert(id==ctrl); return {}; }
 void channel_config_set_transfer_data_size(Config* c,unsigned size) { c->size=size; }
@@ -144,10 +164,15 @@ FrameDeadlineScope::FrameDeadlineScope(WorkerDeadlineTrace::Step s):site_(s) {}
 FrameDeadlineScope::~FrameDeadlineScope() {}
 FrameTransfer following_frame(const void*) { return following; }
 void service(bool) { ++mock.services; mock.progress(15); }
-void wait_for_progress() { ++mock.services; mock.usec+=40; mock.progress(60); }
+void wait_for_progress() {
+    if(mock.stall) { mock.usec+=1000001; return; }
+    ++mock.services; mock.usec+=40; mock.progress(60);
+}
 }
 void Panel::configure_dma(bool) { assert(!registers.ch[rx].transfer_count); ++mock.configures; }
+#ifndef TEST_STOCK
 void Panel::abort_dma() { registers={}; ++mock.aborts; }
+#endif
 void Panel::start_scanline(const u16*,unsigned) { assert(false); }
 bool Panel::finish_scanline(bool) { assert(false); return false; }
 bool Panel::transfer_fill(u16,unsigned,unsigned) { assert(false); return false; }
@@ -164,7 +189,10 @@ static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispa
 #endif
     Panel panel;
     panel.dma_tx_=tx; panel.dma_rx_=rx; panel.dma_control_=ctrl;
-    panel.wide_feed_=mode; panel.color_scroll_.open=true; panel.update_.count=1;
+#ifndef TEST_STOCK
+    panel.wide_feed_=mode;
+#endif
+    panel.color_scroll_.open=true; panel.update_.count=1;
     auto& old=panel.color_frames_[0];
     auto& next=panel.color_frames_[1];
     old.width=next.width=Screen::WIDTH; old.height=16; old.y=8;
@@ -188,9 +216,11 @@ static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispa
     panel.window_continues_=false;
     panel.start_queued_chain(); assert(!mock.starts);
     panel.window_continues_=true;
+#ifndef TEST_STOCK
     gaps.prev_valid=true; gaps.last_bottom=next.y; gaps.last_finished=time_us_32();
     gaps.prev_post=0; gaps.prev_return=time_us_32(); gaps.longer_window=0;
     for(auto& sum:gaps.sum) sum=0;
+#endif
     mock.drain_before_trigger=race;
     if(mode>=9) panel.start_queued_chain();
     assert(mock.starts==(mode>=9));
@@ -198,18 +228,26 @@ static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispa
     const unsigned rows=mode==11?(skip_irq==2?6:height):mode==10?9:mode==9?6:0;
     const unsigned prefix=std::min(rows,height)*Screen::WIDTH;
     assert(mock.wire.size()==(race?1920u:std::min(dispatch,prefix)));
-    mock.usec+=dispatch; gaps.job_start=time_us_32(); gaps.window_start=time_us_32();
+    mock.usec+=dispatch;
+#ifndef TEST_STOCK
+    gaps.job_start=time_us_32(); gaps.window_start=time_us_32();
+#endif
     following=nullptr;
     u32 pauses=0;
     assert(panel.transfer_chain({0,next.y,next.width,next.height},pauses,&next));
     assert(mock.starts==1 && mock.configures==(mode==8) && !mock.aborts);
     assert(pauses==unsigned(race || (mode>=9 && height>rows && dispatch>=prefix)));
-    assert(mock.resumes==pauses && panel.wide_early_stalls_==pauses && panel.color_chain_pauses_==pauses);
+    assert(mock.resumes==pauses && panel.color_chain_pauses_==pauses);
     assert(mock.wire.size()==unsigned(next.width)*height);
     for(unsigned i=0;i<mock.wire.size();++i) {
         const unsigned nibble=(i&1)?pixels[i/2]&15:pixels[i/2]>>4;
         assert(mock.wire[i]==next.palette[nibble]);
     }
+#ifdef TEST_STOCK
+    assert(!lcd::wide_refill.mask.load());
+    assert(lcd::wide_refill.published==(skip_irq==2?2u:(height+2)/3));
+#else
+    assert(panel.wide_early_stalls_==pauses);
     assert(gaps.sum[TRANSITIONS]==1 && gaps.sum[TWO_PREFILLS]==1);
     assert(gaps.longer_window.load()==(mode==11 && skip_irq!=2?14u:mode==10?6u:mode>=9?2u:0u));
 #ifdef TEST_IRQ_REFILL
@@ -229,6 +267,7 @@ static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispa
     u32 total=0;
     for(unsigned i=CRC_AFTER;i<=BEFORE_WINDOW;++i) total+=gaps.sum[i];
     assert(total==gaps.sum[TOTAL]);
+#endif
 }
 // Exercise both FIFO slots through the actual frame callback, including
 // publication, RAMWR/CS boundaries and changing the palette between strips.
@@ -237,11 +276,14 @@ static void queued(unsigned mode,bool change_palette,bool delayed) {
 #ifdef TEST_IRQ_REFILL
     wide_dma::state.reset();
 #endif
+    Panel panel;
+#ifndef TEST_STOCK
     gaps.prev_valid=false; gaps.last_bottom=0; gaps.longer_window=0;
     for(auto& sum:gaps.sum) sum=0;
-    Panel panel;
+    panel.wide_feed_=mode;
+#endif
     panel.dma_tx_=tx; panel.dma_rx_=rx; panel.dma_control_=ctrl;
-    panel.wide_feed_=mode; panel.color_scroll_.open=true;
+    panel.color_scroll_.open=true;
     panel.scroll_.region={0,Screen::HEIGHT};
     std::vector<u16> expected;
     unsigned checksum[10]{};
@@ -279,7 +321,11 @@ static void queued(unsigned mode,bool change_palette,bool delayed) {
     assert(mock.wire==expected && mock.starts==10 && !mock.aborts);
     assert(mock.windows==(change_palette?2u:1u) && !mock.selected);
     assert(mock.resumes==(delayed && mode==9?(change_palette?8u:9u):0u));
+#ifdef TEST_STOCK
+    assert(!lcd::wide_refill.mask.load());
+#else
     assert(gaps.longer_window==(mode==11?15u:mode==10?7u:mode==9?3u:1u));
+#endif
 #ifdef TEST_IRQ_REFILL
     const auto& r=wide_dma::state.report;
     assert(!r.unmatched && r.nulls==mock.resumes && r.restarts==mock.resumes);
@@ -287,8 +333,42 @@ static void queued(unsigned mode,bool change_palette,bool delayed) {
 #endif
 }
 
+#ifdef TEST_STOCK
+static void recovery() {
+    registers={}; mock={}; following=nullptr;
+    Panel panel;
+    panel.dma_tx_=tx; panel.dma_rx_=rx; panel.dma_control_=ctrl;
+    panel.color_scroll_.open=true; panel.update_.count=1;
+    auto& frame=panel.color_frames_[0];
+    frame.pixels=panel.previous_bytes(); frame.width=Screen::WIDTH; frame.height=16;
+    frame.pixel_bytes=frame.width*frame.height/2;
+    frame.format=MK61_COLOR_INDEX4|MK61_COLOR_PRESERVE_OUTSIDE;
+    panel.index4_pairs_.refresh(frame.palette);
+    const lcd::Rect rect{0,0,frame.width,frame.height};
+    u32 pauses=0;
+    mock.stall=true;
+    assert(!panel.transfer_chain(rect,pauses,&frame));
+    assert(mock.aborts==3 && !lcd::wide_refill.mask.load() && !panel.chain_prestarted_);
+    mock.stall=false;
+    // Neither core 0 nor a partial update may publish into the IRQ ring.
+    const unsigned cursor=lcd::wide_refill.published;
+    mock.core=0;
+    assert(panel.transfer_chain(rect,pauses,&frame));
+    mock.core=1;
+    assert(panel.transfer_chain({0,0,frame.width,10},pauses,&frame));
+    assert(lcd::wide_refill.published==cursor && !lcd::wide_refill.mask.load());
+    assert(mock.wire.size()==26*frame.width);
+    assert(panel.transfer_chain(rect,pauses,&frame));
+    assert(lcd::wide_refill.published==6 && !lcd::wide_refill.mask.load() && pauses==0);
+}
+#endif
 }
 int main(int argc,char** argv) {
+#ifdef TEST_STOCK
+    picocalc::recovery();
+    const unsigned first_mode=11,last_mode=11;
+#else
+    const unsigned first_mode=8;
     const bool third=argc==2 && !std::strcmp(argv[1],"--third-group");
 #ifdef TEST_IRQ_REFILL
     assert(third);
@@ -296,8 +376,9 @@ int main(int argc,char** argv) {
 #else
     const unsigned last_mode=third?10:9;
 #endif
+#endif
     unsigned cases=0;
-    for(unsigned mode=8;mode<=last_mode;++mode) for(unsigned rotation=0;rotation<3;++rotation)
+    for(unsigned mode=first_mode;mode<=last_mode;++mode) for(unsigned rotation=0;rotation<3;++rotation)
         for(unsigned height:{7u,8u,9u,10u,16u,31u,32u}) {
             for(unsigned dispatch:{0u,1u,959u,960u,961u,1919u,1920u,1921u,2879u,2880u,2881u,8000u})
                 for(bool wrap:{false,true}) {picocalc::check(mode,rotation,height,dispatch,wrap); ++cases;}
@@ -311,9 +392,9 @@ int main(int argc,char** argv) {
                 }
             }
         }
-    for(unsigned mode=8;mode<=last_mode;++mode) for(bool changed:{false,true}) for(bool delayed:{false,true})
+    for(unsigned mode=first_mode;mode<=last_mode;++mode) for(bool changed:{false,true}) for(bool delayed:{false,true})
         picocalc::queued(mode,changed,delayed);
     std::printf("PASS: %u ten-strip FIFO sequences, RGB565 output, CRC publication and CS/palette boundaries\n",
-                4*(last_mode-7));
-    std::printf("PASS: %u DMA handoffs, RGB565 pixel order, split timing, late-dispatch recovery and clock wrap\n",cases);
+                4*(last_mode-first_mode+1));
+    std::printf("PASS: %u DMA handoffs, RGB565 pixel order, late-dispatch recovery and clock wrap\n",cases);
 }

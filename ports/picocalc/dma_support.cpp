@@ -19,6 +19,10 @@ u32 software_crc32(const u8* bytes,unsigned count,Progress progress) {
 #include "pico/mutex.h"
 #include "pico/stdlib.h"
 #include <atomic>
+#include "lcd_wide_dma.hpp"
+namespace picocalc::lcd {
+WideRefill wide_refill __scratch_y("wide_dma_state"){};
+}
 namespace picocalc::dma_support {
 namespace {
 auto_init_mutex(crc_mutex);
@@ -26,7 +30,15 @@ std::atomic<u32> masks[2]{},waits[2]{},sleep_us[2]{},timeouts{0},crc_calls{0},fa
 bool installed[2]{};
 int crc_channel[2]{-1,-1};
 void irq0() { const u32 bits=dma_hw->ints0 & masks[0].load();dma_hw->ints0=bits;__sev(); }
-void irq1() { const u32 bits=dma_hw->ints1 & masks[1].load();dma_hw->ints1=bits;__sev(); }
+__scratch_y("wide_dma_irq")
+void irq1() {
+    const u32 bits=dma_hw->ints1 & masks[1].load();
+    dma_hw->ints1=bits;
+    auto& refill=lcd::wide_refill;
+    const u32 pending=bits & refill.mask.load(std::memory_order_acquire);
+    if(pending) refill.interrupt(pending,dma_hw->ch[refill.control].read_addr);
+    __sev();
+}
 }
 void enable_irq(unsigned channel) {
     const unsigned core=get_core_num(),irq=core?DMA_IRQ_1:DMA_IRQ_0;

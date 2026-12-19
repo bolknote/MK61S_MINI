@@ -26,6 +26,18 @@ public:
         valid_ = true;
     }
 
+#if defined(__GNUC__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    // Both the scanline worker and the DMA IRQ expand into word-aligned SRAM.
+    __attribute__((always_inline)) inline void expand_aligned(
+            const uint8_t* packed, uint16_t* out, unsigned pairs) const {
+        auto* aligned = static_cast<uint16_t*>(__builtin_assume_aligned(out, 4));
+        for (unsigned i = 0; i < pairs; ++i) {
+            const uint32_t pair = words_[packed[i]];
+            __builtin_memcpy(aligned + 2 * i, &pair, sizeof(pair));
+        }
+    }
+#endif
+
 #if defined(PICO_ON_DEVICE) && defined(__GNUC__)
     // Keep the scalar fallback inlined in the worker's original call sites.
     __attribute__((noinline))
@@ -56,11 +68,7 @@ private:
         const unsigned pairs = count / 2;
 #if defined(__GNUC__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
         if ((reinterpret_cast<uintptr_t>(out) & 3u) == 0) {
-            auto* aligned = static_cast<uint16_t*>(__builtin_assume_aligned(out, 4));
-            for (unsigned i = 0; i < pairs; ++i) {
-                const uint32_t pair = words_[p[i]];
-                __builtin_memcpy(aligned + 2 * i, &pair, sizeof(pair));
-            }
+            expand_aligned(p, out, pairs);
         } else
 #endif
         {
