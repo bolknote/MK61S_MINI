@@ -22,6 +22,7 @@ static uint8_t storage[2*SPECTRUM_BEAM_FRAME_BYTES];
 static _Alignas(4) uint8_t workspace[WORK_BYTES+1];
 static uint8_t* work;
 static unsigned reads,writes,traffic_bytes,submits,commits,now,until,overlap;
+static unsigned pending_row,pending_strip;
 static bool busy,failed,bad_read,bad_write,timed,opened;
 static uint8_t fixed[32768],pages[16384],rom[16384],ram[49152];
 static unsigned armed_at,armed;
@@ -71,6 +72,7 @@ static uint32_t call(uint32_t op,uint32_t a,uint32_t b,uint32_t n,void* arg) {
         assert(opened);
         if(timed && now<until) return 2;
         if(a==MK61_COLOR_SCROLL_END) {
+            assert(!pending_row);
             if(failed) {
                 failed=false;memset(lcd,0xdd,sizeof(lcd));memset(wide_lcd,0xdd,sizeof(wide_lcd));return 0;
             }
@@ -84,15 +86,24 @@ static uint32_t call(uint32_t op,uint32_t a,uint32_t b,uint32_t n,void* arg) {
         const mk61_service_color_frame* f=arg;
         assert((f->format&~MK61_COLOR_PRESERVE_OUTSIDE)==MK61_COLOR_INDEX4);
         const unsigned width=wide?320:256,top=wide?8:64;
-        assert(f->width==width && f->height==16 && f->pixel_bytes==width*8 && f->x==(320-width)/2);
-        assert(f->y>=top && f->y<320-top && !((f->y-top)%16));
+        assert(f->width==width && f->pixel_bytes==width*f->height/2 && f->x==(320-width)/2);
+        assert(f->y>=top && f->y<320-top && (f->y-top)%16==pending_row);
+        if(!wide) assert(f->height==16);
+        else if(pending_row==12) assert(f->height==4);
+        else if(pending_row==6 || !(f->format&MK61_COLOR_PRESERVE_OUTSIDE)) assert(f->height==6);
+        else assert(f->height==8);
+        if(pending_row) assert(f->format&MK61_COLOR_PRESERVE_OUTSIDE);
         if(!(f->format&MK61_COLOR_PRESERVE_OUTSIDE)) {
             memset(lcd,0,sizeof(lcd));memset(wide_lcd,0,sizeof(wide_lcd));
         }
         unsigned strip=(f->y-top)/16;
-        memcpy(wide?wide_lcd[strip]:lcd[strip],f->pixels,f->pixel_bytes);
+        if(!pending_row) pending_strip=strip;
+        assert(strip==pending_strip);
+        memcpy((wide?wide_lcd[strip]:lcd[strip])+pending_row*width/2,f->pixels,f->pixel_bytes);
         if(machine.video_bytes) ++overlap;
-        ++submits;until=now+(width*16*2+2)/3; // RGB565 at 24 MHz, rounded up
+        pending_row+=f->height;
+        if(pending_row==16) {pending_row=0;++submits;}
+        until=now+(width*f->height*2+2)/3; // RGB565 at 24 MHz, rounded up
         return 1;
     }
     if(op==MK61_SERVICE_DISPLAY && a==MK61_SERVICE_DISPLAY_FRAMEBUFFER) {
@@ -113,7 +124,7 @@ static uint32_t call(uint32_t op,uint32_t a,uint32_t b,uint32_t n,void* arg) {
 }
 static const mk61_app_services common={.call=call};
 static void reset(void) {
-    reads=writes=traffic_bytes=submits=commits=now=until=overlap=0;
+    reads=writes=traffic_bytes=submits=commits=now=until=overlap=pending_row=0;
     timed=opened=busy=failed=bad_read=bad_write=wide=false;
     armed=armed_at=0;
     memset(storage,0x55,sizeof(storage));
@@ -201,6 +212,8 @@ static void pipeline(void) {
     memcpy(second[0],first[0],BYTES);memcpy(second[9],first[9],BYTES);
     capture(&r,first);
     pentagon_raster_arm(&r,work);assert(!machine.video_bytes);
+    while(r.next<5) assert(raster_present(work,&r));
+    pentagon_raster_arm(&r,work);assert(!machine.video_bytes);
     while(r.next<6 || !r.ready) assert(raster_present(work,&r));
     busy=true;
     assert(raster_present(work,&r) && r.ready && r.next==6);
@@ -272,9 +285,9 @@ static void planes(void) {
         unsigned split=1+y%31;
         uint8_t row[128];
         bank_memory.paging=0;
-        assert(spectrum_beam_span(&machine,SPECTRUM_VIDEO_16C,y,0,split,row));
+        assert(spectrum_beam_span(&machine,SPECTRUM_VIDEO_16C,y,0,split,row,NULL));
         bank_memory.paging=8;
-        assert(spectrum_beam_span(&machine,SPECTRUM_VIDEO_16C,y,split,32,row));
+        assert(spectrum_beam_span(&machine,SPECTRUM_VIDEO_16C,y,split,32,row,NULL));
         for(unsigned x=0;x<32;++x) for(unsigned plane=0;plane<4;++plane) {
             unsigned bank=(x<split?4:6)+(plane&1);
             unsigned offset=(y/64)*2048+(y%8)*256+((y/8)%8)*32+x+(plane/2)*8192;
@@ -359,11 +372,11 @@ static void wide_capture_frame(raster_output* r,unsigned pattern,wide_image expe
         unsigned split=pattern==SPLIT?1+y%15:16;
         unsigned screen=pattern==SHADOW || (pattern==ALTERNATING && y%2);
         bank_memory.paging=16|(screen*8);
-        assert(spectrum_beam_span(&machine,r->mode,y,0,split,row));
+        assert(spectrum_beam_span(&machine,r->mode,y,0,split,row,NULL));
         wide_reference_span(expected,screen,y,0,split*20);
         if(split<16) {
             bank_memory.paging=24;
-            assert(spectrum_beam_span(&machine,r->mode,y,split,16,row));
+            assert(spectrum_beam_span(&machine,r->mode,y,split,16,row,NULL));
             wide_reference_span(expected,1,y,split*20,320);
         }
         if(y%16==15) assert(machine.video_store(machine.video_context,y/16,machine.video_bytes));
@@ -452,17 +465,31 @@ static void wide_pipeline(void) {
     wide_init(true);
     raster_output r={.next=RASTER_IDLE,.clear=true};
     wide_capture_frame(&r,PRIMARY,wide_reference[0]);
+    while(!r.ready) assert(raster_present(work,&r));
+    busy=true;
+    assert(raster_present(work,&r) && r.clear && !r.lcd_row);
+    busy=false;
+    assert(raster_present(work,&r) && !r.clear && r.ready && r.lcd_row==6);
+    busy=true;
+    assert(raster_present(work,&r) && r.ready && !r.next && r.lcd_row==6);
+    busy=false;
+    assert(raster_present(work,&r) && r.ready && !r.next && r.lcd_row==12);
+    assert(raster_present(work,&r) && !r.ready && r.next==1);
     while(r.next<13) assert(raster_present(work,&r));
     pentagon_raster_arm(&r,work);assert(!machine.video_bytes);
     while(r.next<14 || !r.ready) assert(raster_present(work,&r));
     busy=true;
-    assert(raster_present(work,&r) && r.ready && r.next==14);
+    assert(raster_present(work,&r) && r.ready && r.next==14 && !r.lcd_row);
+    busy=false;
+    assert(raster_present(work,&r) && r.ready && r.next==14 && r.lcd_row==8);
+    busy=true;
+    assert(raster_present(work,&r) && r.ready && r.next==14 && r.lcd_row==8);
     machine.frames=16;
     wide_capture_frame(&r,SPLIT,wide_reference[1]);
     assert(r.pending && r.ready && !memcmp(work,wide_reference[0][14],WBYTES));
     pentagon_raster_arm(&r,work);assert(!machine.video_bytes);
     busy=false;failed=true;
-    for(unsigned i=0;!commits;++i) {assert(i<64);assert(raster_present(work,&r));}
+    for(unsigned i=0;!commits;++i) {assert(i<80);assert(raster_present(work,&r));}
     assert(submits==2*WSTRIPS && !memcmp(wide_lcd,wide_reference[0],sizeof(wide_lcd)));
     draw(&r);
     assert(!memcmp(wide_lcd,wide_reference[1],sizeof(wide_lcd)));
@@ -477,6 +504,47 @@ static void wide_pipeline(void) {
     machine.cpu.port_out(&machine.cpu,0xeff7,SPECTRUM_VIDEO_WIDE);
     wide=true;wide_frame(&r,SPLIT);
     puts("Wide LCD BUSY, pending frame, failed END, FLASH, EFF7 and 16C round trip PASS");
+}
+static void drain_tail(bool use_wide) {
+    raster_output r={.next=RASTER_IDLE,.clear=true,.guard_us=3000,.submit_guard_us=1400};
+    if(use_wide) {
+        wide_init(true);
+        wide_capture_frame(&r,PRIMARY,wide_reference[0]);
+    } else {
+        reset();texture(first,3);texture(second,4);
+        capture(&r,first);
+    }
+    const unsigned start=use_wide?14:6;
+    while(r.next<start || !r.ready) assert(raster_present(work,&r));
+    // No spare time. Until capture starts the ordinary guard still applies.
+    now=1000;
+    assert(raster_step(work,&r,now-1,now) && r.ready && r.next==start);
+    pentagon_raster_arm(&r,work);
+    assert(machine.video_bytes);
+    busy=true;
+    assert(raster_step(work,&r,now-1,now) && r.ready && r.next==start);
+    busy=false;
+    for(unsigned i=start;i<r.strips;++i) {
+        if(!r.ready) assert(raster_step(work,&r,now-1,now) && r.ready && r.next==i);
+        if(use_wide) assert(raster_step(work,&r,now-1,now) && r.ready && r.next==i && r.lcd_row==8);
+        assert(raster_step(work,&r,now-1,now) && !r.ready && r.next==i+1);
+    }
+    // A failed END must not allow a full repaint on the audio budget.
+    failed=true;
+    assert(raster_step(work,&r,now-1,now) && r.repainted && !r.next);
+    const unsigned before=reads;
+    assert(raster_step(work,&r,now-1,now) && !r.ready && reads==before);
+    assert(r.guard_us==3000 && r.submit_guard_us==1400);
+    if(use_wide) wide_capture_frame(&r,SHADOW,wide_reference[1]);
+    else capture(&r,second);
+    for(unsigned i=0;!commits;++i) {assert(i<64);assert(raster_present(work,&r));}
+    if(use_wide) assert(!memcmp(wide_reference[0],wide_lcd,sizeof(wide_lcd)));
+    else assert(!memcmp(first,lcd,sizeof(lcd)));
+    draw(&r);
+    if(use_wide) assert(!memcmp(wide_reference[1],wide_lcd,sizeof(wide_lcd)));
+    else assert(!memcmp(second,lcd,sizeof(lcd)));
+    printf("%s drains the previous tail during capture, defers retries and preserves pacing guards PASS\n",
+           use_wide?"Wide":"16C");
 }
 static void wide_session(void) {
     wide_init(false);
@@ -497,7 +565,7 @@ int main(void) {
     for(unsigned slot=0;slot<2;++slot) {
         work=workspace+slot; // The framebuffer ABI does not promise word alignment.
         cassette.index_context=(void*)(uintptr_t)slot;
-        traffic();pipeline();wide_traffic();wide_pipeline();
+        traffic();pipeline();drain_tail(false);wide_traffic();wide_pipeline();drain_tail(true);
     }
     work=workspace;
     planes();session();wide_masks();wide_session();

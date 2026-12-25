@@ -631,15 +631,15 @@ bool spectrum_wide_beam_expand(uint8_t* pixels,const uint8_t* packed,unsigned by
 }
 #endif
 
-bool spectrum_beam_span(const spectrum* s,unsigned mode,unsigned y,unsigned first,unsigned last,uint8_t* pixels) {
+bool spectrum_beam_span(const spectrum* s,unsigned mode,unsigned y,unsigned first,unsigned last,
+                        uint8_t* pixels,const uint8_t* wide_colors) {
 #if SPECTRUM_HAS_PENTAGON
     if(mode==SPECTRUM_VIDEO_WIDE) {
         const wide_area* area=wide_area_at(y);
         const unsigned row=y-area->first,bank=((s->memory->paging&8)?7:5)-area->outer;
         const unsigned x=3*first,cols=3*(last-first);
         uint8_t* attrs=pixels+WIDE_COLUMNS+x;
-        if(!wide_beam_row(s,bank,area->bitmap+ula_line(row),x,cols,pixels+x) ||
-           !wide_beam_row(s,bank,area->attribute+(row/8)*32,x,cols,attrs)) return false;
+        if(!wide_beam_row(s,bank,area->bitmap+ula_line(row),x,cols,pixels+x)) return false;
         // Ignore the four source pixels dropped by wide_pixels. Changes
         // confined to them must not force a new strip onto the LCD.
         for(unsigned i=x;i<x+cols;i+=3) {
@@ -647,14 +647,18 @@ bool spectrum_beam_span(const spectrum* s,unsigned mode,unsigned y,unsigned firs
         }
         // Resolve FLASH and 7FFD here. Neither is necessarily the same when
         // this strip reaches the LCD, or even for the next span of this row.
-        wide_attributes(attrs,cols,(s->frames&16)!=0);
+        if(wide_colors) memcpy(attrs,wide_colors+x,cols);
+        else {
+            if(!wide_beam_row(s,bank,area->attribute+(row/8)*32,x,cols,attrs)) return false;
+            wide_attributes(attrs,cols,(s->frames&16)!=0);
+        }
         return true;
     }
     const unsigned local=y%COLOR_LINES;
     const spectrum_video_damage damage={first,last,local,local+1};
     return spectrum_pentagon_patch(s,SPECTRUM_VIDEO_16C,y/COLOR_LINES,&damage,pixels+first*4,0);
 #else
-    (void)mode;timex_beam(s,y,first,last,pixels);
+    (void)mode;(void)wide_colors;timex_beam(s,y,first,last,pixels);
     return true;
 #endif
 }

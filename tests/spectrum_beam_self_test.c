@@ -75,6 +75,26 @@ static void pentagon_screen(unsigned mode,unsigned start) {
     assert(!memory.fault && !machine.beam_geometry_changed && machine.frames==1);
     check_line(0,16,spectrum_color(0));
     check_line(width-16,width,spectrum_color(15));
+    // The part sampled before the OUT must never seed the next line.
+    if(mode==SPECTRUM_VIDEO_WIDE) {
+        check_line(width,16*width,spectrum_color(15));
+        // Change the first attribute in the left wing of the shadow
+        // screen between lines 3 and 4, inside an eight-line cell.
+        strips=0;
+        spectrum_beam_begin(&machine,mode,strip,&mode,save_strip);
+        const uint32_t origin=machine.frame_origin+start;
+        machine.cpu.port_out(&machine.cpu,0x7ffd,14);
+        machine.cpu.before_store(&machine,0xd018,origin+4*224-1);
+        uint8_t* ink=spectrum_memory_byte(&memory,0xd018,true);
+        assert(ink && *ink==0xff);
+        *ink=2;
+        machine.cpu.before_store(&machine,0xd018,origin+16*224-1);
+        assert(strips==1);
+        for(unsigned row=0;row<16;++row) {
+            const unsigned color=row>=4 && row<8?2:15;
+            check_line(row*width,row*width+6,spectrum_color(color));
+        }
+    }
 
     strips=0;
     spectrum_beam_begin(&machine,mode,strip,&mode,save_strip);

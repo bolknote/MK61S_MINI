@@ -224,6 +224,14 @@ static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispa
     mock.drain_before_trigger=race;
     if(mode>=9) panel.start_queued_chain();
     assert(mock.starts==(mode>=9));
+#ifdef TEST_STOCK
+    // Raster Wide relies on a single control interrupt to complete the
+    // descriptor list for eight rows, even before FIFO dispatch resumes.
+    if(height==8 && !skip_irq) {
+        assert(lcd::wide_refill.published==3 && !lcd::wide_refill.mask.load());
+        assert(registers.ch[tx].transfer_count==3*Screen::WIDTH && mock.wire.empty());
+    }
+#endif
     mock.progress(dispatch);
     const unsigned rows=mode==11?(skip_irq==2?6:height):mode==10?9:mode==9?6:0;
     const unsigned prefix=std::min(rows,height)*Screen::WIDTH;

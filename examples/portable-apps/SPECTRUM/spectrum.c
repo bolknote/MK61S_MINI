@@ -399,22 +399,32 @@ static void beam_until(spectrum* s,uint32_t cycles) {
         end=line*columns+(column<columns?column:columns);
     }
     if(end<=s->video_cell) return;
+    const unsigned loads=SPECTRUM_HAS_PENTAGON?s->memory->loads:0;
+    const uint8_t* wide_colors=NULL;
     for(unsigned cell=s->video_cell;cell<end;) {
         const unsigned row=cell/columns,first=cell%columns;
         const unsigned last=end-cell<columns-first?first+end-cell:columns;
         uint8_t* pixels=s->video_bytes+stride*(row%SPECTRUM_BEAM_ROWS);
         s->beam_io=true;
-        const unsigned loads=SPECTRUM_HAS_PENTAGON?s->memory->loads:0;
-        const bool ok=spectrum_beam_span(s,mode,row,first,last,pixels) &&
+        const bool ok=spectrum_beam_span(s,mode,row,first,last,pixels,wide_colors) &&
            (last!=columns || (row+1)%SPECTRUM_BEAM_ROWS ||
             s->video_store(s->video_context,row/SPECTRUM_BEAM_ROWS,s->video_bytes));
         s->beam_io=false;
-        if(SPECTRUM_HAS_PENTAGON && s->memory->loads!=loads) spectrum_refresh_map(s);
         if(!ok) {
-            s->video_bytes=NULL;return;
+            s->video_bytes=NULL;break;
         }
+#if SPECTRUM_HAS_PENTAGON
+        // No guest instructions run inside this loop. Reuse only complete
+        // rows in this batch and attribute cell. A write or 7FFD OUT starts
+        // another batch, even when it splits the same scanline.
+        if(wide && !first && (row&7)!=7) wide_colors=pixels+SPECTRUM_WIDE_BEAM_CELLS;
+        else wide_colors=NULL;
+#endif
         cell+=last-first;
     }
+    // Cache evictions can affect the next CPU access, not the beam's own
+    // bank lookups. Refresh the CPU view once, also on an aborted capture.
+    if(SPECTRUM_HAS_PENTAGON && s->memory->loads!=loads) spectrum_refresh_map(s);
     s->video_cell=end;
 }
 #endif

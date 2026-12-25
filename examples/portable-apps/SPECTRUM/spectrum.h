@@ -190,7 +190,8 @@ uint32_t spectrum_run(spectrum*,uint32_t tstates);
 void spectrum_raster_begin(spectrum*,uint8_t*,void*,bool (*)(void*,unsigned,const uint8_t*));
 #if SPECTRUM_HAS_BEAM_VIDEO
 void spectrum_beam_begin(spectrum*,unsigned,uint8_t*,void*,bool (*)(void*,unsigned,const uint8_t*));
-bool spectrum_beam_span(const spectrum*,unsigned mode,unsigned row,unsigned first,unsigned last,uint8_t* pixels);
+bool spectrum_beam_span(const spectrum*,unsigned mode,unsigned row,unsigned first,unsigned last,
+                        uint8_t* pixels,const uint8_t* wide_colors);
 #if SPECTRUM_HAS_PENTAGON
 unsigned spectrum_wide_beam_pack(uint8_t* dst,const uint8_t* src);
 bool spectrum_wide_beam_expand(uint8_t* pixels,const uint8_t* packed,unsigned bytes);
