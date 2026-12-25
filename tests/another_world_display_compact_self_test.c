@@ -32,6 +32,44 @@ static bool rd(void *ctx, uint32_t offset, void *data, uint32_t size) {
 static bool wr(void *ctx, uint32_t offset, const void *data, uint32_t size) {
     memcpy((uint8_t *)ctx + offset, data, size); return true;
 }
+static void scenery(void) {
+    enum { BAND = AW_VIDEO_STRIDE * AW_VIDEO_BAND_ROWS };
+    uint8_t input[AW_VIDEO_PAGE_BYTES], result[AW_VIDEO_PAGE_BYTES], stream[4096];
+    unsigned bytes = 0;
+    for (unsigned band = 0; band < AW_VIDEO_BANDS; ++band) {
+        uint8_t *start = input + band * BAND;
+        /* A literal region, solid runs and copies from the preceding row. */
+        for (unsigned j = 0; j < BAND; ++j) {
+            unsigned x = j % AW_VIDEO_STRIDE;
+            start[j] = (uint8_t)(x < 37 ? band + x : band);
+        }
+        unsigned size = aw_pack_scenery_band(start, stream + bytes, sizeof(stream) - bytes);
+        assert(size > 2);
+        uint8_t check[BAND + 2];
+        assert(size <= sizeof(check));
+        check[size - 1] = 0xD5;
+        assert(!aw_pack_scenery_band(start, check, size - 1) && check[size - 1] == 0xD5);
+        assert(aw_pack_scenery_band(start, check, size) == size && !memcmp(check, stream + bytes, size));
+        bytes += size;
+    }
+    for (unsigned first = 0; first <= AW_VIDEO_BANDS; ++first) {
+        unsigned ready = AW_VIDEO_BANDS - first;
+        if (ready > 10) ready = 10;
+        memset(result, 0xAB, sizeof(result));
+        assert(aw_unpack_scenery(stream, bytes, result, first, ready));
+        for (unsigned i = 0; i < sizeof(result); ++i)
+            assert(result[i] == (i / BAND >= first && i / BAND < first + ready ? 0xAB : input[i]));
+    }
+    assert(!aw_pack_scenery_band(input, stream, 2));
+    assert(!aw_unpack_scenery(stream, bytes, result, AW_VIDEO_BANDS, 1));
+    assert(!aw_unpack_scenery(stream, bytes, result, UINT32_MAX, 0));
+    assert(!aw_unpack_scenery(stream, bytes - 1, result, 0, 0));
+    assert(!aw_unpack_scenery(stream, bytes + 1, result, 0, 0));
+    stream[2] = 0; /* The first row cannot copy from above. */
+    assert(!aw_unpack_scenery(stream, bytes, result, 0, 0));
+    stream[0] = stream[1] = 255;
+    assert(!aw_unpack_scenery(stream, bytes, result, 0, 10));
+}
 static void run(unsigned capacity, bool shared_scratch) {
     uint8_t *frame = calloc(1, AW_VIDEO_PAGE_BYTES), *previous = malloc(capacity);
     const unsigned scratch_bytes = shared_scratch ? capacity : 4096;
@@ -86,7 +124,8 @@ static void scrolled(unsigned capacity) {
     uint8_t *frame = storage + 1; /* Packed row scans must also accept unaligned frames. */
     aw_assets a = {0}; a.capacity = AW_VIDEO_PAGE_BYTES; a.ctx = store; a.store_read = rd; a.store_write = wr;
     aw_display_compact d;
-    assert(aw_display_compact_init(&d, &a, 0, previous, capacity, previous, capacity));
+    unsigned scratch = capacity > 12800 ? 12800 : capacity;
+    assert(aw_display_compact_init(&d, &a, 0, previous, capacity, previous, scratch));
     uint16_t palette[16];
     for (unsigned n = 0; n < 16; ++n) palette[n] = (uint16_t)(n * 0x1111);
     uint32_t random = 17;
@@ -109,7 +148,7 @@ static void scrolled(unsigned capacity) {
         equal(p, frame, palette);
         if (only_scroll) assert(p->calls == calls);
     }
-    assert(d.external);
+    assert(d.external == (capacity != AW_VIDEO_PAGE_BYTES));
     assert(!aw_display_compact_present_scrolled(&d, frame, palette, AW_VIDEO_HEIGHT, send_rect, p));
     free(rotated); free(p); free(old_frame); free(store); free(previous); free(storage);
 }
@@ -152,8 +191,9 @@ static void palette_on_fills(void) {
 }
 
 int main(void) {
+    scenery();
     palette_on_fills();
     run(12800, false); run(400, false); run(12800, true); run(3200, true);
-    scrolled(12800); scrolled(3200);
+    scrolled(12800); scrolled(3200); scrolled(AW_VIDEO_PAGE_BYTES);
     puts("Another World compact display tests passed"); return 0;
 }

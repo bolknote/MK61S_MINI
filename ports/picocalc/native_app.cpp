@@ -783,6 +783,10 @@ u32 NativeHost::call(u32 op, u32 a, u32 b, u32 c, void *payload) {
   case MK61_SERVICE_DISPLAY:
     return host.display.call(a,b,c,payload);
   case MK61_SERVICE_COLOR_DISPLAY: {
+    if(a>=MK61_COLOR_SCRATCH_BEGIN && a<=MK61_COLOR_SCRATCH_RELEASE) {
+      if(!s.color_display_ || b || c!=sizeof(mk61_service_color_scratch) || !payload) return 0;
+      return host.present_color(a,payload);
+    }
     if(a==MK61_COLOR_PAGES_BEGIN_V2) {
       if(!s.color_display_ || b || c!=sizeof(mk61_service_color_pages) || !payload) return 0;
       return host.present_color(a,payload);

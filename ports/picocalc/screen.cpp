@@ -166,6 +166,41 @@ RegisterStyle register_style(const Settings& selected) {
 } // namespace
 // Keep zero-filled rasters in BSS.
 Screen::Screen() {}
+u32 Screen::color_scratch(u32 operation,const mk61_service_color_scratch& r) {
+    if(operation==MK61_COLOR_SCRATCH_BEGIN) {
+        if(scratch_size_ || !r.size || r.size>BYTES || r.token || r.offset || r.data ||
+           scratch_generation_==UINT32_MAX) return 0;
+        // Only the overwritten prefix needs saving. A deferred USB capture
+        // can still return the exact previously published shell raster.
+        if(!saved_raster_.acquire(shared_memory::Owner::DISPLAY_GRAPHICS,r.size,
+                                  shared_memory::BufferAccess::EXTERNAL_ONLY)) return 0;
+        if(!saved_raster_.write(0,pixels_,r.size)) { saved_raster_.reset();return 0; }
+        scratch_size_=(u16)r.size;scratch_written_=0;
+        return ++scratch_generation_;
+    }
+    if(!scratch_size_ || r.token!=scratch_generation_) return 0;
+    if(operation==MK61_COLOR_SCRATCH_RELEASE) {
+        if(r.offset || r.size || r.data) return 0;
+        restore_scratch();return 1;
+    }
+    if(!r.data || !r.size || r.offset>scratch_written_ || r.size>scratch_size_-r.offset) return 0;
+    const u32 end=r.offset+r.size;
+    if(operation==MK61_COLOR_SCRATCH_WRITE) {
+        std::memcpy(pixels_+r.offset,r.data,r.size);
+        if(end>scratch_written_) scratch_written_=(u16)end;
+    } else if(operation==MK61_COLOR_SCRATCH_READ && end<=scratch_written_) {
+        std::memcpy(r.data,pixels_+r.offset,r.size);
+    } else return 0;
+    return 1;
+}
+void Screen::restore_scratch() {
+    if(!scratch_size_) return;
+    if(!saved_raster_.read(0,pixels_,scratch_size_)) {
+        std::memset(pixels_,0,scratch_size_);
+        invalidate();
+    }
+    saved_raster_.reset();scratch_size_=scratch_written_=0;
+}
 void Screen::logical_frame(const Ui& ui,const Services& services,u8 out[1536]) const {
     if(services.browser_display()) {
         draw_browser(out,1536,explorer_view::Packing::PAGE_LSB,192,64,services);return;
@@ -822,6 +857,7 @@ Screen::RenderKey Screen::key(const Snapshot& m,bool keyboard,const Ui& ui,const
     return out;
 }
 bool Screen::render(const Snapshot& model,bool keyboard,const Ui* ui,const Services* services,BatteryStatus battery) {
+    restore_scratch();
     if(services && services->display_deferred()) { ++skipped_;return false; }
     static const Ui defaults;if(!ui) ui=&defaults;
     const auto next=key(model,keyboard,*ui,services,battery);

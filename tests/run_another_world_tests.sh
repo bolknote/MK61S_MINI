@@ -171,6 +171,12 @@ PY
       -include "$build_dir/app-text.h" \
       -c "$root/examples/portable-apps/ANOTHER/$unit.c" -o "$build_dir/real-$unit.o"
   done
+  if [ -s "$build_dir/app-text.h" ]; then
+    ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -I"$root/sdk/portable/include" -I"$root/code" \
+      -include "$build_dir/app-text.h" "$root/tests/another_world_scenery_self_test.c" \
+      "$build_dir"/real-*.o "$build_dir/storm.o" "$build_dir/zx0.o" -o "$build_dir/scenery"
+    "$build_dir/scenery" "$ANOTHER_WORLD_DATA"
+  fi
   ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -DAW_TEST_REAL_SESSION=1 \
     -I"$root/sdk/portable/include" -I"$root/code" \
     -c "$root/tests/another_world_app_host_test.c" -o "$build_dir/real-app.o"
@@ -210,6 +216,11 @@ PY
   fi
   "$build_dir/fragmentation" "$ANOTHER_WORLD_DATA" "$build_dir/fragmentation-tight.state" "$image_growth" tight
   "$build_dir/fragmentation" "$ANOTHER_WORLD_DATA" "$build_dir/fragmentation-tight.state" "$image_growth" tight
+  # 108544-byte foreground heap, including both 32 KB pages and PCM.
+  # Without an ARM build use the largest image fitting this layout.
+  if [ -z "${ANOTHER_WORLD_APP_META:-}" ]; then image_growth=$((40608 - 41124)); fi
+  "$build_dir/fragmentation" "$ANOTHER_WORLD_DATA" "$build_dir/fragmentation-min.state" "$image_growth" minimum
+  "$build_dir/fragmentation" "$ANOTHER_WORLD_DATA" "$build_dir/fragmentation-min.state" "$image_growth" minimum
   ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror \
     "$root/examples/portable-apps/ANOTHER/assets.c" "$root/examples/portable-apps/ANOTHER/video.c" \
     "$root/examples/portable-apps/ANOTHER/vm.c" "$root/examples/portable-apps/ANOTHER/text.c" \

@@ -33,7 +33,13 @@ typedef struct {
     /* Zero while preparing strips, UINT32_MAX for unsupported scenery,
      * otherwise the PSRAM address of the completed indexed background. */
     uint32_t backdrop;
-    uint8_t backdrop_rows;
+    uint8_t backdrop_rows, backdrop_scene;
+    /* Optional SRAM representation of the completed PSRAM backdrop. */
+    uint8_t *packed;
+    uint16_t packed_bytes;
+    uint8_t packed_bands;
+    bool (*unpack)(uint8_t *pixels);
+    bool (*restore_workspace)(void);
     bool fault;
 } aw_vm;
 
@@ -41,6 +47,7 @@ bool aw_vm_init(aw_vm *vm, aw_assets *assets, aw_video *video, aw_vm_host host, 
 bool aw_vm_set_part(aw_vm *vm, uint16_t part);
 /* Use one inactive LCD backing page as a cache for the pool exit scenery. */
 #define AW_BACKDROP_ROWS 20u
+#define AW_POOL_PART (AW_VM_FIRST_PART + 2)
 void aw_vm_prepare_backdrop(aw_vm *vm, uint32_t store, uint8_t *scratch);
 bool aw_vm_frame(aw_vm *vm, aw_input *input);
 

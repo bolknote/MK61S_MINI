@@ -375,7 +375,8 @@ void power_indicator() {
     Screen screen;BatteryStatus battery;battery.decode(0x0B,73);
     require(battery.decode_power(BIOS_POWER_REG,0xB1),"battery power fixture");
     screen.render(calc.snapshot(),true,&ui,nullptr,battery);
-    const Screen baseline=screen;
+    Screen baseline;
+    baseline.render(calc.snapshot(),true,&ui,nullptr,battery);
     const unsigned states[]={0xB7,0xBB,0xB3,0xB1,0xA0};
     const char* names[]={"-power-charging","-power-complete","-power-external","-power-battery","-power-unknown"};
     for(unsigned i=0;i<5;++i) {
@@ -537,7 +538,12 @@ void picocalc_utility_test() {
         Ui ui;ui.init(settings);Services service;service.set_ui(ui);Screen screen;
         Settings native;native.ui_font_family=1;native.ui_font_key=0;
         service.open(Action::USB_DISK,ru,calc);require(service.usb_disk(),"USB fixture exports RAM disk");
-        screen.animation_tick(1000,0,0);
+        Screen reference;
+        const auto tick=[&](u32 time,u32 reads,u32 writes=0) {
+            screen.animation_tick(time,reads,writes);
+            reference.animation_tick(time,reads,writes);
+        };
+        tick(1000,0);
         require(screen.render({},true,&ui,&service),"USB native page first frame");
         require(ru?banner_matches(screen,utility_art::title_usb_ru):banner_matches(screen,utility_art::title_usb_en),"native USB banner");
         const Text caption(native,ru?M8("Карта подключена к ПК"):"Card connected to computer",16,1,true);
@@ -546,7 +552,7 @@ void picocalc_utility_test() {
         require(force_hint.width<=296 && force_hint.matches(screen,(320-force_hint.width)/2,295),"force eject is labelled on USB disk screen");
         require(!screen.render({},true,&ui,&service),"idle USB page retains raster");
         const std::vector<u8> before(screen.data(),screen.data()+Screen::BYTES);
-        screen.animation_tick(1200,1,0);require(screen.render({},true,&ui,&service),"real USB read animates");
+        tick(1200,1);require(screen.render({},true,&ui,&service),"real USB read animates");
         unsigned changed=0;
         for(unsigned y=0;y<320;++y)for(unsigned x=0;x<320;++x) {
             const bool old=before[y*40+x/8]&(128U>>(x&7));
@@ -555,13 +561,13 @@ void picocalc_utility_test() {
         require(changed && changed<300,"USB dirty areas stay bounded");
         require(screen.partial_renders()==1,"USB phase reuses static raster and captions");
         const auto exact=[&]() {
-            Screen reference=screen;reference.invalidate();reference.render({},true,&ui,&service);
+            reference.invalidate();reference.render({},true,&ui,&service);
             require(!std::memcmp(reference.data(),screen.data(),Screen::BYTES),"incremental utility raster differs from forced full render");
         };
         exact();
         const auto partial=screen.partial_renders();
         for(unsigned phase=1;phase<=80;++phase) {
-            screen.animation_tick(1200+phase*32,1+phase,0);
+            tick(1200+phase*32,1+phase);
             require(screen.render({},true,&ui,&service),"one-pixel packet animation phase");exact();
         }
         require(screen.partial_renders()==partial+80,"all moving packet/blink phases use incremental RAM rendering");
@@ -614,9 +620,10 @@ void picocalc_utility_test() {
         require(ui.input(0x1b,calc) && !ui.bootloader_confirmation() && ui.take_action()==Action::NONE,"UF2 Esc cancels without arming ROM");
         require(ui.input('\r',calc) && ui.input('\r',calc) && ui.take_action()==Action::BOOTLOADER,"UF2 Enter requests ROM");
         screen.begin_bootloader(4000);
+        reference.begin_bootloader(4000);
         const auto boot_partial=screen.partial_renders();
         for(unsigned step=0;step<28;++step) {
-            screen.animation_tick(4000+step*35,5,5);
+            tick(4000+step*35,5,5);
             require(screen.render({},true,&ui,&service),"cartridge insertion frame");
             exact();
             if(ru) {char suffix[32];std::snprintf(suffix,sizeof(suffix),"-uf2-step%u",step);preview(screen,suffix);}

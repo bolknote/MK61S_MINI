@@ -13,10 +13,12 @@
 #define EXTERNAL_BYTES (2u * 1024u * 1024u)
 static const char storm_cache[] = "AWSTORM.BIN";
 static const mk61_app_services *services;
-static mk61_service_buffer external, screen, previous_frame, background_cache, background_tail;
+static mk61_service_buffer external;
+/* Keep only the address and release handle between buffer service calls. */
+typedef struct { uint8_t *data; uint32_t handle; } direct_buffer;
+static direct_buffer screen, previous_frame, background_cache, background_tail;
 static aw_assets *assets;
 static aw_video *video;
-static aw_display display;
 static aw_display_compact *compact_display;
 static aw_display_pages *pages_display;
 static aw_display_storm *storm;
@@ -38,7 +40,7 @@ enum { EXIT_BLACK = 2450, EXIT_COLOR, EXIT_SMALL, EXIT_WINDOWS, EXIT_STRIP = 20,
        EXIT_ROWS = EXIT_STRIP * 4, EXIT_BYTES = 44 * 53 / 2 };
 enum exit_job { EXIT_IDLE, EXIT_SHOW_BLACK, EXIT_SEND_WINDOW };
 static struct {
-    uint32_t deadline, strip_hash, ids[AW_VIDEO_BANDS];
+    uint32_t deadline, strip_hash;
     uint16_t palette[16], frame;
     uint8_t white_page, first_row, staged_rows, bound_page;
     uint8_t clip_after;
@@ -80,10 +82,17 @@ static bool flush_exit_job(bool block) {
     return true;
 }
 
-static bool acquire_direct(mk61_service_buffer *buffer, unsigned bytes) {
-    if (mk61_app_buffer_acquire(services, bytes, MK61_BUFFER_DIRECT, buffer) && buffer->data) return true;
+static void release_direct(direct_buffer *buffer) {
     if (buffer->handle) mk61_app_buffer_release(services, buffer->handle);
-    *buffer = mk61_app_buffer_request();
+    *buffer = (direct_buffer){0};
+}
+static bool acquire_direct(direct_buffer *buffer, unsigned bytes) {
+    mk61_service_buffer r;
+    if (mk61_app_buffer_acquire(services, bytes, MK61_BUFFER_DIRECT, &r) && r.data) {
+        *buffer = (direct_buffer){r.data, r.handle};
+        return true;
+    }
+    if (r.handle) mk61_app_buffer_release(services, r.handle);
     return false;
 }
 static bool acquire_frames(bool *paired) {
@@ -97,9 +106,8 @@ static bool acquire_frames(bool *paired) {
 static void drop_background(void) {
     video->background = video->background_tail = NULL;
     video->background_valid = video->background_attempted = false;
-    if (background_tail.handle) mk61_app_buffer_release(services, background_tail.handle);
-    if (background_cache.handle) mk61_app_buffer_release(services, background_cache.handle);
-    background_tail = background_cache = mk61_app_buffer_request();
+    release_direct(&background_tail);
+    release_direct(&background_cache);
 }
 static bool file_read(const char *path, uint32_t offset, void *out, uint32_t size) {
     mk61_service_file_bytes r = {path, out, offset, size};
@@ -214,18 +222,103 @@ static bool storm_read(void *ctx, uint32_t offset, void *out, uint32_t size) {
     pump(NULL);
     return ok && !input.quit && !pump_failed;
 }
+enum {
+    BITMAP_BYTES = 12800, PACKED_BYTES = 4096,
+    BAND_BYTES = AW_VIDEO_BAND_ROWS * AW_VIDEO_STRIDE, STAGED_BANDS = BITMAP_BYTES / BAND_BYTES
+};
+_Static_assert(15 + STAGED_BANDS <= AW_VIDEO_BANDS, "staged scenery must fit the last page");
+static uint32_t scenery_token;
+static unsigned staged_bands;
+static unsigned scratch_call(unsigned op, unsigned offset, unsigned bytes, uint8_t *data) {
+    mk61_service_color_scratch request = {scenery_token, offset, bytes, data};
+    return services->call(MK61_SERVICE_COLOR_DISPLAY, op, 0, sizeof(request), &request);
+}
+static void release_scenery(void) {
+    if (scenery_token) (void)scratch_call(MK61_COLOR_SCRATCH_RELEASE, 0, 0, NULL);
+    scenery_token = staged_bands = 0;
+}
+
+/* During pool gameplay the two LCD page descriptors, storm decoder and
+ * text tables are dormant. Save their shared tail in the unused page-3
+ * compression slot. Restore it before *any* text or part change, including
+ * an interrupted intro. The live band identities are outside this region. */
+static uint32_t workspace_store(void) {
+    return compact_display->external_base + AW_VIDEO_PAGE_BYTES;
+}
+static bool restore_workspace(void) {
+    aw_display_compact *d = compact_display;
+    release_scenery();
+    vm->packed = NULL;
+    d->valid = false;
+    d->capacity = d->scratch_bytes = (uint8_t *)pages_display - d->previous;
+    if (!aw_assets_read_direct(assets, workspace_store(), pages_display, BITMAP_BYTES - d->capacity)) return false;
+    vm->restore_workspace = NULL;
+    return true;
+}
+static bool borrow_workspace(void) {
+    aw_display_compact *d = compact_display;
+    if (!pages_available || video->page3_packed_capacity || d->previous + d->capacity != (uint8_t *)pages_display ||
+        d->capacity < BITMAP_BYTES - AW_VIDEO_PAGE3_PACKED_BYTES) return true;
+    if (!aw_assets_write_direct(assets, workspace_store(), pages_display, BITMAP_BYTES - d->capacity)) return false;
+    vm->restore_workspace = restore_workspace;
+    d->capacity = d->scratch_bytes = BITMAP_BYTES;
+    return true;
+}
+
+/* Ten dense bands can be copied directly from the shell's revocable
+ * scratch. Keep the whole packed stream even when the loan succeeds. */
+static unsigned first_band(void) { return vm->backdrop_scene == 1 ? 12 : 15; }
+static bool unpack_scenery(uint8_t *pixels) {
+    const unsigned first = first_band();
+    const unsigned ready = staged_bands && scratch_call(MK61_COLOR_SCRATCH_READ, 0,
+        staged_bands * BAND_BYTES, pixels + first * BAND_BYTES) ? staged_bands : 0;
+    return aw_unpack_scenery(vm->packed, vm->packed_bytes, pixels, first, ready);
+}
+static void pack_scenery(void) {
+    aw_display_compact *d = compact_display;
+    if (!vm->packed) {
+        if (!d->external && d->offsets[AW_VIDEO_HEIGHT] > BITMAP_BYTES - PACKED_BYTES) return;
+        vm->packed = d->previous + BITMAP_BYTES - PACKED_BYTES;
+        vm->unpack = unpack_scenery;
+        vm->packed_bands = vm->packed_bytes = 0;
+        staged_bands = 0;
+    }
+    uint8_t raw[BAND_BYTES];
+    for (unsigned i = 0; i < 2 && vm->packed_bands < AW_VIDEO_BANDS; ++i) {
+        const unsigned band = vm->packed_bands;
+        if (!aw_assets_read_direct(assets, vm->backdrop + band * BAND_BYTES, raw, sizeof(raw))) {
+            pump_failed = true;
+            return;
+        }
+        const unsigned n = aw_pack_scenery_band(raw, vm->packed + vm->packed_bytes, PACKED_BYTES - vm->packed_bytes);
+        if (!n) { vm->packed_bands = UINT8_MAX; return; }
+        if (band == first_band() && !scenery_token)
+            scenery_token = scratch_call(MK61_COLOR_SCRATCH_BEGIN, 0, STAGED_BANDS * BAND_BYTES, NULL);
+        if (scenery_token && staged_bands < STAGED_BANDS && band == first_band() + staged_bands) {
+            if (scratch_call(MK61_COLOR_SCRATCH_WRITE, staged_bands * BAND_BYTES, BAND_BYTES, raw)) ++staged_bands;
+            else release_scenery();
+        }
+        vm->packed_bytes += n;
+        ++vm->packed_bands;
+    }
+}
 static bool wait_for_frame_lead(void *ctx, unsigned lead_ms) {
     (void)ctx;
     const uint32_t deadline = last_frame - lead_ms;
     /* During gameplay the second LCD page is idle. Rasterize one strip of
      * its next backdrop into the unused tail of the previous-frame buffer. */
-    const unsigned strip_bytes = AW_BACKDROP_ROWS * AW_VIDEO_STRIDE;
-    if (scroll_ready && pages_available && !vm->backdrop && vm->part == AW_VM_FIRST_PART + 2 &&
-        compact_display->valid && strip_bytes <= compact_display->capacity &&
-        (compact_display->external || compact_display->offsets[AW_VIDEO_HEIGHT] <= compact_display->capacity - strip_bytes) &&
-        (int32_t)(deadline - mk61_api->millis_ms()) >= 18)
-        aw_vm_prepare_backdrop(vm, pages_display->second.external_base,
-                               compact_display->previous + compact_display->capacity - strip_bytes);
+    aw_display_compact *d = compact_display;
+    if (scroll_ready && pages_available && vm->part == AW_POOL_PART && d->valid &&
+        (int32_t)(deadline - mk61_api->millis_ms()) >= 18) {
+        const unsigned strip_bytes = AW_BACKDROP_ROWS * AW_VIDEO_STRIDE;
+        if (!vm->backdrop && d->capacity >= strip_bytes &&
+            (d->external || d->offsets[AW_VIDEO_HEIGHT] <= d->capacity - strip_bytes))
+            aw_vm_prepare_backdrop(vm, workspace_store() + AW_VIDEO_PAGE3_PACKED_BYTES,
+                                   d->previous + d->capacity - strip_bytes);
+        else if (vm->restore_workspace && vm->backdrop_scene && vm->backdrop_rows == AW_VIDEO_HEIGHT)
+            pack_scenery();
+        else if (vm->backdrop == UINT32_MAX) release_scenery();
+    }
     while ((int32_t)(mk61_api->millis_ms() - deadline) < 0 && !input.quit && !pump_failed) {
         pump(NULL);
         if (scroll_ready && (int32_t)(deadline - mk61_api->millis_ms()) >= 3 &&
@@ -370,6 +463,7 @@ static unsigned scroll_control(unsigned operation, unsigned bytes, void *request
     }
 }
 static bool restore_pages(void) {
+    if (vm->restore_workspace && !restore_workspace()) return false;
     vm->backdrop = 0; vm->backdrop_rows = 0;
     compact_display->valid = false;
     if (!pages_available || !aw_display_pages_init(pages_display, compact_display, pages_display->second.external_base))
@@ -473,9 +567,11 @@ static bool present_exit(void *ctx, const uint8_t *pixels, const uint16_t *palet
         storm_exit.bound_page = 2;
         storm_exit.capture = true;
     }
+    /* Two-page presentation does not use the scroll comparator. Keep the
+     * exit snapshot in the second slot's otherwise idle identity array. */
     if (n == EXIT_WINDOWS && ids && storm_exit.saved && page == storm_exit.bound_page && p->selected == page &&
         slot->valid && !p->pending_bands && !p->pending_pixels &&
-        !memcmp(p->identities[page], storm_exit.ids, sizeof(storm_exit.ids)) &&
+        !memcmp(p->identities[page], p->second.scroll_ids, sizeof(p->second.scroll_ids)) &&
         !memcmp(slot->palette, storm_exit.palette, sizeof(slot->palette)) &&
         !memcmp(palette, storm_exit.palette, sizeof(slot->palette)) &&
         aw_storm_frame_hash(pixels, palette) == 0xd732ab3fu) {
@@ -488,9 +584,9 @@ static bool present_exit(void *ctx, const uint8_t *pixels, const uint16_t *palet
     slot->windows = NULL;
     storm_exit.clipping = storm_exit.capture = false;
     if (n == EXIT_SMALL && ok && storm_exit.saved && p->visible == page && p->selected == page &&
-        !p->pending_bands && !p->pending_pixels && !memcmp(ids, p->identities[page], sizeof(storm_exit.ids))) {
+        !p->pending_bands && !p->pending_pixels && !memcmp(ids, p->identities[page], sizeof(p->second.scroll_ids))) {
         storm_exit.bound_page = page;
-        memcpy(storm_exit.ids, ids, sizeof(storm_exit.ids));
+        memcpy(p->second.scroll_ids, ids, sizeof(p->second.scroll_ids));
     }
     return ok;
 }
@@ -672,7 +768,7 @@ static bool present(void *ctx, const uint8_t *pixels, const uint16_t *palette) {
         storm_exit.enabled = flash.enabled = false;
     }
     /* Other parts can overwrite either LCD page while the intro is paused. */
-    if (!intro && storm && storm->at) storm->ready = false;
+    if (!intro && storm && !vm->restore_workspace && storm->at) storm->ready = false;
     const bool gameplay = vm->part >= AW_VM_FIRST_PART + 2;
     if (scroll_ready && !gameplay) {
         if (!end_scroll()) return false;
@@ -692,7 +788,13 @@ static bool present(void *ctx, const uint8_t *pixels, const uint16_t *palette) {
         mk61_service_color_scroll request = {60, AW_VIDEO_HEIGHT, scroll_offset, offset};
         const unsigned result = scroll_control(MK61_COLOR_SCROLL_BEGIN, sizeof(request), &request);
         if (result == 1 || result == 3) {
+            /* A restart can enter the pool again with scroll still active.
+             * Acquire the tail only after the driver accepted the scroll. */
+            if (vm->part == AW_POOL_PART && !vm->restore_workspace && !vm->backdrop_scene &&
+                !borrow_workspace()) return false;
             if (result == 3) compact_display->valid = false;
+            if (vm->restore_workspace)
+                compact_display->capacity = compact_display->scratch_bytes = BITMAP_BYTES - (vm->packed ? PACKED_BYTES : 0);
             if (!aw_display_compact_present_tracked(compact_display, pixels, palette, shift,
                                                    aw_video_band_identities(video), present_rect, NULL) ||
                 !wait_for_frame(NULL) || scroll_control(MK61_COLOR_SCROLL_END, 0, NULL) != 1) return false;
@@ -740,13 +842,9 @@ static bool present(void *ctx, const uint8_t *pixels, const uint16_t *palette) {
         aw_video_track_bands(video, NULL);
     }
     if (input.quit || pump_failed) return false;
-    if (compact_ready) {
-        if (!wait_for_frame(ctx)) return false;
+    if (compact_ready || previous_frame.data) {
+        if (compact_ready && !wait_for_frame(ctx)) return false;
         return aw_display_compact_present(compact_display, pixels, palette, present_rect, NULL) &&
-            !input.quit && !pump_failed;
-    }
-    if (previous_frame.data) {
-        return aw_display_present(&display, pixels, palette, present_rect, NULL) &&
             !input.quit && !pump_failed;
     }
     for (unsigned y = 0; y < 200;) {
@@ -782,17 +880,17 @@ int main(void) {
     scroll_ready = scroll_disabled = pages_available = false;
     aw_asset_entry entries[AW_ASSET_LIMIT];
     aw_display_compact compact_state; compact_display = &compact_state;
+    aw_video_bands band_state;
     struct page_workspace {
         aw_display_pages pages;
         aw_display_storm decoder;
-        aw_video_bands bands;
     } *page_state = NULL;
     pages_display = NULL; storm = NULL;
     int16_t pending_samples[AW_AUDIO_BLOCK]; pending = pending_samples;
     const char *error = NULL; bool graphics = false, paired_frames = false;
     bool audio_prepared = false, arena_reserved = false; uint32_t compute = 0;
 #ifdef AW_TEXT_HASH
-    mk61_service_buffer text_storage = mk61_app_buffer_request();
+    direct_buffer text_storage = {0};
 #endif
     services = mk61_app_get_services(mk61_api, MK61_SERVICE_CAP_BUFFERS | MK61_SERVICE_CAP_EXTERNAL_BUFFERS |
         MK61_SERVICE_CAP_COLOR_DISPLAY | MK61_SERVICE_CAP_TEXT_COLORS | MK61_SERVICE_CAP_FILE_BYTES | MK61_SERVICE_CAP_AUDIO_STREAM);
@@ -817,7 +915,6 @@ int main(void) {
         }
         if (!acquire_frames(&paired_frames)) { error = "Not enough memory"; goto done; }
     }
-    if (previous_frame.data) aw_display_init(&display, previous_frame.data);
     const uint32_t list_bytes = file_size("MEMLIST.BIN");
     if (!list_bytes || list_bytes > 4096 || !file_read("MEMLIST.BIN", 0, screen.data, list_bytes)) {
         error = "Missing MEMLIST.BIN"; goto done;
@@ -861,11 +958,11 @@ int main(void) {
     mk61_service_framebuffer borrowed = {0};
     const bool framebuffer =
         services->call(MK61_SERVICE_DISPLAY, MK61_SERVICE_DISPLAY_FRAMEBUFFER, sizeof(borrowed), 0, &borrowed) &&
-        borrowed.pixels && borrowed.bytes >= 12800 && borrowed.width == 320 && borrowed.height == 320;
+        borrowed.pixels && borrowed.bytes >= BITMAP_BYTES && borrowed.width == 320 && borrowed.height == 320;
 #ifdef AW_TEXT_HASH
     /* A full APP plus the mandatory PCM buffer and 64,000 bytes of video
      * leave no heap for these tables. Read them once before entering the VM. */
-    enum { bitmap_bytes = (12800 - AW_TEXT_BYTES) & ~7u };
+    enum { bitmap_bytes = (BITMAP_BYTES - AW_TEXT_BYTES) & ~7u };
     uint8_t *tables = NULL;
     if (framebuffer) tables = borrowed.pixels + bitmap_bytes;
     else if (acquire_direct(&text_storage, AW_TEXT_BYTES)) tables = text_storage.data;
@@ -880,7 +977,7 @@ int main(void) {
     }
     aw_font = tables;
 #else
-    enum { bitmap_bytes = 12800 };
+    enum { bitmap_bytes = BITMAP_BYTES };
 #endif
     if (previous_frame.data && assets->used <= assets->capacity &&
         5 * AW_VIDEO_PAGE_BYTES <= assets->capacity - assets->used && framebuffer &&
@@ -899,6 +996,11 @@ int main(void) {
         compact_ready = aw_display_compact_init(compact_display, assets, assets->used + 4 * AW_VIDEO_PAGE_BYTES,
                                                 borrowed.pixels, scratch, borrowed.pixels, scratch);
     }
+    /* A direct previous frame needs no row encoding. Reuse the rectangle
+     * comparison and submission path also on hosts without a framebuffer. */
+    if (!compact_ready && previous_frame.data)
+        *compact_display = (aw_display_compact){.previous = previous_frame.data, .scratch = previous_frame.data,
+                                               .capacity = AW_VIDEO_PAGE_BYTES, .scratch_bytes = BITMAP_BYTES};
     if (compact_ready && 5 * AW_VIDEO_PAGE_BYTES + AW_VIDEO_PAGE3_PACKED_BYTES <= assets->capacity - assets->used)
         (void)aw_video_use_packed_page3(video, assets->used + 5 * AW_VIDEO_PAGE_BYTES, AW_VIDEO_PAGE3_PACKED_BYTES);
     aw_vm_host host = {NULL, frame_wait, pump, sound, music, stop_audio};
@@ -925,7 +1027,7 @@ int main(void) {
             for (;;) {
                 const uint32_t result = services->call(MK61_SERVICE_COLOR_DISPLAY, MK61_COLOR_PAGES_BEGIN_V2, 0, sizeof(config), &config);
                 if (result == 1) {
-                    aw_video_track_bands(video, &page_state->bands);
+                    aw_video_track_bands(video, &band_state);
                     pages_ready = true;
                     pages_available = true;
                     break;
@@ -968,6 +1070,7 @@ int main(void) {
     }
     if (pump_failed && !input.quit) error = "Audio or input error";
 done:
+    release_scenery();
     if (audio_open || audio_prepared) services->call(MK61_SERVICE_AUDIO_STREAM, MK61_AUDIO_CLOSE, 0, 0, NULL);
     if (compute) (void)mk61_app_compute_end(services, compute);
     if (graphics) {
@@ -978,10 +1081,10 @@ done:
     }
     drop_background();
 #ifdef AW_TEXT_HASH
-    if (text_storage.handle) mk61_app_buffer_release(services, text_storage.handle);
+    release_direct(&text_storage);
 #endif
-    if (previous_frame.handle) mk61_app_buffer_release(services, previous_frame.handle);
-    if (screen.handle) mk61_app_buffer_release(services, screen.handle);
+    release_direct(&previous_frame);
+    release_direct(&screen);
     if (arena_reserved) (void)mk61_app_buffer_unreserve(services);
     if (external.handle) mk61_app_buffer_release(services, external.handle);
     if (error) message(error, "Press any key");

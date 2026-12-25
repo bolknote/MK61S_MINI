@@ -583,6 +583,13 @@ int main() {
     picocalc::clock::restore_alarms(settings.alarm_epoch,settings.alarm_flags);
     services.set_pump(service_pump, nullptr);
     services.set_color_display([](void* context,u32 operation,const void* payload) {
+        if(operation>=MK61_COLOR_SCRATCH_BEGIN && operation<=MK61_COLOR_SCRATCH_RELEASE) {
+            if(!panel.color_active() || remote_screen.attached() || remote_screen.holds_frame()) {
+                screen.restore_scratch();return u32(0);
+            }
+            return screen.color_scratch(operation,*static_cast<const mk61_service_color_scratch*>(payload));
+        }
+        if(operation==MK61_COLOR_END) screen.restore_scratch();
         return ((picocalc::Panel*)context)->color(operation,payload);
     },&panel);
     terminal.init({nullptr,

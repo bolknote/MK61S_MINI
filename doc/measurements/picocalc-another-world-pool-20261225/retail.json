@@ -1,0 +1,59 @@
+{
+  "app": {
+    "bytes": 35492,
+    "crc": "5DBD2612",
+    "memory": 40490,
+    "sha256": "f887e3fa18b42529a98c0721c45a311b021de06831727250fdb5683a7ec6308d"
+  },
+  "app_exit_ack": true,
+  "corrected_offline_check": "PASS",
+  "final": {
+    "ACTUAL": "477DEE69",
+    "BUILD": "921BB801",
+    "EXPECTED": "477DEE69",
+    "FIRMWARE_CRC": "valid",
+    "RUNTIME": "NONE",
+    "SERVICE": "CLOSED",
+    "UI": "CALCULATOR",
+    "USB_DISK": "0"
+  },
+  "manifest_sha256": "09691f4f0d29ac6bf2b43fb546bae7352cac4c61fe6fac0111b28ace1ec14519",
+  "original_result": "rejected by incorrect monotonic LCD_BYTES condition",
+  "samples": [
+    {
+      "APP_ARENA_BYTES": 0,
+      "APP_BUFFER_BYTES": 2242304,
+      "HEAP_BYTES": 108548,
+      "HEAP_FREE": 1136,
+      "LCD_BYTES": 1144,
+      "LCD_COLOR_FRAMES": 17407,
+      "LCD_ERRORS": 0,
+      "LCD_RECTS": 1,
+      "LCD_SCROLLS": 288,
+      "PHYSICAL_KEYS": 0,
+      "STACK_BYTES": 32768,
+      "STACK_USED": 30724,
+      "SYS_HZ": 125000000
+    },
+    {
+      "APP_ARENA_BYTES": 0,
+      "APP_BUFFER_BYTES": 2242304,
+      "HEAP_BYTES": 108548,
+      "HEAP_FREE": 1136,
+      "LCD_BYTES": 96,
+      "LCD_COLOR_FRAMES": 17557,
+      "LCD_ERRORS": 0,
+      "LCD_RECTS": 1,
+      "LCD_SCROLLS": 288,
+      "PHYSICAL_KEYS": 0,
+      "STACK_BYTES": 32768,
+      "STACK_USED": 30724,
+      "SYS_HZ": 125000000
+    }
+  ],
+  "samples_s": [
+    158,
+    161
+  ],
+  "temporary_removed": true
+}

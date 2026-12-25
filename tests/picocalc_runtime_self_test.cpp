@@ -1,4 +1,9 @@
 #include "../ports/picocalc/usb_screen.hpp"
+#include "buffers.hpp"
+#include "psram.hpp"
+#include "screen.hpp"
+#include <array>
+#include <cassert>
 #include "clock.hpp"
 #include "input.hpp"
 #include "keyboard_core.hpp"
@@ -33,7 +38,75 @@ void receive(picocalc::UsbScreen &screen, usb_screen_protocol::MessageType type,
             "packet leaked to terminal");
 }
 } // namespace
+static void check_scratch_usb() {
+    using namespace picocalc;
+    using namespace usb_screen_protocol;
+    static std::vector<u8> memory(8U * 1024 * 1024);
+    psram::test_memory(memory.data(),unsigned(memory.size()));
+    assert(psram::init() && buffers::init());
+    Calculator calc; calc.init();
+    Screen raster; auto model=calc.snapshot(); raster.render(model,true);
+    const auto stats=shared_memory::buffer_statistics();
+    std::array<u8,Screen::BYTES> original,pattern,out;
+    std::memcpy(original.data(),raster.data(),original.size());
+    for(unsigned i=0;i<pattern.size();++i) pattern[i]=(u8)(i*93+1);
+    auto begin=[&](unsigned n) { return raster.color_scratch(MK61_COLOR_SCRATCH_BEGIN,{0,0,n,nullptr}); };
+    auto send=[&](u32 op,u32 token,u32 at,u32 n,u8* data) { return raster.color_scratch(op,{token,at,n,data}); };
+    assert(!begin(0) && !begin(Screen::BYTES+1));
+    u32 first=begin(pattern.size());assert(first && !begin(1));
+    assert(!send(MK61_COLOR_SCRATCH_READ,first,0,1,out.data()));
+    assert(!send(MK61_COLOR_SCRATCH_WRITE,first,1,1,pattern.data()));
+    assert(!send(MK61_COLOR_SCRATCH_WRITE,first,UINT32_MAX,2,pattern.data()));
+    assert(!send(MK61_COLOR_SCRATCH_WRITE,first,0,UINT32_MAX,pattern.data()));
+    for(unsigned i=0;i<10;++i)assert(send(MK61_COLOR_SCRATCH_WRITE,first,i*1280,1280,pattern.data()+i*1280));
+    assert(send(MK61_COLOR_SCRATCH_READ,first,0,pattern.size(),out.data()) && out==pattern);
+    struct Context {Screen& raster;Snapshot& model;std::vector<u8> wire;unsigned captures;};
+    Context ctx{raster,model,{},0};
+    UsbScreen usb;usb.init({&ctx,[](void*){return 1024U;},
+        [](void* raw,const u8* data,unsigned n) {
+            auto& w=static_cast<Context*>(raw)->wire;w.insert(w.end(),data,data+n);return n;},
+        [](void*,u8*){},
+        [](void* raw){auto& c=*static_cast<Context*>(raw);c.raster.render(c.model,true);++c.captures;},
+        [](void* raw,unsigned x,unsigned page,u8* out,unsigned n) {
+            const Screen& screen=static_cast<Context*>(raw)->raster;
+            for(unsigned i=0;i<n;++i) {
+                u8 bits=0;for(unsigned y=0;y<8;++y)if(screen.pixel(x+i,page*8+y)) bits|=(u8)(1u<<y);
+                out[i]=bits;
+            }
+        }});
+    usb.enable(true);PacketEncoder packet;const u8 native=1;
+    assert(packet.encode(MessageType::ATTACH,0,0,&native,1)==Status::OK);
+    for(unsigned i=0;i<packet.size();++i)assert(usb.receive(packet.data()[i],1)<0);
+    for(unsigned i=0;i<86;++i)usb.tick(1);
+    assert(ctx.captures==1 && usb.attached() && !usb.holds_frame());
+    StreamParser decoder;unsigned slots=0,ends=0;
+    for(u8 b:ctx.wire) if(decoder.push(b)==PushResult::PACKET) {
+        const auto& p=decoder.packet();
+        if(p.type==MessageType::RECT) {
+            assert(p.payload_size==166);
+            for(unsigned i=0;i<160;++i) {
+                const unsigned x=p.payload[2]+i,page=p.payload[3];u8 expected=0;
+                for(unsigned y=0;y<8;++y)if(original[(page*8+y)*Screen::STRIDE+x/8]&(0x80u>>(x%8)))expected|=u8(1u<<y);
+                assert(p.payload[i+6]==expected);
+            }
+            ++slots;
+        }
+        if(p.type==MessageType::FRAME_END)++ends;
+    }
+    assert(slots==80 && ends==1 && !std::memcmp(original.data(),raster.data(),original.size()));
+    assert(!send(MK61_COLOR_SCRATCH_READ,first,0,1,out.data()));
+    usb.enable(false);u32 second=begin(160);assert(second && second!=first);
+    assert(!send(MK61_COLOR_SCRATCH_RELEASE,first,0,0,nullptr));
+    assert(send(MK61_COLOR_SCRATCH_WRITE,second,0,160,pattern.data()));
+    assert(send(MK61_COLOR_SCRATCH_RELEASE,second,0,0,nullptr));
+    assert(!std::memcmp(original.data(),raster.data(),original.size()));
+    assert(shared_memory::buffer_statistics().external_used==stats.external_used);
+    psram::test_memory(nullptr,0);
+    assert(!psram::init());
+    std::puts("12800 shell bytes restored, 80 USB rectangles checked, expired tokens rejected");
+}
 void picocalc_runtime_test() {
+  check_scratch_usb();
   using namespace picocalc;
   using namespace usb_screen_protocol;
   require(clock::valid({2000, 2, 29, 23, 59, 59}) &&

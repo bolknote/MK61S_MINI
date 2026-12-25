@@ -150,6 +150,31 @@ static bool unpack_band(const uint8_t *packed, unsigned size, uint8_t *pixels) {
     return at == size;
 }
 
+unsigned aw_pack_scenery_band(const uint8_t *pixels, uint8_t *out, unsigned room) {
+    if (room <= 2) return 0;
+    const unsigned size = pack_band(pixels, out + 2, room - 2);
+    if (!size) return 0;
+    out[0] = (uint8_t)size;
+    out[1] = (uint8_t)(size >> 8);
+    return size + 2;
+}
+
+bool aw_unpack_scenery(const uint8_t *packed, unsigned bytes, uint8_t *pixels,
+                       unsigned first_ready, unsigned ready_count) {
+    if (first_ready > AW_VIDEO_BANDS || ready_count > AW_VIDEO_BANDS - first_ready) return false;
+    for (unsigned i = 0; i < AW_VIDEO_BANDS; ++i) {
+        if (bytes < 2) return false;
+        const unsigned size = packed[0] | ((unsigned)packed[1] << 8);
+        if (!size || size > bytes - 2) return false;
+        if ((i < first_ready || i >= first_ready + ready_count) &&
+            !unpack_band(packed + 2, size, pixels)) return false;
+        packed += size + 2;
+        bytes -= size + 2;
+        pixels += BAND_BYTES;
+    }
+    return bytes == 0;
+}
+
 /* Keep the compressed buffer disjoint from both the decoded band and any
  * rectangle being offered to the LCD service. */
 static uint8_t *band_buffer(const aw_display_compact *d) {
@@ -230,6 +255,8 @@ static bool prepare(aw_display_compact *d, const uint8_t *pixels, const uint16_t
                 const uint8_t *now = pixels + row * AW_VIDEO_STRIDE;
                 const uint8_t *old;
                 if (banded || d->external) old = d->scratch + (row - y) * AW_VIDEO_STRIDE;
+                else if (d->capacity == AW_VIDEO_PAGE_BYTES)
+                    old = d->previous + ((row + shift) % AW_VIDEO_HEIGHT) * AW_VIDEO_STRIDE;
                 else {
                     if (!decode(d, (row + shift) % AW_VIDEO_HEIGHT, row_previous)) {
                         d->valid = false;
@@ -363,7 +390,9 @@ bool aw_display_compact_present_tracked(aw_display_compact *d, const uint8_t *pi
     if (dirty || shift) {
         /* Some frames do not fit in the borrowed framebuffer. Keep those
          * exactly in PSRAM and try the compact form again on the next frame. */
-        d->external = !compress(d, pixels);
+        if (d->capacity == AW_VIDEO_PAGE_BYTES) {
+            memcpy(d->previous, pixels, AW_VIDEO_PAGE_BYTES);
+        } else d->external = !compress(d, pixels);
         if (d->external)
             for (unsigned offset = 0; offset < AW_VIDEO_PAGE_BYTES;) {
                 unsigned n = AW_VIDEO_PAGE_BYTES - offset;

@@ -9,6 +9,8 @@
 #include "lcd_scroll.hpp"
 #include "shell_color.hpp"
 #include "utility_scene.hpp"
+#include "loadable_app_services.h"
+#include "shared_memory.hpp"
 
 namespace picocalc {
 class Services;
@@ -16,6 +18,8 @@ class Services;
 class Screen {
 public:
     Screen();
+    u32 color_scratch(u32 operation,const mk61_service_color_scratch& request);
+    void restore_scratch();
     static constexpr unsigned WIDTH = 320, HEIGHT = 320;
     static constexpr unsigned STRIDE = WIDTH / 8;
     static constexpr unsigned BYTES = STRIDE * HEIGHT;
@@ -55,6 +59,9 @@ private:
     RenderKey key(const Snapshot&,bool,const Ui&,const Services*,BatteryStatus) const;
     void paint(const Snapshot&,bool,const Ui*,const Services*,BatteryStatus);
     u8 pixels_[BYTES] = {};
+    shared_memory::Buffer saved_raster_;
+    u32 scratch_generation_=0;
+    u16 scratch_size_=0,scratch_written_=0;
     lcd::ShellTheme theme_{};
     u8 face_[calculator_face::FRAME_BYTES] = {};
     const Settings* font_settings_ = nullptr;

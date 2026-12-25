@@ -461,9 +461,10 @@ static bool cut_present(void *ctx, const uint8_t *pixels, const uint16_t *palett
     };
     if (p->io.frames == 64) {
         assert(frame_hash == 0xF627725Bu && display_bytes[display_part] - wire_before == 128000);
-        assert(p->vm.backdrop_rows == p->strips_to_prepare * AW_BACKDROP_ROWS);
-        assert(p->io.backdrop_read_bytes == (p->vm.backdrop_rows == AW_VIDEO_HEIGHT ? AW_VIDEO_PAGE_BYTES : 0));
-        if (p->vm.backdrop_rows == AW_VIDEO_HEIGHT)
+        const bool complete = p->strips_to_prepare * AW_BACKDROP_ROWS == AW_VIDEO_HEIGHT;
+        assert(p->vm.backdrop_scene == 1 && !p->vm.backdrop_rows && !p->vm.backdrop);
+        assert(p->io.backdrop_read_bytes == (complete ? AW_VIDEO_PAGE_BYTES : 0));
+        if (complete)
             assert(p->io.store_write_bytes - p->previous_writes <= AW_VIDEO_PAGE_BYTES);
     }
     if (p->checked < sizeof(cuts) / sizeof(cuts[0]) && p->io.frames == cuts[p->checked].frame) {

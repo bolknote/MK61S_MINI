@@ -239,8 +239,12 @@ def build(args: argparse.Namespace) -> dict:
     cpu_flags = (["-mcpu=cortex-m0plus","-mthumb","-mfloat-abi=soft"] if pico_target else
                  ["-mcpu=cortex-m4","-mthumb","-mfpu=fpv4-sp-d16","-mfloat-abi=hard"])
     rust_target = "thumbv6m-none-eabi" if pico_target else "thumbv7em-none-eabihf"
+    # Grouping globals lets Thumb-1 share base registers and literal pool
+    # entries. Keep the default per-object section pruning for other APPs.
+    data_flags = (["-fno-data-sections", "-fno-tree-tail-merge"]
+                  if getattr(args, "compact_thumb", False) else ["-fdata-sections"])
     flags = [*cpu_flags, "-Oz" if system or getattr(args, "optimize_size", False) else "-Os", "-flto", "-fipa-pta",
-             "-mword-relocations", "-fno-builtin", "-ffunction-sections", "-fdata-sections",
+             "-mword-relocations", "-fno-builtin", "-ffunction-sections", *data_flags,
              "-Wall", "-Wextra", "-Werror"]
     if getattr(args, "no_ipa_sra", False):
         flags.append("-fno-ipa-sra")
@@ -521,6 +525,8 @@ def main() -> None:
     parser.add_argument("--packer", type=Path)
     parser.add_argument("--handled-magic")
     parser.add_argument("--optimize-size", action="store_true", help="Use GCC -Oz for a tightly bounded user APP")
+    parser.add_argument("--compact-thumb", action="store_true",
+                        help="Group globals and disable tree tail merging to reduce Thumb-1 code size")
     parser.add_argument("--no-ipa-sra", action="store_true", help="Keep GCC from splitting function parameters during LTO")
     args = parser.parse_args()
     if args.local_float_math_mask is not None and not args.local_float_math:

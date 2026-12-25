@@ -316,8 +316,20 @@ enum mk61_color_operation { MK61_COLOR_AVAILABLE, MK61_COLOR_PRESENT, MK61_COLOR
    * image or 4 for the trailing part. REBASE requires a hidden target and
    * a fully initialized spare area. Supply complete rows in ascending
    * order; regular SELECT exits the spare write selection. */
-  MK61_COLOR_PAGE_SPARE, MK61_COLOR_PAGE_REBASE
+  MK61_COLOR_PAGE_SPARE, MK61_COLOR_PAGE_REBASE,
+  /* Optional foreground scratch, revocable when the shell or USB needs its
+   * raster. b=0, c=sizeof(mk61_service_color_scratch). BEGIN takes size
+   * and returns a nonzero token. WRITE initializes a contiguous prefix
+   * (overwrites within it are allowed). READ copies initialized bytes.
+   * RELEASE takes the token. Copies and RELEASE return 1 or 0. An old
+   * token fails after revocation or COLOR_END. No address escapes the host. */
+  MK61_COLOR_SCRATCH_BEGIN, MK61_COLOR_SCRATCH_WRITE, MK61_COLOR_SCRATCH_READ,
+  MK61_COLOR_SCRATCH_RELEASE
 };
+typedef struct mk61_service_color_scratch {
+  uint32_t token, offset, size;
+  uint8_t *data;
+} mk61_service_color_scratch;
 typedef struct mk61_service_color_scroll {
   uint16_t top, height, previous, offset;
 } mk61_service_color_scroll;

@@ -70,6 +70,8 @@ bool aw_video_select(aw_video *v, uint8_t page);
  * replace completely. Use aw_video_select for direct access to its pixels. */
 bool aw_video_set_draw_page(aw_video *v, uint8_t page);
 bool aw_video_fill(aw_video *v, uint8_t page, uint8_t color);
+/* Preserve logical page 0 as page 3 before replacing the backdrop. */
+bool aw_video_save_background(aw_video *v);
 bool aw_video_copy(aw_video *v, uint8_t src, uint8_t dst, int16_t scroll);
 bool aw_video_bitmap(aw_video *v, uint32_t source, uint32_t size);
 bool aw_video_palette(aw_video *v, uint32_t source, uint32_t size, uint8_t palette);

@@ -26,6 +26,39 @@ static bool present(void *ctx, const uint8_t *pixels, const uint16_t *palette) {
 static unsigned pixel(const uint8_t *p, unsigned x, unsigned y) {
     const uint8_t b = p[y * AW_VIDEO_STRIDE + x / 2]; return x & 1 ? b & 15 : b >> 4;
 }
+static void save_background(unsigned changed) {
+    uint8_t page[AW_VIDEO_PAGE_BYTES], spare[AW_VIDEO_PAGE_BYTES], expected[AW_VIDEO_PAGE_BYTES];
+    memory m = {.size = 4 * AW_VIDEO_PAGE_BYTES};
+    m.bytes = calloc(1, m.size);
+    aw_assets a = {.capacity = m.size, .store_read = read_store, .store_write = write_store, .ctx = &m};
+    aw_video v;
+    aw_video_bands bands;
+    assert(m.bytes && aw_video_init(&v, &a, 0, page, present, &m));
+    assert(aw_video_use_spare(&v, spare));
+    aw_video_track_bands(&v, &bands);
+    assert(aw_video_fill(&v, 3, 10) && aw_video_fill(&v, 0, 5) && aw_video_flush(&v));
+    const uint8_t glyph[8] = {0xC0, 0x30, 0x0C, 0x03};
+    assert(aw_video_set_draw_page(&v, 0));
+    for (unsigned i = 0; i < changed; ++i)
+        assert(aw_video_char(&v, 0, i * AW_VIDEO_BAND_ROWS, 1, glyph));
+    assert(aw_video_show(&v, 0));
+    memcpy(expected, v.pixels, sizeof(expected));
+    assert(aw_video_fill(&v, 1, 7) && v.spare_page == 0);
+    const unsigned before = m.write_bytes;
+    assert(aw_video_save_background(&v));
+    if (changed <= 2) {
+        assert(v.resident_page == 1 && v.spare_page == 0 && v.spare_dirty);
+        assert(v.store_slot[3] == 0 && v.store_slot[0] == 3);
+        assert(m.write_bytes - before == changed * AW_VIDEO_BAND_ROWS * AW_VIDEO_STRIDE);
+    } else assert(v.resident_page == 3);
+    /* Replacing page zero must not modify the saved page, even after flush
+     * returns all four physical slots to their canonical order. */
+    assert(aw_video_fill(&v, 0, 9) && aw_video_flush(&v));
+    assert(!memcmp(expected, m.bytes + 3 * AW_VIDEO_PAGE_BYTES, sizeof(expected)));
+    for (unsigned at = 0; at < AW_VIDEO_PAGE_BYTES; ++at)
+        assert(m.bytes[at] == 0x99 && m.bytes[AW_VIDEO_PAGE_BYTES + at] == 0x77);
+    free(m.bytes);
+}
 static void run(bool two_pages) {
     aw_asset_entry entries[AW_ASSET_LIMIT];
     memory m = {.bytes = calloc(1, 8192 + 4 * AW_VIDEO_PAGE_BYTES), .size = 8192 + 4 * AW_VIDEO_PAGE_BYTES};
@@ -172,4 +205,10 @@ static void run(bool two_pages) {
     assert(!aw_video_polygon(&v, 100, 2, 0, 64, 0, 0) && v.fault);
     free(spare); free(frame); free(m.bytes);
 }
-int main(void) { run(false); run(true); puts("Another World video tests passed"); return 0; }
+int main(void) {
+    run(false);
+    run(true);
+    for (unsigned changed = 0; changed <= 3; ++changed) save_background(changed);
+    puts("Another World video tests passed");
+    return 0;
+}

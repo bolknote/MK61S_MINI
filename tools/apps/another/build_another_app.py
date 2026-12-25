@@ -59,7 +59,7 @@ def main():
     toolchain = compiler_bin(args.toolchain)
     tables = text_resource(toolchain, args.build_dir)
     command = [sys.executable, str(ROOT / "tools/apps/portable/build_portable_app.py"),
-               "--target", "picocalc-pico-h", "--shared-runtime", "--name", "ANOTHER",
+               "--target", "picocalc-pico-h", "--shared-runtime", "--compact-thumb", "--name", "ANOTHER",
                "--arm-toolchain-bin", str(toolchain), "--output-dir", str(args.build_dir),
                "--source", str(ROOT / "code/zx0.cpp")]
     for definition in text_defines(tables):

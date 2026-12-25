@@ -29,6 +29,7 @@ static uint16_t word(aw_vm *v) {
     const uint16_t high = byte(v); return (uint16_t)((high << 8) | byte(v));
 }
 static bool text(aw_vm *v, uint16_t id, uint16_t x, uint16_t y, uint8_t color) {
+    if (v->restore_workspace && !v->restore_workspace()) return !(v->fault = true);
     const uint8_t *p = (const uint8_t *)aw_text(id);
     if (!p) return true;
     const uint16_t origin = x;
@@ -49,6 +50,9 @@ bool aw_vm_init(aw_vm *v, aw_assets *a, aw_video *video, aw_vm_host host, uint16
 }
 bool aw_vm_set_part(aw_vm *v, uint16_t part) {
     if (!v || v->fault || part < AW_VM_FIRST_PART || part > AW_VM_LAST_PART) return false;
+    if (v->restore_workspace && !v->restore_workspace()) return !(v->fault = true);
+    v->backdrop = v->backdrop_rows = v->backdrop_scene = 0;
+    v->packed = NULL;
     if (v->host.stop_audio) v->host.stop_audio(v->host.ctx);
     v->vars[0xE4] = 0x14;
     if (part != v->part) {
@@ -56,7 +60,6 @@ bool aw_vm_set_part(aw_vm *v, uint16_t part) {
          * releases skip that screen entirely, but still need the variable for
          * the password screen and other later scripts. */
         if (v->part == AW_VM_FIRST_PART) v->vars[0xDC] = 33;
-        v->backdrop = 0; v->backdrop_rows = 0;
         memset(v->loaded, 0, sizeof(v->loaded));
         const uint8_t *p = parts[part - AW_VM_FIRST_PART];
         for (unsigned i = 0; i < 4; ++i) if (p[i] && !load(v, p[i])) return false;
@@ -93,21 +96,23 @@ static bool draw(aw_vm *v, unsigned id, uint16_t offset, uint16_t zoom, int16_t 
     if (!aw_video_polygon(v->video, e->store_offset, e->size, offset, zoom, x, y)) return !(v->fault = true);
     return true;
 }
-/* The DOS pool exit builds its scenery by filling page zero, selecting it,
- * and calling a sequence of literal polygons. The offset is only a hint:
+/* The DOS pool sequence builds each backdrop by filling page zero, selecting
+ * it and calling a sequence of literal polygons. Offsets are hints only:
  * unsupported bytecode runs normally. The cache contains live indexed
  * pixels generated from this installation's immutable polygon resource. */
-enum { POOL_SCENERY_FILL = 0x19D3 };
+static const uint16_t pool_fills[] = {0x19D3, 0x1A32, 0x1B0D};
+enum { POOL_SCENES = sizeof(pool_fills) / sizeof(*pool_fills) };
 void aw_vm_prepare_backdrop(aw_vm *v, uint32_t store, uint8_t *scratch) {
     aw_video *live = v->video;
-    if (v->part != AW_VM_FIRST_PART + 2 || v->backdrop || !scratch || !store) return;
+    if (v->part != AW_POOL_PART || v->backdrop || !scratch || !store || v->backdrop_scene >= POOL_SCENES) return;
+    const unsigned fill_at = pool_fills[v->backdrop_scene];
     v->backdrop = UINT32_MAX;
     aw_assets *a = v->assets;
     const aw_asset_entry *code = &a->entries[v->code_id], *poly = &a->entries[v->polygon_id];
     uint8_t cmd[8];
     if (AW_VIDEO_PAGE_BYTES > a->capacity || store > a->capacity - AW_VIDEO_PAGE_BYTES ||
-        POOL_SCENERY_FILL + sizeof(cmd) > code->size ||
-        !aw_assets_read(a, code->store_offset + POOL_SCENERY_FILL, cmd, sizeof(cmd)) ||
+        fill_at + sizeof(cmd) > code->size ||
+        !aw_assets_read(a, code->store_offset + fill_at, cmd, sizeof(cmd)) ||
         cmd[0] != 0x0E || cmd[1] || cmd[3] != 0x0D || cmd[4] || cmd[5] != 4) return;
     unsigned pc = (cmd[6] << 8) | cmd[7];
     const unsigned fill = cmd[2] & 15u;
@@ -217,15 +222,29 @@ static bool run_thread(aw_vm *v) {
         case 0x0E:
             a = byte(v); b = byte(v);
             if (!aw_video_fill(v->video, a, b)) return !(v->fault = true);
-            if (v->cursor == POOL_SCENERY_FILL + 3 && v->backdrop_rows == AW_VIDEO_HEIGHT && v->sp < 64) {
-                aw_video *video = v->video;
-                if (!aw_assets_read_direct(v->assets, v->backdrop, video->pixels, AW_VIDEO_PAGE_BYTES)) return !(v->fault = true);
-                if (video->bands) memset(video->bands->page[0], 0, sizeof(video->bands->page[0]));
-                video->draw_page = 0;
-                v->cursor += 5;
+            if (v->part == AW_POOL_PART && v->backdrop_scene < POOL_SCENES &&
+                v->cursor == pool_fills[v->backdrop_scene] + 3u) {
+                if (v->backdrop_rows == AW_VIDEO_HEIGHT && v->sp < 64) {
+                    aw_video *video = v->video;
+                    if (!(v->packed && v->packed_bands == AW_VIDEO_BANDS && v->unpack(video->pixels)) &&
+                        !aw_assets_read_direct(v->assets, v->backdrop, video->pixels, AW_VIDEO_PAGE_BYTES))
+                        return !(v->fault = true);
+                    if (video->bands) memset(video->bands->page[0], 0, sizeof(video->bands->page[0]));
+                    video->draw_page = 0;
+                    v->cursor += 5;
+                }
+                /* An early cut must also retire any partial prediction. */
+                v->packed = NULL;
+                v->backdrop_rows = 0;
+                v->backdrop = ++v->backdrop_scene < POOL_SCENES ? 0 : UINT32_MAX;
             }
             break;
-        case 0x0F: a = byte(v); b = byte(v); if (!aw_video_copy(v->video, a, b, v->vars[0xF9])) return !(v->fault = true); break;
+        case 0x0F:
+            a = byte(v); b = byte(v);
+            if (!a && b == 3 && v->backdrop_scene && v->backdrop_rows == AW_VIDEO_HEIGHT) {
+                if (!aw_video_save_background(v->video)) return !(v->fault = true);
+            } else if (!aw_video_copy(v->video, a, b, v->vars[0xF9])) return !(v->fault = true);
+            break;
         case 0x10: {
             a = byte(v); const unsigned delay = v->vars[0xFF] < 0 ? 0 : (unsigned)v->vars[0xFF];
             if (v->part == AW_VM_FIRST_PART && v->vars[0x67] == 1) v->vars[0xDC] = 33;

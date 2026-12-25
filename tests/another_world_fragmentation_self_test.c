@@ -149,15 +149,18 @@ static const void *query(uint32_t id, uint32_t version) {
     return id == MK61_APP_SERVICE_COMMON && version == MK61_APP_SERVICES_VERSION ? &services : NULL;
 }
 int main(int argc, char **argv) {
-    if (argc < 3 || argc > 5 || (argc == 5 && strcmp(argv[4], "cold") && strcmp(argv[4], "warm") && strcmp(argv[4], "tight"))) {
-        fprintf(stderr, "usage: %s DATA_DIR STATE_FILE [IMAGE_GROWTH [cold|warm|tight]]\n", argv[0]); return 2;
+    if (argc < 3 || argc > 5 || (argc == 5 && strcmp(argv[4], "cold") && strcmp(argv[4], "warm") &&
+                                strcmp(argv[4], "tight") && strcmp(argv[4], "minimum"))) {
+        fprintf(stderr, "usage: %s DATA_DIR STATE_FILE [IMAGE_GROWTH [cold|warm|tight|minimum]]\n", argv[0]); return 2;
     }
     const long growth = argc >= 4 ? strtol(argv[3], NULL, 10) : 0;
     const bool warm = argc == 5 && !strcmp(argv[4], "warm");
-    const bool tight = argc == 5 && !strcmp(argv[4], "tight");
+    const bool minimum = argc == 5 && !strcmp(argv[4], "minimum");
+    const bool tight = minimum || (argc == 5 && !strcmp(argv[4], "tight"));
+    const long heap = minimum ? 108544 : 109480;
     cold_audio = argc == 5;
     if (tight) {
-        if (growth <= -41124 || growth >= 66596) return 2;
+        if (growth <= -41124 || growth >= heap - 41124 - 736 - 1024) return 2;
     } else if (growth < 0 || growth > 2600 || (warm && growth < 1600) ||
                (!cold_audio && growth > 1000)) return 2;
     directory = argv[1];
@@ -174,7 +177,10 @@ int main(int argc, char **argv) {
              * image leaves 408 bytes after two frames, PCM and the resident
              * pool/cache. Reserve those measured overheads before starting. */
             arena.count = 1;
-            const unsigned available = (unsigned)(109480 - 41124 - growth - 736 - 1024);
+            /* New firmware can have just 108544 bytes. Keep the same pool
+             * and cache overheads and round the APP reservation up to 8. */
+            const unsigned image = (41124u + growth + 7u) & ~7u;
+            const unsigned available = (unsigned)heap - image - 736 - 1024;
             /* Keep exercising the tight layout when a smaller APP leaves
              * extra memory for other resident allocations. */
             arena.blocks[0] = (arena_block){0, available < 66568 ? available : 66568, false};

@@ -7,7 +7,8 @@ typedef struct { uint8_t x0, x1, y0, y1; } aw_display_window;
  * fits, or in the reserved PSRAM range otherwise. Scratch is only used after
  * comparing the previous frame, so it may be the same borrowed framebuffer.
  * Rectangle submissions copy their pixels synchronously. All buffers are
- * owned by the caller. */
+ * owned by the caller. With capacity == AW_VIDEO_PAGE_BYTES the previous
+ * frame is stored directly in SRAM and does not need an asset store. */
 typedef struct aw_display_compact {
     uint8_t *previous, *scratch;
     uint32_t capacity, scratch_bytes, external_base;
@@ -32,6 +33,11 @@ typedef bool (*aw_display_wait_fn)(void *ctx);
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* A length-prefixed stream of independent, lossless eight-row bands.
+ * The decoder may skip a range already copied into the destination. */
+unsigned aw_pack_scenery_band(const uint8_t *pixels, uint8_t *out, unsigned room);
+bool aw_unpack_scenery(const uint8_t *packed, unsigned bytes, uint8_t *pixels,
+                       unsigned first_ready, unsigned ready_count);
 bool aw_display_compact_init(aw_display_compact *d, aw_assets *a, uint32_t external_base,
                              uint8_t *previous, uint32_t capacity, uint8_t *scratch, uint32_t scratch_bytes);
 bool aw_display_compact_present(aw_display_compact *d, const uint8_t *pixels, const uint16_t *palette,
