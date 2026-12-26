@@ -132,7 +132,8 @@ void input(u8 code, bool physical) {
     if(power.asleep()) { wake(time_us_64());return; }
     const bool accepted = services.active() ? services.input(code) :
         (ui.page() == picocalc::Page::CALCULATOR && picocalc::script::input(code)) || ui.input(code, calculator) ||
-        (!m61_text::calculator_suspended() && calculator.input(code));
+        (!m61_text::calculator_suspended() &&
+            (physical?ui.manual_input(code,calculator):(ui.finish_input(calculator) && calculator.input(code))));
     if(accepted) {
         panel.note_input(pressed_at);
         last_activity = time_us_64();

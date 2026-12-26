@@ -12,6 +12,7 @@ bool enter(u8 code) { return code == '\n' || code == '\r'; }
 static_assert(menu_model::MAIN_COUNT==2*Ui::MENU_COLUMNS);
 } // namespace
 void Ui::init(const Settings &value) {
+  calculator_input_.cancel();
   (void)fonts::select(Settings{});
   settings_ = valid_settings(value) ? value : Settings{};
   if(!fonts::select(settings_)) {
@@ -34,7 +35,7 @@ unsigned Ui::count() const {
   case Page::MAIN:
     return menu_model::MAIN_COUNT;
   case Page::SETTINGS:
-    return 11;
+    return 13;
   case Page::FONTS:
     return 3;
   case Page::SYSTEM:
@@ -95,6 +96,7 @@ Action Ui::take_action() {
 }
 bool Ui::input(u8 code, Calculator &calculator) {
   if (code == '\t') {
+    if(page_==Page::CALCULATOR && !finish_input(calculator)) return true;
     page_ = page_ == Page::CALCULATOR ? Page::MAIN : Page::CALCULATOR;
     confirm_ = Action::NONE;
     return true;
@@ -390,6 +392,18 @@ void Ui::adjust(int direction, Calculator &calculator, bool cycle) {
     case 10:
       settings_.compute_profile=compute_clock::step(compute_clock::Platform::PICO, settings_.compute_profile, direction);
       break;
+    case 11:
+      settings_.keyboard_mode^=1;
+      calculator_input_.cancel();
+      break;
+    case 12:
+      {
+        constexpr AngleUnit angles[]={DEGREE,RADIAN,GRADE};
+        unsigned index=0;
+        while(index<2 && angles[index]!=MK61Emu_GetAngleUnit()) ++index;
+        MK61Emu_SetAngleUnit(angles[(index+(direction>0?1:2))%3]);
+      }
+      break;
     }
   if (std::memcmp(&before, &settings_, sizeof(Settings)) != 0)
     ++settings_revision_;
@@ -410,6 +424,8 @@ const char* Ui::setting_label(unsigned index) const {
   case 8: return text("Sleep after",M8("Сон через"));
   case 9: return "RTC ppm";
   case 10: return text("CPU frequency",M8("Частота процессора"));
+  case 11: return text("Calculator input",M8("Ввод калькулятора"));
+  case 12: return text("Angle unit",M8("Угловая мера"));
   default: return "";
   }
 }
@@ -435,6 +451,9 @@ void Ui::setting_value(unsigned index,char out[32]) const {
         settings_.compute_profile==compute_clock::active_profile()?"":text(" (restart)",M8(" (перезапуск)")));
     break;
   }
+  case 11: std::snprintf(out,32,"%s",settings_.keyboard_mode?text("Commands",M8("Команды")):text("Keys",M8("Клавиши")));break;
+  case 12: std::snprintf(out,32,"%s",MK61Emu_GetAngleUnit()==DEGREE?text("Degrees",M8("Градусы")):
+      MK61Emu_GetAngleUnit()==RADIAN?text("Radians",M8("Радианы")):text("Grads",M8("Грады")));break;
   }
 }
 void Ui::row(unsigned index, char out[64]) const {
@@ -539,7 +558,9 @@ void Ui::sync_alarms() {
 }
 const char *Ui::footer() const {
   if (page_ == Page::CALCULATOR) {
-    return text(M8("Tab: menu   ↑/↓: view"),M8("Tab: меню   ↑/↓: вид"));
+    return settings_.keyboard_mode?
+        text(M8("Tab: menu ↑↓: view | Commands"),M8("Tab: меню ↑↓: вид | Команды")):
+        text(M8("Tab: menu ↑↓: view | Keys"),M8("Tab: меню ↑↓: вид | Клавиши"));
   }
   if(page_==Page::MAIN)
     return text(M8("↑ ↓ ← →: select   Enter: open"),M8("↑ ↓ ← →: выбор   Enter: открыть"));

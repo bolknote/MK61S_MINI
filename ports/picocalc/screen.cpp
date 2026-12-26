@@ -488,7 +488,27 @@ void Screen::calculator_tabs(const Ui& ui) {
 #if defined(__GNUC__) && !defined(__clang__)
 __attribute__((optimize("Os", "no-jump-tables")))
 #endif
-void Screen::calculator(const Snapshot& model, const Ui& ui) {
+void Screen::calculator(const Snapshot& snapshot, const Ui& ui) {
+    Snapshot model=snapshot;
+    const auto& input=ui.calculator_input();
+    if(input.number()[0]) {
+        model.segmented=false;
+        char* out=model.face_indicator;
+        const char* number=input.number();
+        unsigned slots=0;
+        while(*number && *number!='e') {
+            *out++=*number;
+            if(*number!='.') ++slots;
+            ++number;
+        }
+        if(*number=='e') {
+            while(slots++<9) *out++=' ';
+            ++number;
+            *out++=*number=='-'?*number++:' ';
+            while(*number) *out++=*number++;
+        }
+        *out=0;
+    }
     theme_.add(0,INDICATOR_TOP,WIDTH,35,lcd::Ink::DIGIT);
     calculator_tabs(ui);
     theme_.set_stripes(0,CALCULATOR_ROWS_TOP-2,WIDTH,6*CALCULATOR_ROW_PITCH,CALCULATOR_ROW_PITCH);
@@ -501,7 +521,9 @@ void Screen::calculator(const Snapshot& model, const Ui& ui) {
     // Use the original MK-61 switch names: Г = degrees, Р = radians, ГРД = gradians.
     const char* angle = model.angle == DEGREE ? (russian?M8("Г"):"DEG") :
         model.angle == RADIAN ? (russian?M8("Р"):"RAD") : (russian?M8("ГРД"):"GRD");
-    const char* last_key=key_label(model.last_key,russian);
+    const char* last_key=input.error()?(russian?M8("ОШИБКА"):"ERROR"):
+        input.command()[0]?input.command():input.number()[0]?(russian?M8("ВВОД"):"INPUT"):
+        key_label(model.last_key,russian);
     std::snprintf(status, sizeof(status), "%-5.5s %-3.3s %-6.6s", mode, angle, last_key);
     for(const char* p = status; *p; ++p) face_grid.writeCodepoint(mk8::codepoint((u8)*p));
     face_grid.setCursor(0, 1);
@@ -546,6 +568,13 @@ void Screen::calculator(const Snapshot& model, const Ui& ui) {
             else if(slot<12) { digit(slot++,calculator_face::sourceSegments(token),token); }
         }
     }
+    if(input.number()[0] && !input.command()[0]) {
+        unsigned slot=0;
+        for(const char* p=model.face_indicator;*p;++p) if(*p!='.') ++slot;
+        const unsigned left=9+26*std::min(slot,11U);
+        theme_.add(left,INDICATOR_TOP+36,14,2,lcd::Ink::DIGIT);
+        fill_rect(left,INDICATOR_TOP+36,14,2);
+    }
     status_field(8,96,mode);
     status_field(112,96,angle);
     status_field(216,96,last_key);
@@ -576,14 +605,14 @@ void Screen::calculator(const Snapshot& model, const Ui& ui) {
                 i<4 ? model.stack_values[i-1] : i==4 ? read_stack_register(X1,raw,nullptr) : raw;
             const unsigned y=CALCULATOR_ROWS_TOP+i*CALCULATOR_ROW_PITCH;
             text(18,y,labels[i],16,value_left-4);
-            if(i==5 && model.segmented) segment_row(value_left,y+1,model.segments);
+            if(i==5 && snapshot.segmented) segment_row(value_left,y+1,snapshot.segments);
             else {
                 if(i==5) {
                     // X2 follows the same published clear/hold state as the
                     // large face. Its legacy tokens are not M8 text bytes.
                     unsigned n=0;
-                    for(;model.face_indicator[n] && n<sizeof(raw)-1;++n) {
-                        const u8 token=(u8)model.face_indicator[n];
+                    for(;snapshot.face_indicator[n] && n<sizeof(raw)-1;++n) {
+                        const u8 token=(u8)snapshot.face_indicator[n];
                         const u16 cp=token=='O'?'0':token==','?'.':display_symbol::uc1609::unicodeCodepoint(token);
                         u8 byte='?';(void)mk8::from_codepoint(cp,byte);raw[n]=(char)byte;
                     }
@@ -643,17 +672,24 @@ void Screen::calculator(const Snapshot& model, const Ui& ui) {
     } else {
         const char* help_en[] = {"F1/F: F  F2/K: K  F3/R: S/P", "F4/G: GOTO  F5/C: CALL  B: RET",
             "E: EXP  N: +/-  X: X<>Y", "L: RECALL  S: STORE  Enter: B^",
-            "F E: PRG   F N: AUTO", "D: DEG   A: RAD   T: GRAD"};
+            "S/L: 0-9,A-E  F E/N: PRG/AUTO", "Back: digit  Del: Cx  Esc: cancel"};
         const char* help_ru[] = {M8("F1/F: F  F2/K: K  F3/R: С/П"),M8("F4/G: БП  F5/C: ПП  B: В/О"),
             M8("E: ВП  N: +/-  X: X<>Y"),M8("L: ИП  S: П  Enter: В↑"),
-            M8("F E: ПРГ   F N: АВТ"),M8("D: Г   A: Р   T: ГРД")};
+            M8("S/L: 0-9,A-E  F E/N: ПРГ/АВТ"),M8("Back: цифра  Del: Cx  Esc: отмена")};
+        const char* symbolic[]={"Cx  sqrt/v  inv  x^2  x^y", "sin cos tan  asin acos atan",
+            "ln lg exp pow10 pi  ee neg", ">A <A  >0 <0  K S/L: R_",
+            "x<0 x>=0 x=0 x!=0  prg avt", "& and  || or  (+) xor  ~ not"};
         for(unsigned row=0;row<6;++row)
-            text(10,CALCULATOR_ROWS_TOP+row*CALCULATOR_ROW_PITCH,russian?help_ru[row]:help_en[row],12);
+            text(10,CALCULATOR_ROWS_TOP+row*CALCULATOR_ROW_PITCH,
+                ui.settings().keyboard_mode?symbolic[row]:russian?help_ru[row]:help_en[row],12);
     }
     const auto* saved=font_settings_;
     Settings hint_font{};hint_font.ui_font_family=1;hint_font.ui_font_size=12;
     font_settings_=&hint_font;
-    if(ui.view()==View::REGISTERS) text(10,280,M8("Shift+↑/↓: R0-RE"),12);
+    if(input.pending() || input.error()) {
+        char hint[80];input.hint(russian,ui.settings().keyboard_mode!=0,hint);
+        theme_.add(8,279,304,16,lcd::Ink::OCHRE);text(10,280,hint,12);
+    } else if(ui.view()==View::REGISTERS) text(10,280,M8("Shift+↑/↓: R0-RE"),12);
     else {
         std::snprintf(status,sizeof(status),russian?M8("ШАГ %02X  %u шагов"):"IP %02X  %u steps",
             model.ip,(unsigned)core_61::program_steps());
@@ -798,6 +834,7 @@ Screen::RenderKey Screen::key(const Snapshot& m,bool keyboard,const Ui& ui,const
     }
     out.number(files::revision());
     out.number((u32)ui.page());out.number((u32)ui.view());out.number(ui.offset());out.number(ui.selected());
+    if(ui.page()==Page::SETTINGS) out.number((u32)MK61Emu_GetAngleUnit());
     const bool active=services && services->active();out.number(active);
     if(active) {
         if(services->browser_display()) {
@@ -826,6 +863,8 @@ Screen::RenderKey Screen::key(const Snapshot& m,bool keyboard,const Ui& ui,const
     } else if(ui.page()==Page::CALCULATOR) {
         out.number(m61_text::display_owned());
         if(m61_text::display_owned()) { out.number(script::frame_revision());return out; }
+        out.text(ui.calculator_input().number());out.text(ui.calculator_input().command());
+        char hint[80];ui.calculator_input().hint(ui.settings().russian,ui.settings().keyboard_mode!=0,hint);out.text(hint);
         out.text(m.indicator);out.text(m.face_indicator);out.text(m.last_key);
         for(const auto& value:m.stack_values) out.text(value);
         out.data(m.segments,sizeof(m.segments));out.number(m.segmented);out.number(m.angle);out.number(m.ip);

@@ -65,7 +65,7 @@ option(MK61_PICOCALC_SAMPLE_PROFILE "Diagnostic-only 1 kHz PC sampling on core 0
 option(MK61_PICOCALC_HEAP_TRACE "Diagnostic-only bounded allocation trace" OFF)
 option(MK61_PICOCALC_PSRAM_QPI "Use four-bit PSRAM; OFF is the SPI timing control" ON)
 add_executable(mk61s-picocalc-pico-h
-    main.cpp hardware.cpp io_worker.cpp calculator.cpp screen.cpp math_probe.cpp ui.cpp markdown.cpp terminal.cpp fonts.cpp diagnostics.cpp firmware.cpp native_display.cpp canvas.cpp ai_chat.cpp ai_math.cpp
+    main.cpp hardware.cpp io_worker.cpp calculator.cpp calculator_input.cpp screen.cpp math_probe.cpp ui.cpp markdown.cpp terminal.cpp fonts.cpp diagnostics.cpp firmware.cpp native_display.cpp canvas.cpp ai_chat.cpp ai_math.cpp
     settings.cpp device_settings.cpp sd_card.cpp block_transfer.cpp storage.cpp storage_journal.cpp usb_device.cpp services.cpp service_runtime.cpp
     dma_support.cpp psram.cpp external_cache.cpp buffers.cpp audio_stream.cpp m3_audio.cpp
     "${MK61_ROOT}/sdk/coproc/pico_uart1.c"

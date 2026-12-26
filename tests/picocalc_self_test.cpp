@@ -188,7 +188,7 @@ void ui_test(picocalc::Calculator& calc, const char* preview_path) {
     }
     ui.input(0xB7, calc); ui.input(0xB7, calc); ui.input('\n', calc);
     require(ui.page() == Page::SETTINGS, "Settings action");
-    require(ui.count() == 11, "Pico settings include compute clock and omit the periodic idle beep");
+    require(ui.count() == 13, "Pico settings include input mode and angle unit");
     ui.input(0xB7, calc);
     require(ui.settings().key_sound == 1, "right enables key sound");
     ui.row(0, label);
@@ -256,6 +256,9 @@ void picocalc_software_test(const char* preview_path);
 void picocalc_contract_test();
 void picocalc_firmware_test();
 int main(int argc, char** argv) {
+    if(argc==2 && !std::strcmp(argv[1],"--calculator-input")) {
+        extern void picocalc_calculator_input_test();picocalc_calculator_input_test();return 0;
+    }
     if(argc==2 && !std::strcmp(argv[1],"--utility-native")) {
         require(picocalc::sd::init() && picocalc::files::format(),"isolated utility FAT fixture");
         extern void picocalc_utility_test();picocalc_utility_test();return 0;
@@ -270,6 +273,7 @@ int main(int argc, char** argv) {
         extern void picocalc_explorer_test();picocalc_explorer_test();return 0;
     }
     picocalc::Calculator calc;
+    extern void picocalc_calculator_input_test();picocalc_calculator_input_test();
     calc.init();
     picocalc::diagnostics::profile_reset();
     picocalc::diagnostics::profile_start();

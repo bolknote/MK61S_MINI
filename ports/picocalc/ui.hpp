@@ -3,6 +3,7 @@
 #include "calculator.hpp"
 #include "settings.hpp"
 #include "clock.hpp"
+#include "calculator_input.hpp"
 
 namespace picocalc {
 enum class Page : u8 { CALCULATOR, MAIN, SETTINGS, FONTS, SYSTEM, INFO, HARDWARE, NOTICE, CONFIRM, CLOCK, ALARMS };
@@ -16,6 +17,9 @@ public:
     static constexpr unsigned VISIBLE_REGISTERS=REGISTER_ROWS*REGISTER_COLUMNS;
     void init(const Settings& value = Settings{});
     bool input(u8 code, Calculator& calculator);
+    bool manual_input(u8 code, Calculator& calculator) { return calculator_input_.input(code,calculator,settings_.keyboard_mode!=0); }
+    bool finish_input(Calculator& calculator) { return calculator_input_.finish(calculator); }
+    const CalculatorInput& calculator_input() const { return calculator_input_; }
     Page page() const { return page_; }
     bool bootloader_confirmation() const { return page_==Page::CONFIRM && confirm_==Action::BOOTLOADER; }
     View view() const { return view_; }
@@ -41,6 +45,7 @@ private:
     void notice(Page parent, const char* en, const char* ru);
     void adjust(int direction, Calculator& calculator, bool cycle);
     Settings settings_;
+    CalculatorInput calculator_input_;
     Page page_ = Page::CALCULATOR, parent_ = Page::MAIN;
     View view_ = View::STACK;
     Action action_ = Action::NONE, confirm_ = Action::NONE;

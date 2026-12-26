@@ -62,15 +62,17 @@ void Calculator::set_memory_mode(u8 mode) {
 }
 
 bool Calculator::input(u8 code) {
-    const Key key = map_key(code);
-    if(!key.valid()) return false;
-    settled_=false;
-    if(count_ == QUEUE_SIZE) {
+    return input_sequence(&code,1);
+}
+bool Calculator::input_sequence(const u8* codes,unsigned count) {
+    if(count>QUEUE_SIZE-count_) {
         ++dropped_keys_;
         return false;
     }
-    queue_[(read_ + count_) % QUEUE_SIZE] = key;
-    ++count_;
+    for(unsigned i=0;i<count;++i) if(!map_key(codes[i]).valid()) return false;
+    for(unsigned i=0;i<count;++i) queue_[(read_+count_+i)%QUEUE_SIZE]=map_key(codes[i]);
+    count_+=(u8)count;
+    if(count) settled_=false;
     return true;
 }
 

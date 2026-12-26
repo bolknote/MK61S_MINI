@@ -45,6 +45,7 @@ public:
     void init(bool expanded = false);
     void set_memory_mode(u8 mode);
     bool input(u8 code);
+    bool input_sequence(const u8* codes, unsigned count);
     void tick(bool script_owns_display = false,bool park_idle=false);
     void wake_core() { settled_=false; }
     bool parked() const { return settled_ && idle() && !core_61::is_RUN(); }
