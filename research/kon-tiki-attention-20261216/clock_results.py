@@ -131,7 +131,7 @@ def check_wires(root, route=clock_route):
                 before_mhz=first['clk']['achieved'])
 
 
-def image(root,route,dsp_mhz=240):
+def image(root,route,dsp_mhz=240,*,archive_dir=HERE):
     d = root/route
     variant = clock252_route.VARIANT if dsp_mhz==252 else clock240.FAST
     clocks = frequencies(dsp_mhz)
@@ -175,7 +175,7 @@ def image(root,route,dsp_mhz=240):
                         'tang-routed.json'],cwd=d,stdout=stream,stderr=subprocess.STDOUT,check=True)
     assert sha(d/'repeat.fs')==sta['image_sha256']
     payload = (d/'tang.fs').read_bytes()
-    target = HERE/f'tang-flow-108-{dsp_mhz//4}-{dsp_mhz}.fs.xz'
+    target = archive_dir/f'tang-flow-108-{dsp_mhz//4}-{dsp_mhz}.fs.xz'
     if not target.exists():
         target.write_bytes(lzma.compress(payload,preset=6))
     assert lzma.decompress(target.read_bytes())==payload

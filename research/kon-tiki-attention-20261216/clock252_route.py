@@ -33,7 +33,7 @@ CONTROL = {
 }
 
 
-def place(ctx, strength):
+def place(ctx, strength, *, extra_routes=None):
     # Both DFFs are unconditional and share a clock. Move each with its
     # one-input bypass LUT to keep the dedicated local F1 -> XD1 connection.
     for name in (Q4, TRIT):
@@ -49,8 +49,11 @@ def place(ctx, strength):
             ctx.unbindBel(MOVED[name][0])
         for name in (Q4+suffix, TRIT+suffix):
             ctx.bindBel(MOVED[name][1], ctx.cells[name], strength)
-    kv_route.reserve(ctx, strength, base=BASE, moved=MOVED,
-                     patches={CONTROL['name']: clock_route.reroute(CONTROL)})
+    patches = {CONTROL['name']: clock_route.reroute(CONTROL)}
+    if extra_routes:
+        assert not patches.keys() & extra_routes.keys()
+        patches.update(extra_routes)
+    kv_route.reserve(ctx, strength, base=BASE, moved=MOVED, patches=patches)
 
 
 def check(ctx):
