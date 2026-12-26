@@ -49,7 +49,9 @@ struct Loudness {
 };
 
 struct StereoQueue {
-    static constexpr unsigned capacity = 1024;
+    // Cover a slow SD read while artwork is loading (46 ms at 44.1 kHz).
+    static constexpr unsigned capacity = 2048;
+    static_assert((capacity & (capacity - 1)) == 0);
     enum State : uint32_t { MUTED, PLAYING, DISCARD };
     alignas(4) uint32_t write, read, underruns, rendered, separated, gain, finished, state, level;
     uint32_t samples[capacity];

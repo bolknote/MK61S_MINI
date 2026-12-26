@@ -198,4 +198,16 @@ int main(int argc, char** argv) {
     assert(mp3::StereoQueue::consume(&queue) == 0xc0003fffu && queue.rendered == 2);
     queue.clear_pending();
     assert(queue.underruns == 1 && queue.rendered == 2 && queue.separated == 2);
+    // At the cache fill threshold, an SD stall of 35 ms must not exhaust
+    // the stream. Repeat across ring wraps and check every sample in order.
+    queue.reset();
+    queue.volume(100);
+    queue.play();
+    unsigned written = 0, consumed = 0;
+    for (unsigned pass = 0; pass < 8; ++pass) {
+        while (queue.queued() < queue.capacity * 7 / 8) assert(queue.push(++written));
+        for (unsigned i = 0; i < mp3::full_rate * 35 / 1000; ++i)
+            assert(mp3::StereoQueue::consume(&queue) == ++consumed);
+        assert(!queue.underruns);
+    }
 }

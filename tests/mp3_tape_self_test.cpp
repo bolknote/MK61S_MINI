@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "lcd_color.hpp"
+#include "lcd_index4_pairs.hpp"
 #include "builtin_font.hpp"
 
 #define main mp3_app_entry
@@ -107,10 +108,23 @@ uint32_t call(uint32_t operation, uint32_t a, uint32_t b, uint32_t, void* data) 
         const auto& frame = *static_cast<mk61_service_color_frame*>(data);
         using namespace picocalc::lcd;
         assert(valid_color(frame));
+        if (transaction) {
+            // Both the first paint and the moving centre bands must stay on
+            // the same LCD path, including retries after panel backpressure.
+            assert(frame.width <= 160 && frame.x / 160 == (frame.x + frame.width - 1) / 160);
+        }
         assert(frame.height <= mp3::strip_height && (frame.format & MK61_COLOR_PRESERVE_OUTSIDE));
         const Rect area{frame.x, frame.y, frame.width, frame.height};
-        for (unsigned row = 0; row < frame.height; ++row)
-            color_scanline(frame, area, row, pixels.data() + (frame.y + row) * mp3::screen_width + frame.x);
+        // Full renders use the scalar reference. For cropped strips exercise
+        // the panel worker's actual packed INDEX4 expansion and row stride.
+        static Index4Pairs pairs;
+        pairs.refresh(frame.palette);
+        for (unsigned row = 0; row < frame.height; ++row) {
+            auto* out = pixels.data() + (frame.y + row) * mp3::screen_width + frame.x;
+            if (frame.width >= Index4Pairs::pixels_per_step && frame.width < mp3::screen_width)
+                pairs.line(frame, area, row, out, [] {});
+            else color_scanline(frame, area, row, out);
+        }
         lcd_pixels += frame.width * frame.height;
         ++lcd_calls;
         busy = true;
@@ -177,11 +191,11 @@ void check_prepared_reels(const mk61_app_services& services) {
         assert(render(reference, pos, time, true, true) == image);
     }
     // Full-screen comparison above includes five extra stationary UI strips per frame.
-    assert(transferred / 160 < 75000 && windows / 160 < 19);
+    assert(transferred / 160 < 75000 && windows / 160 < 22);
     cached.release_tapes();
 }
 
-void check_reel_cadence(const mk61_app_services& services, mp3::Workspace& work) {
+void check_reel_cadence(const mk61_app_services& services, mp3::Workspace& work, bool use_psram) {
     mp3::Player player{};
     mp3::TapeArtBuffer art{};
     player.services = &services;
@@ -189,15 +203,20 @@ void check_reel_cadence(const mk61_app_services& services, mp3::Workspace& work)
     player.playing = true;
     work.decoder.eof = true;
     player.screen.begin(&services, work.strip, &art);
-    cache(player.screen);
+    if (use_psram) cache(player.screen);
     assert(player.screen.select_tape(mp3::TapeView::reel));
     player.lcd_hz = 24000000;
     const auto draw = [&](unsigned at) {
         now_ms = at;
         unsigned steps = 0;
+        // A cold band takes three SD steps and up to three submit attempts
+        // for its two windows. A busy END can resume straight into the
+        // transport refresh and first rotation, or retry a failed paint.
+        constexpr unsigned paint_steps = (mp3::screen_width / mp3::strip_height) * 6 + 2;
+        const unsigned limit = !at ? 3 * paint_steps : fault ? 2 * paint_steps : paint_steps;
         do {
             player.draw();
-            assert(!player.display_failed && ++steps < 200);
+            assert(!player.display_failed && ++steps <= limit);
         } while (player.draw_y < player.draw_end || player.lcd_open);
     };
     player.redraw();
@@ -314,9 +333,10 @@ int main(int argc, char** argv) {
     assert(psram.empty());
     assert(render(player.screen, 26, 650, false) == cached_frame && sd_reads > 0);
     check_prepared_reels(services);
-    check_reel_cadence(services, work);
+    check_reel_cadence(services, work, true);
     scroll = true;
-    check_reel_cadence(services, work);
+    check_reel_cadence(services, work, true);
+    check_reel_cadence(services, work, false);
     scroll = false;
     mp3::Player tuning{};
     tuning.services = &services;

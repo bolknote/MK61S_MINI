@@ -672,7 +672,7 @@ struct Player {
             // The staging array also holds pending LCD rectangles. Never
             // overwrite one while the panel is busy or while using RECORD.LP.
             if (caching && !strip_ready && !browsing && screen.tape_view() != TapeView::none &&
-                (paused || (playing && work->queue.queued() >= StereoQueue::capacity * 3 / 4)))
+                (paused || (playing && work->queue.queued() >= StereoQueue::capacity * 7 / 8)))
                 caching = screen.cache_step();
             pump_audio();
         }
@@ -703,8 +703,14 @@ uint32_t run(uint32_t id, uint32_t app_id = UINT32_MAX) {
     mk61_service_buffer art{};
     (void)mk61_app_buffer_acquire(s, sizeof(TapeArtBuffer), MK61_BUFFER_DIRECT, &art);
     app.screen.begin(s, app.work->strip, art.data ? new (art.data) TapeArtBuffer : nullptr);
+    // Stat the assets and read the first index before scan() can start PCM.
+    // The bulk copy to PSRAM runs in the background once audio is primed.
+    app.screen.begin_cache();
+    app.caching = true;
+    if (!app.screen.select_tape(TapeView::cassette)) (void)app.screen.select_tape(TapeView::reel);
     if (id != UINT32_MAX) {
         if (!app.call_file(MK61_FILE_BYTES_PATH, nullptr, id, app.path, sizeof(app.path))) {
+            app.screen.release_tapes();
             if (art.handle) mk61_app_buffer_release(s, art.handle);
             mk61_app_buffer_release(s, memory.handle);
             return MK61_APP_INVALID_FILE;
@@ -732,9 +738,6 @@ uint32_t run(uint32_t id, uint32_t app_id = UINT32_MAX) {
         app.scan();
         app.toggle_files();
     }
-    app.screen.begin_cache();
-    app.caching = true;
-    if (!app.screen.select_tape(TapeView::cassette)) (void)app.screen.select_tape(TapeView::reel);
     app.loop();
     const unsigned finished_at = mk61_api->millis_ms();
     // Snapshot counters while the audio clock still keeps the console online.

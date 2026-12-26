@@ -278,14 +278,6 @@ bool Screen::read_tape_band(unsigned y, unsigned layer, bool incremental) {
                 reel_sides |= 1u << side;
             }
             if (!reel_sides) return true;
-            if (tape_rect_count == 2) {
-                auto& left = tape_rects[0];
-                const auto& right = tape_rects[1];
-                if (left.right == right.left && left.first == right.first && left.end == right.end) {
-                    left.right = right.right;
-                    tape_rect_count = 1;
-                }
-            }
         }
         if (spools && (winding_valid & bit) && tape_buffer(MK61_BUFFER_READ, offset, strip, tape_band_bytes))
             return true;
@@ -307,15 +299,16 @@ bool Screen::read_tape_band(unsigned y, unsigned layer, bool incremental) {
 }
 
 uint32_t Screen::present_tape(unsigned y) {
-    if (!tape_handle) return present(y, strip_height);
+    if (!tape_handle && tape != TapeView::reel) return present(y, strip_height);
     constexpr unsigned stride = screen_width / 2;
     const unsigned band = y / strip_height;
     const uint32_t bit = 1u << band, offset = tape_shadow + band * tape_band_bytes;
     if (!reel_partial && !tape_rect_count) {
+        // Full-width queued strips switch the panel to the wide SPI path
+        // and can continue a previous RAMWR. Keep independent, bounded
+        // windows even where the reels touch and during a full repaint.
+        const unsigned part_width = tape == TapeView::reel ? stride / 2 : stride;
         if ((tape_valid & bit) && tape_buffer(MK61_BUFFER_READ, offset, raster, tape_band_bytes)) {
-            // Split the reel strip into two independent damage rectangles.
-            // The stationary area between the reels can stay in GRAM.
-            const unsigned part_width = tape == TapeView::reel && y < 224 ? stride / 2 : stride;
             for (unsigned start = 0; start < stride; start += part_width) {
                 const unsigned end = start + part_width;
                 TapeRect rect{end, start, strip_height, 0};
@@ -334,8 +327,8 @@ uint32_t Screen::present_tape(unsigned y) {
                 if (rect.end) tape_rects[tape_rect_count++] = rect;
             }
         } else {
-            tape_rects[0] = {0, stride, 0, strip_height};
-            tape_rect_count = 1;
+            for (unsigned start = 0; start < stride; start += part_width)
+                tape_rects[tape_rect_count++] = {start, start + part_width, 0, strip_height};
         }
     }
     while (tape_rect_next < tape_rect_count) {
@@ -358,7 +351,7 @@ uint32_t Screen::present_tape(unsigned y) {
         ++tape_rect_next;
         tape_rect_ready = false;
     }
-    if (!reel_partial && tape_rect_count && tape_buffer(MK61_BUFFER_WRITE, offset, strip, tape_band_bytes))
+    if (tape_handle && !reel_partial && tape_rect_count && tape_buffer(MK61_BUFFER_WRITE, offset, strip, tape_band_bytes))
         tape_valid |= bit;
     if (phase_bits == 7 && band < reel_bands) {
         tape_art->displayed_phase[0][band] = phase(0);
