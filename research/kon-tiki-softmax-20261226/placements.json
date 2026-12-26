@@ -1,0 +1,350 @@
+{
+  "seed13": {
+    "netlist_sha256": "99627ec7811529f9d61ef7eabcd641c88021f138a35e17dde70d3f8273254d80",
+    "routed_sha256": "84b3b5979edfe5a1362091753a4da4c661a658032e407177950a81857d2dead1",
+    "fixed_cells": 0,
+    "paths": {
+      "separate_dsp.dot.commands.read_clk": {
+        "start": {
+          "cell": "separate_dsp.dot.activations.0.0",
+          "loc": [
+            10,
+            27
+          ],
+          "port": "DO8"
+        },
+        "end": {
+          "cell": "separate_dsp.dot.dot_activations_DFF_Q_55",
+          "loc": [
+            4,
+            48
+          ],
+          "port": "D"
+        },
+        "half_cycle": false,
+        "delay_ps": 4381
+      },
+      "divided_dsp_clk": {
+        "start": {
+          "cell": "independent_memory.bridge.following_lines_DFFE_Q_4",
+          "loc": [
+            8,
+            10
+          ],
+          "port": "Q"
+        },
+        "end": {
+          "cell": "independent_memory.memory.sd_addr_DFFNRE_Q_6",
+          "loc": [
+            3,
+            7
+          ],
+          "port": "CE"
+        },
+        "half_cycle": true,
+        "delay_ps": 6960
+      },
+      "clk": {
+        "start": {
+          "cell": "model.silu.cooldown_DFFRE_Q_2",
+          "loc": [
+            14,
+            5
+          ],
+          "port": "Q"
+        },
+        "end": {
+          "cell": "model.compact_address_DFFE_Q_2",
+          "loc": [
+            19,
+            11
+          ],
+          "port": "D"
+        },
+        "half_cycle": false,
+        "delay_ps": 9155
+      }
+    },
+    "fmax": {
+      "clk": {
+        "achieved": 109.22993469238281,
+        "constraint": 108.0030288696289
+      },
+      "divided_dsp_clk": {
+        "achieved": 71.83908081054688,
+        "constraint": 63.00006103515625
+      },
+      "separate_dsp.dot.commands.read_clk": {
+        "achieved": 228.25839233398438,
+        "constraint": 252.01612854003906
+      }
+    },
+    "slack_ps": {
+      "separate_dsp.dot.commands.read_clk": -413,
+      "divided_dsp_clk": 976,
+      "clk": 104
+    },
+    "passed": false
+  },
+  "seed9": {
+    "netlist_sha256": "99627ec7811529f9d61ef7eabcd641c88021f138a35e17dde70d3f8273254d80",
+    "routed_sha256": "edbcbfc0332b0d5540d0409c1fedce59b518af2cc0662cb9958c6d754c3646b8",
+    "fixed_cells": 0,
+    "paths": {
+      "separate_dsp.dot.commands.read_clk": {
+        "start": {
+          "cell": "separate_dsp.dot.testing_DFFE_Q",
+          "loc": [
+            2,
+            19
+          ],
+          "port": "Q"
+        },
+        "end": {
+          "cell": "separate_dsp.dot.issue_lane_DFFE_Q",
+          "loc": [
+            5,
+            28
+          ],
+          "port": "CE"
+        },
+        "half_cycle": false,
+        "delay_ps": 4465
+      },
+      "divided_dsp_clk": {
+        "start": {
+          "cell": "independent_memory.bridge.following_lines_DFFE_Q_4",
+          "loc": [
+            12,
+            12
+          ],
+          "port": "Q"
+        },
+        "end": {
+          "cell": "independent_memory.memory.sd_addr_DFFNRE_Q_1",
+          "loc": [
+            14,
+            11
+          ],
+          "port": "CE"
+        },
+        "half_cycle": true,
+        "delay_ps": 7707
+      },
+      "clk": {
+        "start": {
+          "cell": "transport.command_code_DFFE_Q_2",
+          "loc": [
+            22,
+            49
+          ],
+          "port": "Q"
+        },
+        "end": {
+          "cell": "transport.state_DFF_Q_19",
+          "loc": [
+            15,
+            49
+          ],
+          "port": "D"
+        },
+        "half_cycle": false,
+        "delay_ps": 9507
+      }
+    },
+    "fmax": {
+      "clk": {
+        "achieved": 105.18565368652344,
+        "constraint": 108.0030288696289
+      },
+      "divided_dsp_clk": {
+        "achieved": 64.87609100341797,
+        "constraint": 63.00006103515625
+      },
+      "separate_dsp.dot.commands.read_clk": {
+        "achieved": 223.9641571044922,
+        "constraint": 252.01612854003906
+      }
+    },
+    "slack_ps": {
+      "separate_dsp.dot.commands.read_clk": -497,
+      "divided_dsp_clk": 229,
+      "clk": -248
+    },
+    "passed": false
+  },
+  "seed17": {
+    "netlist_sha256": "99627ec7811529f9d61ef7eabcd641c88021f138a35e17dde70d3f8273254d80",
+    "routed_sha256": "6c917b6eb7dd977db12a924b67d5f503af0f001bdbec486219c949b90f1c93f2",
+    "fixed_cells": 0,
+    "paths": {
+      "separate_dsp.dot.commands.read_clk": {
+        "start": {
+          "cell": "separate_dsp.dot.active_first_weights_DFFE_Q_8",
+          "loc": [
+            15,
+            12
+          ],
+          "port": "Q"
+        },
+        "end": {
+          "cell": "separate_dsp.dot.fetched_weights_DFF_Q_7",
+          "loc": [
+            8,
+            28
+          ],
+          "port": "D"
+        },
+        "half_cycle": false,
+        "delay_ps": 4366
+      },
+      "divided_dsp_clk": {
+        "start": {
+          "cell": "independent_memory.bridge.following_lines_DFFE_Q_4",
+          "loc": [
+            7,
+            11
+          ],
+          "port": "Q"
+        },
+        "end": {
+          "cell": "independent_memory.memory.sd_addr_DFFNRE_Q_2",
+          "loc": [
+            4,
+            6
+          ],
+          "port": "CE"
+        },
+        "half_cycle": true,
+        "delay_ps": 7717
+      },
+      "clk": {
+        "start": {
+          "cell": "model.descriptor[1]_DFFE_Q_22",
+          "loc": [
+            26,
+            4
+          ],
+          "port": "Q"
+        },
+        "end": {
+          "cell": "model.ram_address_DFFE_Q_1",
+          "loc": [
+            13,
+            19
+          ],
+          "port": "D"
+        },
+        "half_cycle": false,
+        "delay_ps": 10240
+      }
+    },
+    "fmax": {
+      "clk": {
+        "achieved": 97.65625,
+        "constraint": 108.0030288696289
+      },
+      "divided_dsp_clk": {
+        "achieved": 64.7920150756836,
+        "constraint": 63.00006103515625
+      },
+      "separate_dsp.dot.commands.read_clk": {
+        "achieved": 229.04258728027344,
+        "constraint": 252.01612854003906
+      }
+    },
+    "slack_ps": {
+      "separate_dsp.dot.commands.read_clk": -398,
+      "divided_dsp_clk": 219,
+      "clk": -981
+    },
+    "passed": false
+  },
+  "seed9_fixed": {
+    "netlist_sha256": "99627ec7811529f9d61ef7eabcd641c88021f138a35e17dde70d3f8273254d80",
+    "routed_sha256": "5f8800adabff4f30a564e57e10e0c5c582abf628d7cffc0f55ae50a4148c877e",
+    "fixed_cells": 1615,
+    "paths": {
+      "separate_dsp.dot.commands.read_clk": {
+        "start": {
+          "cell": "separate_dsp.dot.dot.pairs[2]_DFF_Q_7",
+          "loc": [
+            10,
+            51
+          ],
+          "port": "Q"
+        },
+        "end": {
+          "cell": "separate_dsp.dot.dot.right_DFF_Q_2",
+          "loc": [
+            25,
+            30
+          ],
+          "port": "D"
+        },
+        "half_cycle": false,
+        "delay_ps": 4033
+      },
+      "divided_dsp_clk": {
+        "start": {
+          "cell": "independent_memory.bridge.sdram_write_DFFE_Q",
+          "loc": [
+            9,
+            14
+          ],
+          "port": "Q"
+        },
+        "end": {
+          "cell": "independent_memory.memory.sd_addr_DFFNRE_Q_8",
+          "loc": [
+            2,
+            11
+          ],
+          "port": "CE"
+        },
+        "half_cycle": true,
+        "delay_ps": 7048
+      },
+      "clk": {
+        "start": {
+          "cell": "transport.command_code_DFFE_Q",
+          "loc": [
+            21,
+            48
+          ],
+          "port": "Q"
+        },
+        "end": {
+          "cell": "transport.status_DFFRE_Q",
+          "loc": [
+            13,
+            39
+          ],
+          "port": "RESET"
+        },
+        "half_cycle": false,
+        "delay_ps": 9437
+      }
+    },
+    "fmax": {
+      "clk": {
+        "achieved": 105.96587371826172,
+        "constraint": 108.0030288696289
+      },
+      "divided_dsp_clk": {
+        "achieved": 70.9421157836914,
+        "constraint": 63.00006103515625
+      },
+      "separate_dsp.dot.commands.read_clk": {
+        "achieved": 247.95437622070312,
+        "constraint": 252.01612854003906
+      }
+    },
+    "slack_ps": {
+      "separate_dsp.dot.commands.read_clk": -65,
+      "divided_dsp_clk": 888,
+      "clk": -178
+    },
+    "passed": false
+  }
+}
