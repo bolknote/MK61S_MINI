@@ -25,6 +25,9 @@ def run(args, build):
     # This fixture consumes a full chain synchronously. The Wide handoff test
     # covers the actual asynchronous DMA start and IRQ path separately.
     prefill=source[source.index('const mk61_service_color_frame* Panel::following_color_strip'):source.index('u16* Panel::chain_buffer')]
+    raster16='bool Panel::raster16_window(' in source
+    if raster16:
+        prefill+=source[source.index('bool Panel::raster16_window('):source.index('u32 Panel::start_chain_dma(')]
     prefill+='void Panel::start_queued_chain() {}\n'
     body=prefill+source[source.index(transfer):source.index(end)]
     extracted=build/'picocalc_panel_production.inc'
@@ -33,6 +36,8 @@ def run(args, build):
              '-DMK61_PICOCALC_LCD_COLOR_CHAIN=1','-DMK61_PICOCALC_LCD_SPI_HZ=12500000',
              '-I'+str(build),'-I'+str(args.source_root.resolve()/'ports/picocalc'),
              '-I'+str(args.source_root.resolve()/'code')]
+    if raster16:
+        command.append('-DMK61_TEST_RASTER16')
     if os.environ.get('MK61_TEST_SANITIZERS')=='1':
         command+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
     if args.contiguous_wide is not None:

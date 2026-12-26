@@ -320,7 +320,14 @@ bool Panel::color_history(ColorHistory& out) const {
 }
 Panel::ColorChainTiming Panel::color_chain_timing() const {
     return {color_chain_bytes_.load(std::memory_order_relaxed),color_chain_setup_us_.load(std::memory_order_relaxed),
-            color_chain_dma_us_.load(std::memory_order_relaxed),color_chain_pauses_.load(std::memory_order_relaxed)};
+            color_chain_dma_us_.load(std::memory_order_relaxed),color_chain_pauses_.load(std::memory_order_relaxed),
+            raster16_windows_.load(std::memory_order_relaxed),raster16_stalls_.load(std::memory_order_relaxed),
+            raster16_prefills_.load(std::memory_order_relaxed)};
+}
+bool Panel::set_raster16(bool enable) {
+    if(color_active_ || color_scroll_.open || io_worker::frame_pending()) return false;
+    raster16_enabled_=enable;
+    return true;
 }
 u32 Panel::color_palette(const u16* colors) {
     if(!colors) return 0;
@@ -515,7 +522,7 @@ u32 Panel::color(u32 operation,const void* payload) {
             if(color_inverted_) {command(0x21);color_inverted_=false;}
             // An aborted transaction has not published its target origin.
             if(color_scroll_.open) scroll_=scroll_configured_?
-                lcd::Scroll{configured_region_,configured_start_-configured_region_.top}:lcd::Scroll{};
+                lcd::Scroll{configured_region_,unsigned(configured_start_)-configured_region_.top}:lcd::Scroll{};
             color_scroll_.reset();color_active_=false;valid_=false;color_frames_[color_slot_]={};
         }
         if(color_spi_request_) (void)color_clock(0);
@@ -635,7 +642,8 @@ const mk61_service_color_frame* Panel::following_color_strip(const mk61_service_
     const auto job=io_worker::following_frame(this);
     const mk61_service_color_frame* const next=job==transfer_color_slot<0>?&color_frames_[0]:
         job==transfer_color_slot<1>?&color_frames_[1]:nullptr;
-    if(!next || next->width!=Screen::WIDTH || next->y!=current.y+current.height ||
+    if(!next || next->x!=current.x || next->width!=current.width || next->y!=current.y+current.height ||
+       (current.width!=Screen::WIDTH && !raster16_window(*next,{next->x,next->y,next->width,next->height})) ||
        std::memcmp(next->palette,current.palette,sizeof(current.palette))) return nullptr;
     return next;
 }
@@ -666,6 +674,45 @@ unsigned Panel::publish_prefilled(unsigned count) {
     }
     return slot;
 }
+// A centred 256x16 INDEX4 window fits in four complete RGB565 blocks.
+// No descriptor needs an IRQ refill. Keep the packed copies for the CRC,
+// image comparison and repaint, including when both FIFO slots are in use.
+bool Panel::raster16_window(const mk61_service_color_frame& f,const lcd::Rect& rect) const {
+    return f.width==256 && f.height==16 && f.x==32 && f.pixel_bytes==2048 &&
+           rect.x==f.x && rect.y==f.y && rect.width==f.width && rect.height==f.height &&
+           lcd::Index4Pairs::supports(f.format) && color_scroll_.open && !scroll_.offset &&
+           scroll_.region==lcd::Region{0,Screen::HEIGHT} && update_.count==1 &&
+           (f.pixels==(const u8*)previous_ || f.pixels==(const u8*)previous_+COLOR_SLOT_BYTES);
+}
+void Panel::prepare_raster16(const mk61_service_color_frame& f,lcd::Segment* blocks) {
+    io_worker::FrameDeadlineScope frame_trace(WorkerDeadlineTrace::LCD_PREPARE);
+    constexpr unsigned width=256,packed=width*16/2;
+    static_assert(3*width*sizeof(u16)<=sizeof(scanlines) && sizeof(scanlines)==sizeof(chained_scanlines));
+    static_assert(2*COLOR_SLOT_BYTES+4*width*sizeof(u16)<=sizeof(previous_));
+    static_assert(packed+6*width*sizeof(u16)<=COLOR_SLOT_BYTES);
+    // The last six rows are local to this slot. Once they are on the wire,
+    // all three shared buffers can be reused by the next queued window.
+    const unsigned slot=f.pixels==previous_bytes()?0:1;
+    blocks[0]={3*width,(uintptr_t)scanlines};
+    blocks[1]={3*width,(uintptr_t)chained_scanlines};
+    blocks[2]={4*width,(uintptr_t)(previous_bytes()+2*COLOR_SLOT_BYTES)};
+    blocks[3]={6*width,(uintptr_t)(previous_bytes()+slot*COLOR_SLOT_BYTES+packed)};
+    const u8* src=f.pixels;
+    for(unsigned i=0;i<4;++i) {
+        const auto& segment=blocks[i];
+        const unsigned pairs=segment.count/2;
+        index4_pairs_.expand_aligned(src,reinterpret_cast<u16*>(segment.source),pairs);
+        src+=pairs;
+    }
+}
+void Panel::publish_raster16(const mk61_service_color_frame& f) {
+    static_assert(lcd::Stream::CAPACITY>=9);
+    stream_.count=4;
+    if(prefilled_frame_==&f)
+        std::memcpy(stream_.segments,stream_.segments+5,4*sizeof(lcd::Segment));
+    else prepare_raster16(f,stream_.segments);
+    stream_.segments[4]={};
+}
 u32 Panel::start_chain_dma(unsigned total,bool timed,const mk61_service_color_frame* wide,unsigned next_slot) {
     auto control=dma_channel_get_default_config((unsigned)dma_control_);
     channel_config_set_transfer_data_size(&control,DMA_SIZE_32);
@@ -686,17 +733,76 @@ u32 Panel::start_chain_dma(unsigned total,bool timed,const mk61_service_color_fr
 }
 void Panel::start_queued_chain() {
     // The current strip has retired, SPI is still in pixel mode and the
-    // worker FIFO owns the successor. Its first two RGB565 blocks are ready.
-    if(!window_continues_ || !prefilled_frame_ || prefilled_blocks_!=2 || get_core_num()!=1) return;
+    // worker FIFO owns the successor. Wide has two RGB565 blocks ready,
+    // Raster 16C has all four.
+    if(!window_continues_ || !prefilled_frame_ || get_core_num()!=1) return;
     const auto& f=*prefilled_frame_;
+    if(prefilled_blocks_!=(f.width==Screen::WIDTH?2:4)) return;
     const lcd::Rect rect{f.x,f.y,f.width,f.height};
     const u32 setup=time_us_32();
-    stream_.reset(rect);
-    const unsigned free_slot=publish_prefilled(prefilled_blocks_);
+    unsigned free_slot=0;
+    if(f.width==Screen::WIDTH) {
+        stream_.reset(rect);
+        free_slot=publish_prefilled(prefilled_blocks_);
+    } else publish_raster16(f);
     auto& irq=lcd::wide_refill;
-    irq.started_us=start_chain_dma(f.width*f.height,true,&f,free_slot);
+    irq.started_us=start_chain_dma(f.width*f.height,true,f.width==Screen::WIDTH?&f:nullptr,free_slot);
     irq.setup_us=irq.started_us-setup;
     chain_prestarted_=true;
+}
+bool Panel::transfer_raster16(const mk61_service_color_frame& f,u32& pauses) {
+    io_worker::FrameDeadlineScope frame_trace(WorkerDeadlineTrace::LCD_WAIT);
+    auto& timer=lcd::wide_refill;
+    if(!chain_prestarted_) {
+        const u32 setup=time_us_32();
+        configure_dma();
+        publish_raster16(f);
+        timer.started_us=start_chain_dma(f.width*f.height,true,nullptr,0);
+        timer.setup_us=timer.started_us-setup;
+    }
+    chain_prestarted_=false;prefilled_frame_=nullptr;prefilled_blocks_=0;
+    const u64 limit=time_us_64()+1000000;
+    const bool pair=!color_clear_ && (f.format&MK61_COLOR_PRESERVE_OUTSIDE);
+    {
+        io_worker::FrameDeadlineScope trace(WorkerDeadlineTrace::LCD_CRC);
+        strip_crc_=dma_support::crc32(f.pixels,f.pixel_bytes,[] {io_worker::service();});
+        strip_crc_ready_=true;
+    }
+    const auto loaded=[&] {
+        return (dma_hw->ch[dma_control_].read_addr-(uintptr_t)stream_.segments)/sizeof(lcd::Segment);
+    };
+    while(dma_channel_is_busy((unsigned)dma_rx_) || dma_channel_is_busy((unsigned)dma_tx_) ||
+          dma_channel_is_busy((unsigned)dma_control_) || loaded()!=5) {
+        if(time_us_64()>=limit) { abort_dma();return false; }
+        // A quiet null before the terminator is a real stop. Only resume
+        // at a verified descriptor boundary after the SPI FIFO has drained.
+        if(!dma_channel_is_busy((unsigned)dma_control_) && !dma_channel_is_busy((unsigned)dma_tx_) &&
+           !spi_is_busy(spi1) && !spi_is_readable(spi1)) {
+            __dmb();
+            const unsigned left=dma_hw->ch[dma_rx_].transfer_count;
+            const unsigned cursor=loaded();
+            if(left && cursor && cursor<=stream_.count) {
+                unsigned expected=0;
+                for(unsigned i=cursor-1;i<stream_.count;++i) expected+=stream_.segments[i].count;
+                if(expected==left) {
+                    ++pauses;
+                    dma_channel_set_read_addr((unsigned)dma_control_,stream_.segments+cursor-1,true);
+                }
+            }
+        }
+        if(pair && !prefilled_frame_ && loaded()==4 && !dma_channel_is_busy((unsigned)dma_control_) &&
+           dma_channel_is_busy((unsigned)dma_tx_)) {
+            if(const auto* next=following_color_strip(f)) {
+                // Leave the active descriptors and null terminator untouched.
+                prepare_raster16(*next,stream_.segments+5);
+                prefilled_frame_=next;prefilled_blocks_=4;
+                raster16_prefills_.store(raster16_prefills_.load(std::memory_order_relaxed)+1,std::memory_order_relaxed);
+            }
+        }
+        io_worker::wait_for_progress();
+    }
+    while(spi_is_busy(spi1)) tight_loop_contents();
+    return true;
 }
 bool Panel::transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_color_frame* frame) {
     io_worker::FrameDeadlineScope frame_trace(WorkerDeadlineTrace::LCD_WAIT);
@@ -706,7 +812,9 @@ bool Panel::transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_
         (pages_active_ || rect.width>=lcd::Index4Pairs::pixels_per_step);
     const bool full_indexed_strip=indexed_pairs && rect.width==Screen::WIDTH &&
         frame->pixel_bytes<=COLOR_SLOT_BYTES && color_scroll_.open && !scroll_.offset;
-    const u32 setup_started=full_indexed_strip?time_us_32():0;
+    const bool raster16=frame && raster16_window(*frame,rect);
+    const bool timed=full_indexed_strip || raster16;
+    const u32 setup_started=timed?time_us_32():0;
     const u32 initial_pauses=pauses;
     const bool prestarted=chain_prestarted_;
     chain_prestarted_=false;
@@ -758,7 +866,7 @@ bool Panel::transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_
     while(prepared<2 && prepared<stream_.count) descriptor(prepared++);
     const unsigned total=rect.width*rect.height;
     const u32 dma_started=prestarted?lcd::wide_refill.started_us:
-        start_chain_dma(total,full_indexed_strip,irq_refill?frame:nullptr,slot);
+        start_chain_dma(total,timed,irq_refill?frame:nullptr,slot);
     const u32 setup_us=prestarted?lcd::wide_refill.setup_us:dma_started-setup_started;
     const u64 limit=time_us_64()+1000000;
     const auto loaded=[&] {
@@ -823,7 +931,7 @@ bool Panel::transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_
         io_worker::wait_for_progress();
     }
     while(spi_is_busy(spi1)) tight_loop_contents();
-    if(full_indexed_strip) {
+    if(timed) {
         const u32 dma_us=time_us_32()-dma_started;
         // Only core 1 writes these totals. Core 0 samples them for status.
         const auto add=[](std::atomic<u32>& sum,u32 value) {
@@ -982,8 +1090,10 @@ bool Panel::transfer_color_rect(const mk61_service_color_frame& frame,const lcd:
 bool Panel::transfer_color_window(const mk61_service_color_frame& frame,const lcd::Rect& rect,unsigned physical_y,
                                   bool background,u32& strips,u32& pauses) {
     io_worker::FrameDeadlineScope frame_trace(WorkerDeadlineTrace::LCD_CONTROL);
+    const bool raster16=MK61_PICOCALC_LCD_COLOR_CHAIN && chained_dma() && !background && raster16_window(frame,rect);
+    const bool fast16=raster16 && raster16_enabled_;
     const bool mode3=MK61_PICOCALC_LCD_COLOR_CHAIN && chained_dma() && !background &&
-        rect.width==Screen::WIDTH && lcd::Index4Pairs::supports(frame.format) &&
+        (rect.width==Screen::WIDTH || fast16) && lcd::Index4Pairs::supports(frame.format) &&
         frame.pixel_bytes<=COLOR_SLOT_BYTES && color_scroll_.open && !scroll_.offset;
     const bool can_pair=mode3 && !color_clear_ && update_.count==1 &&
         frame.format==(MK61_COLOR_INDEX4|MK61_COLOR_PRESERVE_OUTSIDE) &&
@@ -1037,6 +1147,23 @@ bool Panel::transfer_color_window(const mk61_service_color_frame& frame,const lc
         start_scanline(scanlines,pixels);
         ok=finish_scanline(true);
         ++strips;
+    } else if(raster16) {
+        const u32 before=pauses;
+        ok=fast16?transfer_raster16(frame,pauses):transfer_chain(rect,pauses,&frame);
+        strips+=stream_.count;
+        const auto add=[](std::atomic<u32>& sum,u32 value) {
+            sum.store(sum.load(std::memory_order_relaxed)+value,std::memory_order_relaxed);
+        };
+        add(raster16_stalls_,pauses-before);
+        if(ok) add(raster16_windows_,1);
+        if(fast16) {
+            add(color_chain_pauses_,pauses-before);
+            if(ok) {
+                add(color_chain_bytes_,pixels*2);
+                add(color_chain_setup_us_,lcd::wide_refill.setup_us);
+                add(color_chain_dma_us_,time_us_32()-lcd::wide_refill.started_us);
+            }
+        }
     } else if(MK61_PICOCALC_LCD_COLOR_CHAIN && chained_dma()) {
         ok=transfer_chain(rect,pauses,&frame);strips+=stream_.count;
     } else {

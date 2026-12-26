@@ -63,7 +63,7 @@ public:
         static constexpr unsigned CAPACITY=16;
         u32 frames=0,crc[CAPACITY]={};
     };
-    struct ColorChainTiming {u32 bytes,setup_us,dma_us,pauses;};
+    struct ColorChainTiming {u32 bytes,setup_us,dma_us,pauses,windows16,stalls16,prefills16;};
     void init();
     bool flush(const Screen& screen);
     u32 color(u32 operation,const void* payload=nullptr);
@@ -100,6 +100,8 @@ public:
     u32 chain_pauses() const { return last_pauses_.load(std::memory_order_relaxed); }
     u32 queued_strips() const { return queued_strips_; }
     ColorChainTiming color_chain_timing() const;
+    bool raster16_enabled() const { return raster16_enabled_; }
+    bool set_raster16(bool enable);
     u32 scrolls() const { return scrolls_.load(std::memory_order_relaxed); }
     u32 scrolled_rows() const { return scrolled_rows_.load(std::memory_order_relaxed); }
     unsigned scroll_offset() const { return scroll_.offset; }
@@ -141,7 +143,7 @@ private:
     u32 pages_scan_changed_at_=0;
     mk61_service_color_frame color_frames_[2]{};
     u8 color_slot_=0;
-    bool chain_prestarted_=false;
+    bool chain_prestarted_=false,raster16_enabled_=true;
     u32 queued_strips_=0;
     lcd::Index4Pairs index4_pairs_;
     u16 color_palette_[64]{};
@@ -151,12 +153,14 @@ private:
     lcd::ColorScroll color_scroll_;
     lcd::Region configured_region_;
     bool scroll_configured_=false;
-    unsigned configured_start_=0,pending_scroll_rows_=0;
+    u16 configured_start_=0,pending_scroll_rows_=0;
     std::atomic<u32> scrolls_{0},scrolled_rows_{0};
     u16 discard_=0;
-    int dma_tx_=-1,dma_rx_=-1,dma_control_=-1;
+    // RP2040 channel numbers are 0..11, with -1 for unclaimed channels.
+    int8_t dma_tx_=-1,dma_rx_=-1,dma_control_=-1;
     std::atomic<u32> last_strips_{0},last_pauses_{0};
     std::atomic<u32> color_chain_bytes_{0},color_chain_setup_us_{0},color_chain_dma_us_{0},color_chain_pauses_{0};
+    std::atomic<u32> raster16_windows_{0},raster16_stalls_{0},raster16_prefills_{0};
     void configure_dma(bool chain=true);
     u32 color_clock(u32 hz);
     void apply_clock();
@@ -178,6 +182,10 @@ private:
     bool prefill_queued_color(const mk61_service_color_frame& current,u16* pixels,unsigned buffer,unsigned block);
     u16* chain_buffer(unsigned slot);
     unsigned publish_prefilled(unsigned count);
+    bool raster16_window(const mk61_service_color_frame& frame,const lcd::Rect& rect) const;
+    void prepare_raster16(const mk61_service_color_frame& frame,lcd::Segment* blocks);
+    void publish_raster16(const mk61_service_color_frame& frame);
+    bool transfer_raster16(const mk61_service_color_frame& frame,u32& pauses);
     u32 start_chain_dma(unsigned total,bool timed,const mk61_service_color_frame* wide,unsigned next_slot);
     void start_queued_chain();
     bool transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_color_frame* frame=nullptr);

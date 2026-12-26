@@ -36,6 +36,10 @@ public:
 #define private public
 #include "hardware.hpp"
 #undef private
+#ifdef MK61_TEST_RASTER16
+#include "lcd_wide_dma.hpp"
+namespace picocalc::lcd { WideRefill wide_refill{}; }
+#endif
 
 namespace picocalc {
 namespace {
@@ -142,8 +146,12 @@ u32 spi_set_baudrate(int,u32 requested) {
     ++clock_changes;hardware_spi_hz=requested>=24000000?24000000:12000000;
     return hardware_spi_hz;
 }
-u16 scanlines[lcd::STRIP_ROWS*lcd::WIDTH]{};
+alignas(4) u16 scanlines[lcd::STRIP_ROWS*lcd::WIDTH]{};
 u64 clock_now=0;
+#ifdef MK61_TEST_RASTER16
+alignas(4) u16 chained_scanlines[lcd::STRIP_ROWS*lcd::WIDTH]{};
+u32 time_us_32() { return u32(clock_now); }
+#endif
 u64 time_us_64() { return ++clock_now; }
 void busy_wait_us(unsigned) {}
 void gpio_put(unsigned pin,bool high) { if(pin==CS) controller.cs_high=high; }
@@ -209,6 +217,18 @@ bool Panel::transfer_chain(const lcd::Rect& rect,u32&,const mk61_service_color_f
     }
     return true;
 }
+#ifdef MK61_TEST_RASTER16
+bool Panel::transfer_raster16(const mk61_service_color_frame& frame,u32&) {
+    lcd::wide_refill.started_us=time_us_32();
+    publish_raster16(frame);
+    for(unsigned i=0;i<stream_.count;++i) {
+        const auto& segment=stream_.segments[i];
+        controller.pixels(reinterpret_cast<const u16*>(segment.source),segment.count);
+        if(!finish_scanline()) return false;
+    }
+    return true;
+}
+#endif
 bool Panel::transfer_fill(u16 color,unsigned width,unsigned height) {
     for(unsigned x=0;x<width;++x) scanlines[x]=color;
     for(unsigned y=0;y<height;++y) {
@@ -553,6 +573,49 @@ void color_queue_session(bool chain) {
     controller.run();
     std::printf("Panel fixed INDEX4 queue chain=%u: two owned slots, pixels, CRC, drain and failed-DMA retry PASS\n",chain);
 }
+#ifdef MK61_TEST_RASTER16
+void queued_raster16_windows() {
+    controller=Controller{};Panel panel;
+    panel.dma_tx_=0;panel.dma_rx_=1;panel.dma_control_=2;
+    controller.colors.fill(0xa55a);
+    mk61_service_color_scroll scroll{0,320,0,0};
+    require(panel.color(MK61_COLOR_SCROLL_BEGIN,&scroll)==3,"begin centered Raster 16C transaction");
+    std::array<u8,256*16/2> pixels{};
+    mk61_service_color_frame frame{};
+    frame.x=32;frame.width=256;frame.height=16;
+    frame.pixels=pixels.data();frame.pixel_bytes=pixels.size();
+    frame.format=MK61_COLOR_INDEX4|MK61_COLOR_PRESERVE_OUTSIDE;
+    for(unsigned i=0;i<16;++i) frame.palette[i]=(u16)(0x100+i);
+    const auto index=[](unsigned y,unsigned x) { return (y*3+x/7+y/16)%16; };
+    const auto submit=[&](unsigned strip) {
+        frame.y=64+16*strip;
+        for(unsigned row=0;row<16;++row) for(unsigned x=0;x<256;x+=2)
+            pixels[row*128+x/2]=(u8)((index(frame.y+row,x)<<4)|index(frame.y+row,x+1));
+        require(panel.color(MK61_COLOR_PRESENT,&frame)==1,"queue Raster 16C strip");
+    };
+    constexpr bool contiguous=MK61_PICOCALC_LCD_CONTIGUOUS_WIDE;
+    submit(0);
+    require(!panel.set_raster16(false),"no driver change during a frame");
+    for(unsigned strip=0;strip<12;++strip) {
+        if(strip<11) submit(strip+1);
+        controller.run();
+        const bool closed=strip==11 || (!contiguous && strip%2==1);
+        require(controller.cs_high==closed && controller.spi_mode==(closed?0U:3U),
+                "Raster 16C releases SPI at the end of the window");
+    }
+    for(u8 command:{0x2a,0x2b,0x2c})
+        require(controller.count(command)==(contiguous?1U:6U),"centered GRAM address/write commands");
+    const auto timing=panel.color_chain_timing();
+    require(timing.windows16==12 && timing.stalls16==0 && timing.bytes==256*192*2,
+            "Raster 16C accounts for each completed strip");
+    for(unsigned y=0;y<Controller::GRAM_ROWS;++y) for(unsigned x=0;x<320;++x)
+        require(controller.colors[y*320+x]==(y>=64 && y<256 && x>=32 && x<288?
+            frame.palette[index(y,x-32)]:0xa55a),"centered Raster 16C keeps all four margins intact");
+    require(panel.color(MK61_COLOR_SCROLL_END)==1,"commit centered screen");controller.run();
+    panel.color(MK61_COLOR_END);
+    require(panel.set_raster16(false),"driver change allowed when idle");
+}
+#endif
 void queued_wide_windows() {
     controller=Controller{};Panel panel;
     panel.dma_tx_=0;panel.dma_rx_=1;panel.dma_control_=2;
@@ -1051,6 +1114,9 @@ void frame_deadline_session() {
 }
 int main() {
     queued_prefill_rows();
+#ifdef MK61_TEST_RASTER16
+    queued_raster16_windows();
+#endif
     queued_wide_windows();
     unsigned failed=0;
     for(auto region:{picocalc::lcd::Region{40,240},picocalc::lcd::Region{42,238},picocalc::lcd::Region{0,320}}) {

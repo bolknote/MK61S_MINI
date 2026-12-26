@@ -43,6 +43,8 @@ struct Mock {
     bool selected=false;
     bool drain_before_trigger=false;
     unsigned skip_irq=0;
+    unsigned null_at=0,mode0=0,mode3=0;
+    bool centered16=false;
     unsigned core=1;
     bool stall=false;
     unsigned site=6;
@@ -52,6 +54,7 @@ struct Mock {
         auto& control=registers.ch[ctrl];
         auto segment=*reinterpret_cast<const lcd::Segment*>(control.read_addr);
         control.read_addr+=sizeof(lcd::Segment);
+        if(null_at && !--null_at) segment.source=0;
         pixels=reinterpret_cast<const u16*>(segment.source);
         registers.ch[tx].transfer_count=pixels?segment.count:0;
 #ifdef TEST_STOCK
@@ -131,18 +134,30 @@ u64 time_us_64() { return ++mock.usec; }
 u32 time_us_32() { return static_cast<u32>(time_us_64()); }
 void tight_loop_contents() { assert(false); }
 constexpr unsigned DC=0, CS=1, SPI_CPOL_0=0, SPI_CPHA_0=0, SPI_CPOL_1=1, SPI_CPHA_1=1, SPI_MSB_FIRST=0;
-void command(u8 op,const u8* =nullptr,unsigned =0) {
+void command(u8 op,const u8* data=nullptr,unsigned size=0) {
     assert(!mock.selected && !registers.ch[rx].transfer_count);
+    if(op==0x2a && mock.centered16) {
+        assert(size==4 && data[0]==0 && data[1]==32 && data[2]==1 && data[3]==31);
+    }
     if(op==0x2c) ++mock.windows;
 }
 void spi_set_format(Spi*,unsigned bits,unsigned cpol,unsigned cpha,unsigned) {
+    if(bits==16 && !cpol && !cpha) {
+        assert(mock.centered16 && mock.selected && !registers.ch[rx].transfer_count);
+        ++mock.mode0;
+        return;
+    }
     assert(!mock.selected && !registers.ch[rx].transfer_count);
     assert((bits==16 && cpol==1 && cpha==1) || (bits==8 && cpol==0 && cpha==0));
+    if(bits==16) ++mock.mode3;
 }
 void gpio_put(unsigned pin,bool high) {
     if(pin==CS) { assert(!registers.ch[rx].transfer_count); mock.selected=!high; }
 }
-void spi_write_blocking(Spi*,const u8*,unsigned) { assert(false); }
+void spi_write_blocking(Spi*,const u8* data,unsigned n) {
+    assert(mock.centered16 && mock.selected && n==1 && *data==0x2c);
+    ++mock.windows;
+}
 void busy_wait_us(unsigned time) { mock.usec+=time; }
 alignas(4) u16 scanlines[lcd::STRIP_ROWS*Screen::WIDTH],chained_scanlines[lcd::STRIP_ROWS*Screen::WIDTH];
 #include "gap.inc"
@@ -342,6 +357,91 @@ static void queued(unsigned mode,bool change_palette,bool delayed) {
 }
 
 #ifdef TEST_STOCK
+static void raster16(bool fast,unsigned null_at,unsigned dispatch) {
+    registers={}; mock={}; following=nullptr;
+    mock.null_at=null_at;
+    mock.centered16=true;
+    mock.usec=0xfffffff0u;
+    Panel panel;
+    panel.dma_tx_=tx; panel.dma_rx_=rx; panel.dma_control_=ctrl;
+    panel.raster16_enabled_=fast;
+    panel.color_scroll_.open=true;
+    panel.scroll_.region={0,Screen::HEIGHT};
+    std::vector<u16> expected;
+    unsigned checks[12]{};
+    const auto write_slot=[&](unsigned i) {
+        const unsigned slot=i%2;
+        auto& f=panel.color_frames_[slot];
+        f.x=32; f.y=64+16*i; f.width=256; f.height=16;
+        f.pixel_bytes=2048; f.format=MK61_COLOR_INDEX4|MK61_COLOR_PRESERVE_OUTSIDE;
+        auto* data=panel.previous_bytes()+slot*Panel::COLOR_SLOT_BYTES;
+        f.pixels=data;
+        for(unsigned j=0;j<16;++j) f.palette[j]=0x1234*j+(i>=5);
+        for(unsigned j=0;j<f.pixel_bytes;++j) {
+            data[j]=static_cast<u8>(i*31+j*19+j/123);
+            expected.push_back(f.palette[data[j]>>4]);
+            expected.push_back(f.palette[data[j]&15]);
+        }
+        checks[i]=dma_support::crc32(data,f.pixel_bytes,[]{});
+    };
+    write_slot(0);
+    for(unsigned i=0;i<12;++i) {
+        if(i<11) write_slot(i+1);
+        following=i==11?nullptr:(i%2?Panel::transfer_color_slot<0>:Panel::transfer_color_slot<1>);
+        panel.transfer_queued_color(i%2);
+        assert(!panel.failed_ && panel.frames_==i+1 && panel.color_history_.crc[i]==checks[i]);
+        for(unsigned j=i;j<=i+1 && j<12;++j) {
+            const auto& f=panel.color_frames_[j%2];
+            assert(dma_support::crc32(f.pixels,f.pixel_bytes,[]{})==checks[j]);
+        }
+        assert(!lcd::wide_refill.mask.load());
+        assert(!panel.chain_prestarted_ || (fast && i!=4 && i<11));
+        if(panel.chain_prestarted_) mock.progress(dispatch);
+    }
+    assert(mock.wire==expected && mock.starts==12 && !mock.aborts && !mock.selected);
+    assert(mock.resumes==(null_at?1u:0u) && panel.raster16_stalls_==mock.resumes);
+    assert(panel.color_chain_pauses_==mock.resumes && panel.color_chain_bytes_==12*8192);
+    assert(panel.raster16_windows_==12 && bool(panel.raster16_prefills_)==fast);
+    assert(mock.windows==(fast?2u:12u) && mock.mode0==(fast?0u:12u) && mock.mode3==(fast?2u:0u));
+}
+
+static void raster16_boundaries() {
+    registers={}; mock={}; following=nullptr;
+    Panel panel;
+    panel.dma_tx_=tx; panel.dma_rx_=rx; panel.dma_control_=ctrl;
+    panel.color_scroll_.open=true;
+    panel.scroll_.region={0,Screen::HEIGHT};
+    panel.update_.count=1;
+    const lcd::Rect rect{32,64,256,16};
+    auto& frame=panel.color_frames_[0];
+    frame.x=rect.x; frame.y=rect.y; frame.width=rect.width; frame.height=rect.height;
+    frame.pixels=panel.previous_bytes(); frame.pixel_bytes=2048;
+    frame.format=MK61_COLOR_INDEX4|MK61_COLOR_PRESERVE_OUTSIDE;
+    assert(panel.raster16_window(frame,rect));
+    assert(!panel.raster16_window(frame,{32,64,256,8}));
+    assert(!panel.raster16_window(frame,{33,64,255,16}));
+    panel.scroll_.offset=1;
+    assert(!panel.raster16_window(frame,rect));
+    panel.scroll_.offset=0;
+    auto& next=panel.color_frames_[1];
+    next=frame; next.y+=16; next.pixels=panel.previous_bytes()+Panel::COLOR_SLOT_BYTES;
+    following=Panel::transfer_color_slot<1>;
+    assert(panel.following_color_strip(frame)==&next);
+    ++next.y; assert(!panel.following_color_strip(frame)); --next.y;
+    ++next.x; assert(!panel.following_color_strip(frame)); --next.x;
+    next.width=320; next.x=0; next.pixel_bytes=2560;
+    assert(!panel.following_color_strip(frame));
+    panel.index4_pairs_.refresh(frame.palette);
+    u32 pauses=0;
+    mock.stall=true;
+    assert(!panel.transfer_raster16(frame,pauses));
+    assert(mock.aborts==3 && !panel.prefilled_frame_ && !panel.chain_prestarted_);
+    mock.stall=false;
+    mock.wire.clear();
+    assert(panel.transfer_raster16(frame,pauses));
+    assert(mock.wire.size()==4096 && !pauses && !panel.prefilled_frame_);
+}
+
 static void recovery() {
     registers={}; mock={}; following=nullptr;
     Panel panel;
@@ -374,6 +474,12 @@ static void recovery() {
 int main(int argc,char** argv) {
 #ifdef TEST_STOCK
     picocalc::recovery();
+    picocalc::raster16_boundaries();
+    for(unsigned dispatch:{0u,767u,768u,1536u,2559u,2560u,4095u,4096u,8192u})
+        for(unsigned stop=0;stop<=4;++stop) picocalc::raster16(true,stop,dispatch);
+    picocalc::raster16(false,0,0);
+    picocalc::raster16(false,2,0);
+    std::puts("PASS: 47 centred 16C sequences, A/B modes, injected DMA stops, RGB565 and CRCs");
     const unsigned first_mode=11,last_mode=11;
 #else
     const unsigned first_mode=8;
