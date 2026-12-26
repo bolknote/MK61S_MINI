@@ -34,15 +34,20 @@ WriteSession* writer=nullptr;
 // successive sector or terminal chunks. FF_FS_TINY keeps the sector window
 // in FATFS, so this adds no second 512-byte data cache. All local mutations
 // and media ownership changes close it before touching the filesystem.
-struct ReadCursor {
-    FIL file{};
+struct ChildCursor {
+    DIR directory{};
     char path[PATH_SIZE]{};
+    unsigned next=0;
+};
+struct ReadCursors {
+    FIL file{};
+    char path[PATH_SIZE]{}; // Nonempty exactly while the file is open.
     u32 revision=0;
-    bool open=false;
+    ChildCursor* children=nullptr;
 } reader;
 FRESULT close_reader() {
-    if(!reader.open) return FR_OK;
-    reader.open=false;
+    if(!reader.path[0]) return FR_OK;
+    reader.path[0]=0;
     return f_close(&reader.file);
 }
 void abort_write(WriteSession* value);
@@ -71,6 +76,7 @@ bool available() {
     return true;
 }
 bool start_transaction() {
+    release_child_cursor();
     if(!fail(close_reader())) return false;
     if(writer) abort_write(writer);
     if(!available()) return false;
@@ -138,6 +144,7 @@ bool contains(const char* name,const char* filter) {
 bool mount() {
     diagnostics::Scope measure(diagnostics::Point::STORAGE);
     if(usb) return available();
+    release_child_cursor();
     (void)close_reader();
     abort_write(writer);
     mounted = fail(f_mount(&filesystem, "", 1));
@@ -211,14 +218,14 @@ bool stat(const char* path, Entry& out) {
 bool read_range(const char* path, u32 offset, u8* out, unsigned count, unsigned& used) {
     diagnostics::Scope measure(diagnostics::Point::STORAGE);
     used = 0;
-    if(!path || std::strlen(path)>=PATH_SIZE) return fail(FR_INVALID_NAME);
+    if(!path || !*path || std::strlen(path)>=PATH_SIZE) return fail(FR_INVALID_NAME);
     if(!available() || (!out && count)) return false;
-    if(reader.open && (reader.revision!=generation || std::strcmp(reader.path,path)))
+    if(reader.path[0] && (reader.revision!=generation || std::strcmp(reader.path,path)))
         if(!fail(close_reader())) return false;
-    if(!reader.open) {
+    if(!reader.path[0]) {
         const auto result=f_open(&reader.file,path,FA_READ);
         if(result!=FR_OK) return fail(result);
-        std::strcpy(reader.path,path);reader.revision=generation;reader.open=true;
+        std::strcpy(reader.path,path);reader.revision=generation;
     }
     FRESULT result=FR_OK;
     if(offset < f_size(&reader.file)) {
@@ -250,6 +257,47 @@ bool write_range(const char* path,u32 offset,const u8* data,unsigned count) {
     if(ok) { ++generation;if(text_cache) text_cache->valid=false; }
     return ok;
 }
+void release_child_cursor() {
+    auto*& children=reader.children;
+    if(!children) return;
+    (void)f_closedir(&children->directory);
+    delete children;
+    children=nullptr;
+}
+
+// Keep a single forward cursor separate from the audio file cursor. Changing
+// the directory, seeking backwards or mutating the volume starts a new walk.
+ChildResult child(const char* path,unsigned index,Entry& out) {
+    auto*& children=reader.children;
+    diagnostics::Scope measure(diagnostics::Point::STORAGE);
+    if(!path || std::strlen(path)>=PATH_SIZE || !available()) return ChildResult::ERROR;
+    if(children && (index<children->next || std::strcmp(path,children->path))) release_child_cursor();
+    if(!children) {
+        children=new(std::nothrow) ChildCursor;
+        if(!children) return ChildResult::ERROR;
+        if(!fail(f_opendir(&children->directory,path))) {
+            delete children;children=nullptr;
+            return ChildResult::ERROR;
+        }
+        std::strcpy(children->path,path);
+    }
+    FILINFO info;
+    for(;;) {
+        const FRESULT result=f_readdir(&children->directory,&info);
+        if(result!=FR_OK || !info.fname[0]) {
+            release_child_cursor();
+            return fail(result)?ChildResult::END:ChildResult::ERROR;
+        }
+        if(info.fname[0]=='.' || storage_journal::reserved(info.fname)) continue;
+        if(children->next++!=index) continue;
+        static_assert(sizeof(info.fname)<=sizeof(out.name));
+        std::strcpy(out.name,info.fname);
+        out.directory=(info.fattrib&AM_DIR)!=0;
+        out.size=info.fsize>UINT32_MAX?UINT32_MAX:(u32)info.fsize;
+        return ChildResult::ENTRY;
+    }
+}
+
 bool list(const char* path, unsigned skip, Entry* out, unsigned capacity,
           unsigned& used, bool& more, const char* filter, ListView view) {
     diagnostics::Scope measure(diagnostics::Point::STORAGE);
@@ -629,6 +677,7 @@ void usb_eject() { if(usb) { (void)sd::sync(); ejected = true; } }
 bool begin_usb() {
     if(usb) return true;
     if(!sd::ready() && !sd::init()) return fail(FR_NOT_READY);
+    release_child_cursor();
     (void)close_reader();
     abort_write(writer);
     if(recovery_required && !mount()) return false;
@@ -659,6 +708,7 @@ bool force_end_usb() {
 }
 bool format() {
     if(usb || (!sd::ready() && !sd::init())) return fail(FR_NOT_READY);
+    release_child_cursor();
     (void)close_reader();
     abort_write(writer);
     storage_journal::reset();recovery_required=false;

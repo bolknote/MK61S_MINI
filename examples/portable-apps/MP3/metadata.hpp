@@ -22,6 +22,7 @@ struct Timing {
     uint32_t offset(uint32_t seconds) const;
 };
 bool ends_in_mp3(const char* name);
+void display_name(const char* utf8, char* out, unsigned capacity);
 void tags(File file, Tags& out);
 bool timing(File file, const Tags& tags, Timing& out);
 }

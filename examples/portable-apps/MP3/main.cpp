@@ -43,15 +43,18 @@ struct Player {
     bool strip_ready = false, scan_limit = false, shuffle = false, browsing = false, have_track = false,
          paused = false, output = false, playing = false, running = true, display_failed = false;
     bool deck_dirty = true, clock_running = false, have_animation_frames = false;
-    bool tape_pose_pending = false;
+    bool tape_pose_pending = false, caching = false;
     bool reel_running = false, reel_animation = false;
+    bool lcd_open = false, lcd_retry = false, lcd_supported = true;
     unsigned reel_ms = 0, reel_frames = 0;
-    bool hires_available = false, speakers = false;
+    bool hires_available = false, speakers = false, native_names = false;
     Quality quality = Quality::standard;
     uint8_t key_state[32]{};
 
-    bool call_file(unsigned operation, const char* name, uint32_t offset, void* data, unsigned size) {
+    unsigned call_file(unsigned operation, const char* name, uint32_t offset, void* data, unsigned size) {
         mk61_service_file_bytes request{name, data, offset, size};
+        if (native_names)
+            return services->call(MK61_SERVICE_FILE_BYTES, MK61_FILE_BYTES_NATIVE, operation, sizeof(request), &request);
         return services->call(MK61_SERVICE_FILE_BYTES, operation, 0, sizeof(request), &request);
     }
     static bool read(void* context, uint32_t offset, void* data, unsigned size) {
@@ -78,7 +81,7 @@ struct Player {
         return true;
     }
     bool child(const char* dir, unsigned raw, mk61_service_file_info& info) {
-        return call_file(MK61_FILE_BYTES_CHILD, dir, raw, &info, sizeof(info));
+        return call_file(MK61_FILE_BYTES_CHILD, dir, raw, &info, sizeof(info)) == 1;
     }
     bool entry(unsigned index, mk61_service_file_info& info) {
         return index < count && child(directory, work->entries[index] & entry_index, info);
@@ -87,7 +90,8 @@ struct Player {
         if (current >= tracks || std::strcmp(play_directory, directory)) return no_index;
         return work->playlist[current];
     }
-    void scan() {
+    unsigned scan(const char* active_name = nullptr) {
+        unsigned active = no_index;
         count = selected = first_visible = 0;
         scan_limit = false;
         message = nullptr;
@@ -97,14 +101,20 @@ struct Player {
             pump_audio();
             // FAT enumeration shares the SD bus with the stream.
             fill_audio();
-            if (!child(directory, raw, info)) break;
+            const auto result = call_file(MK61_FILE_BYTES_CHILD, directory, raw, &info, sizeof(info));
+            if (result != 1) {
+                if (!result && native_names) message = M8("Ошибка чтения папки");
+                break;
+            }
             if (info.directory || ends_in_mp3(info.name)) {
+                if (active_name && !std::strcmp(info.name, active_name)) active = count;
                 if (raw == playing) selected = count;
                 work->entries[count++] = (uint16_t)(raw | (info.directory ? folder : 0));
             }
             scan_limit = raw + 1 == max_entries;
         }
         keep_visible();
+        return active;
     }
     void keep_visible() {
         if (selected < first_visible) first_visible = selected;
@@ -203,7 +213,7 @@ struct Player {
         seek_seconds = at;
         enqueued = 0;
         if (output) work->queue.discard();
-        else work->queue.reset();
+        else work->queue.clear_pending();
         work->resampler.reset();
         work->loudness = {};
         const File file{this, read, duration.end};
@@ -231,6 +241,7 @@ struct Player {
         metadata = next_tags;
         duration = next_duration;
         if (!metadata.title[0]) {
+            if (native_names) display_name(info.name, info.name, sizeof(info.name));
             unsigned length = (unsigned)std::strlen(info.name);
             if (ends_in_mp3(info.name)) length -= 4;
             if (length >= sizeof(metadata.title)) length = sizeof(metadata.title) - 1;
@@ -498,11 +509,44 @@ struct Player {
         }
         return result == 1;
     }
+    // At a fixed origin the panel can queue the next INDEX4 rectangle on
+    // core 1 while the previous rectangle is still being transferred.
+    bool begin_reel() {
+        if (lcd_open || !lcd_supported) return true;
+        mk61_service_color_scroll region{0, screen_width, 0, 0};
+        const unsigned status = services->call(MK61_SERVICE_COLOR_DISPLAY, MK61_COLOR_SCROLL_BEGIN,
+                                                0, sizeof(region), &region);
+        if (status == 2) return false;
+        lcd_open = lcd_supported = status != 0;
+        if (status == 3) {
+            screen.invalidate_tape();
+            redraw();
+        }
+        return true;
+    }
+    bool end_reel() {
+        const unsigned status = services->call(MK61_SERVICE_COLOR_DISPLAY, MK61_COLOR_SCROLL_END, 0, 0, nullptr);
+        if (status == 2) return false;
+        if (!status) {
+            if (lcd_retry) return submit(0);
+            // A transfer failed. END keeps the transaction open for one
+            // full repaint. No saved strip can be trusted after a failure.
+            lcd_retry = true;
+            screen.invalidate_tape();
+            redraw();
+            return false;
+        }
+        lcd_open = lcd_retry = false;
+        if (reel_animation) ++reel_frames;
+        return true;
+    }
     void draw() {
         const unsigned now = mk61_api->millis_ms();
         animate(now);
         const unsigned position = have_track ? played_seconds() : 0;
         const bool tape = screen.tape_view() != TapeView::none;
+        const bool reel = !browsing && screen.tape_view() == TapeView::reel;
+        if (lcd_open && (draw_y == draw_end || (!reel && !lcd_retry)) && !end_reel()) return;
         if (draw_y == draw_end && !browsing) {
             if (deck_dirty || deck_second != position) {
                 redraw(tape ? (paused ? screen.tape_top() : 192) : record_height);
@@ -521,6 +565,7 @@ struct Player {
         }
         if (draw_y == draw_end) return;
         if (playing && work->queue.queued() < StereoQueue::capacity / 2 && !work->decoder.eof) return;
+        if (reel && !begin_reel()) return;
         const unsigned y = draw_y;
         if (tape && !browsing) {
             if (tape_pose_pending) {
@@ -528,13 +573,14 @@ struct Player {
                 screen.tape_pose(position, duration.seconds(), animation_ms + (clock_running ? now - animation_started : 0), levels);
                 tape_pose_pending = false;
             }
-            if (read_page < 3) {
+            while (read_page < 3) {
                 if (!screen.read_tape_band(y, read_page++, true)) {
                     screen.use_record();
                     message = M8("Оформление недоступно");
                     redraw();
+                    return;
                 }
-                return;
+                if (!screen.tape_cached()) return;
             }
             if (!strip_ready) {
                 screen.paint_tape(y, metadata.title, metadata.artist, position, duration.seconds(), volume,
@@ -547,14 +593,14 @@ struct Player {
                 draw_y += strip_height;
                 // Only the VU needles move below the spools. The ordinary
                 // deck refresh handles the time and text once per second.
-                if (reel_animation && draw_y == 192) draw_y = 208;
                 if (reel_animation && draw_y == 224) draw_y = draw_end;
                 if (draw_y == screen_width) deck_second = position;
                 else if (clock_running && draw_y == screen.tape_end()) {
                     have_animation_frames = true;
                     ++record_frames;
-                    if (reel_animation) ++reel_frames;
+                    if (reel_animation && !lcd_open) ++reel_frames;
                 }
+                if (lcd_open && draw_y == draw_end) end_reel();
             }
             return;
         }
@@ -574,10 +620,17 @@ struct Player {
         }
         if (!strip_ready) {
             if (browsing) {
-                if (y < 64) screen.files_header(y, directory);
+                if (y < 64) {
+                    if (native_names) display_name(directory, visible_entry.name, sizeof(visible_entry.name));
+                    screen.files_header(y, native_names ? visible_entry.name : directory);
+                }
                 else if (y < 288) {
                     const unsigned offset = first_visible + (y - 64) / 32;
-                    if (!(y & 31)) visible_entry_ok = entry(offset, visible_entry);
+                    if (!(y & 31)) {
+                        visible_entry_ok = entry(offset, visible_entry);
+                        if (visible_entry_ok && native_names)
+                            display_name(visible_entry.name, visible_entry.name, sizeof(visible_entry.name));
+                    }
                     if (visible_entry_ok) {
                         const bool active = work->entries[offset] == playing_entry();
                         screen.file_row(y, visible_entry.name, visible_entry.directory, offset == selected, active);
@@ -616,6 +669,11 @@ struct Player {
             }
             display_clock(mk61_api->millis_ms());
             draw();
+            // The staging array also holds pending LCD rectangles. Never
+            // overwrite one while the panel is busy or while using RECORD.LP.
+            if (caching && !strip_ready && !browsing && screen.tape_view() != TapeView::none &&
+                (paused || (playing && work->queue.queued() >= StereoQueue::capacity * 3 / 4)))
+                caching = screen.cache_step();
             pump_audio();
         }
     }
@@ -635,9 +693,10 @@ uint32_t run(uint32_t id, uint32_t app_id = UINT32_MAX) {
     }
     Player app{};
     app.services = s;
+    app.native_names = s->call(MK61_SERVICE_FILE_BYTES, MK61_FILE_BYTES_NATIVE, 0, 0, nullptr) == 1;
     app.work = new (memory.data) Workspace;
     app.hires_available = app.audio_call(MK61_AUDIO_SYNTH_HIRES_OPEN);
-    if (app.hires_available) app.quality = Quality::hires;
+    if (app.hires_available) app.quality = Quality::full;
     app.work->queue.reset();
     app.work->queue.volume(app.volume);
 
@@ -652,21 +711,15 @@ uint32_t run(uint32_t id, uint32_t app_id = UINT32_MAX) {
         }
         std::memcpy(app.directory, app.path, std::strlen(app.path) + 1);
         app.parent();
-        app.scan();
-        unsigned active = no_index;
-        mk61_service_file_info track;
-        if (app.call_file(MK61_FILE_BYTES_STAT, app.path, 0, &track, sizeof(track))) {
-            for (unsigned i = 0; i < app.count; ++i) {
-                mk61_service_file_info info;
-                if (app.entry(i, info) && !info.directory && !std::strcmp(info.name, track.name)) {
-                    active = i;
-                    break;
-                }
-                app.pump_audio();
-            }
+        if (app.start(app.path)) {
+            const char* name = app.path + std::strlen(app.directory) + (app.directory[1] ? 1 : 0);
+            app.build_playlist(app.scan(name));
+        } else {
+            const char* error = app.message;
+            app.scan();
+            app.message = error;
+            app.toggle_files();
         }
-        if (app.start(app.path)) app.build_playlist(active);
-        else app.toggle_files();
     } else {
         if (!app.use_directory("/Music") && !app.use_directory("/Documents/Music") && !app.use_directory("/Documents")) {
             if (app_id != UINT32_MAX &&
@@ -679,7 +732,8 @@ uint32_t run(uint32_t id, uint32_t app_id = UINT32_MAX) {
         app.scan();
         app.toggle_files();
     }
-    app.screen.cache_tapes();
+    app.screen.begin_cache();
+    app.caching = true;
     if (!app.screen.select_tape(TapeView::cassette)) (void)app.screen.select_tape(TapeView::reel);
     app.loop();
     const unsigned finished_at = mk61_api->millis_ms();

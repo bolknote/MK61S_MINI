@@ -293,13 +293,11 @@ void Screen::paint_deck(unsigned y, unsigned position, unsigned duration, unsign
         return;
     }
     if (y == 272) {
-        text(12, 277, status ? status : M8("←→ Перемотка 5 с"), light, status ? 168 : 116);
-        if (!status) {
-            char level[8];
-            mk61_app_snprintf(services, level, sizeof(level), "%u%%", volume);
-            text(129, 277, M8("↑↓"), light, 20);
-            text(145, 277, level, muted, 30);
-        }
+        text(12, 277, status ? status : M8("←→ Перемотка 5 с"), light, 114);
+        char level[8];
+        mk61_app_snprintf(services, level, sizeof(level), "%u%%", volume);
+        text(129, 277, M8("↑↓"), light, 20);
+        text(145, 277, level, muted, 30);
         text(188, 277, playing ? M8("Пробел Пауза") : M8("Пробел Играть"), light, 115);
         return;
     }
@@ -336,19 +334,18 @@ void Screen::tape_status(unsigned position, unsigned duration, unsigned volume, 
             text(205 - (int)std::strlen(total) * 6, 210, total, muted, 30);
         }
         const unsigned width = cassette ? 202 : 96;
-        const unsigned left = cassette ? 59 : 112, y = cassette ? 234 : 223;
+        const unsigned left = cassette ? 59 : 112, y = cassette ? 234 : 222;
         rect(left, y, width, 2, 7);
         if (duration) rect(left, y, position >= duration ? width : (uint64_t(width) * position) / duration, 2, accent);
     }
     if (top < 240) return;
-    const unsigned status_y = cassette ? 256 : 262;
-    if (status) text(13, status_y, status, light, 206);
-    else {
+    const unsigned status_y = cassette ? 256 : 268;
+    if (status) text(13, status_y, status, light, 138);
+    if (!status || !cassette)
         text(cassette ? 13 : 266, cassette ? 256 : 243, M8("←→ 5 с"), muted, 50);
-        char level[14];
-        mk61_app_snprintf(services, level, sizeof(level), M8("↑↓ %u%%"), volume);
-        text(158, status_y, level, muted, 70, cassette);
-    }
+    char level[14];
+    mk61_app_snprintf(services, level, sizeof(level), M8("↑↓ %u%%"), volume);
+    text(158, status_y, level, muted, 70);
     const char* action = playing ? M8("Пробел Пауза") : M8("Пробел Играть");
     text(307 - (int)std::strlen(action) * 6, status_y, action, light, 115);
 }

@@ -259,7 +259,13 @@ enum mk61_file_bytes_operation { MK61_FILE_BYTES_STAT, MK61_FILE_BYTES_READ, MK6
   /* Resolve a physical APP-relative or absolute path to a file ID that can
    * be passed in an APP Flow context. data=NULL, offset=size=0. Returns
    * file ID + 1 or zero. Directory paths are rejected. */
-  MK61_FILE_BYTES_ID
+  MK61_FILE_BYTES_ID,
+  /* Optional read-only access to the exact filesystem names, including
+   * characters outside M8. Query with b=c=0, payload=NULL. Otherwise b is
+   * PATH, CHILD, STAT or READ, using the usual file_bytes request and
+   * absolute UTF-8 paths. CHILD returns 1 for an entry, 2 at end, 0 on
+   * error. Consecutive indices can share a directory cursor. */
+  MK61_FILE_BYTES_NATIVE
 };
 typedef struct mk61_service_file_bytes {
   const char* path;

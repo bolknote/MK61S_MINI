@@ -148,6 +148,27 @@ void color_file_contract(void* context,const mk61_app_api&,const mk61_app_servic
     mk61_service_file_bytes physical{selected,bytes,65534,sizeof(bytes)};
     CHECK(s.call(MK61_SERVICE_FILE_BYTES,MK61_FILE_BYTES_READ,0,sizeof(physical),&physical));
     CHECK(!std::memcmp(bytes,raw.data()+65534,sizeof(bytes)));
+    CHECK(s.call(MK61_SERVICE_FILE_BYTES,MK61_FILE_BYTES_NATIVE,0,0,nullptr)==1);
+    auto native=[&](u32 op,mk61_service_file_bytes& request) {
+        return s.call(MK61_SERVICE_FILE_BYTES,MK61_FILE_BYTES_NATIVE,op,sizeof(request),&request);
+    };
+    CHECK(native(MK61_FILE_BYTES_PATH,resolved)==1 && !std::strcmp(selected,"/Contract/Игры/Игра.Z80"));
+    CHECK(native(MK61_FILE_BYTES_READ,physical)==1 && !std::memcmp(bytes,raw.data()+65534,sizeof(bytes)));
+    CHECK(!native(MK61_FILE_BYTES_WRITE,physical));
+    CHECK(!native(MK61_FILE_BYTES_STAT,r));
+    CHECK(files::mkdir("/Contract/Album"));
+    const char* names[] = {"1.mp3","音楽.txt","Живои\u0306.mp3","3.mp3"};
+    for (auto name:names) CHECK(files::write((std::string("/Contract/Album/")+name).c_str(),raw.data(),8));
+    mk61_service_file_bytes next{"/Contract/Album",&info,0,sizeof(info)};
+    for (auto name:names) {
+        CHECK(native(MK61_FILE_BYTES_CHILD,next)==1 && !std::strcmp(info.name,name));
+        ++next.offset;
+    }
+    CHECK(native(MK61_FILE_BYTES_CHILD,next)==2);
+    next.path="/Contract/absent";
+    CHECK(!native(MK61_FILE_BYTES_CHILD,next));
+    for (auto name:names) CHECK(files::remove((std::string("/Contract/Album/")+name).c_str()));
+    CHECK(files::remove("/Contract/Album"));
     resolved.size=4;std::memset(selected,'!',sizeof(selected));
     CHECK(!path_call());for(char ch:selected) CHECK(ch=='!');
     resolved.size=sizeof(selected);resolved.offset=0x10000;CHECK(!path_call());

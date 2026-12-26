@@ -7,10 +7,50 @@ uint32_t stereo(int left, int right) {
     return (uint16_t)left | (uint32_t)(uint16_t)right << 16;
 }
 
-uint32_t lerp(uint32_t from, uint32_t to, unsigned blend) {
-    const int l = (int16_t)from, r = (int16_t)(from >> 16);
-    const int dl = (int16_t)to - l, dr = (int16_t)(to >> 16) - r;
-    return stereo(l + (dl * (int)blend >> 12), r + (dr * (int)blend >> 12));
+// Q14 windowed sinc. The only downward ratio is 48 -> 44.1 kHz.
+// For each phase p: x = tap - 7 - p/64, w = .42 + .5 cos(pi x/8)
+// + .08 cos(pi x/4). Normalize w sin(.91 pi x)/(pi x) to unit DC.
+// Phases 33..64 use the reversed window. Each row's absolute sum is
+// below 32768, so even full-scale samples fit a signed 32-bit accumulator.
+constexpr int16_t taps[33][16] = {
+    {10, -57, 177, -401, 723, -1081, 1366, 14910, 1366, -1081, 723, -401, 177, -57, 10, 0},
+    {10, -56, 173, -387, 686, -992, 1134, 14905, 1602, -1170, 760, -414, 181, -58, 10, 0},
+    {10, -55, 169, -373, 648, -903, 909, 14888, 1844, -1258, 796, -427, 185, -59, 10, 0},
+    {9, -54, 164, -358, 610, -814, 689, 14863, 2091, -1346, 830, -439, 188, -59, 10, 0},
+    {9, -53, 159, -343, 571, -726, 475, 14829, 2342, -1433, 864, -451, 191, -60, 10, 0},
+    {9, -52, 154, -327, 532, -638, 267, 14781, 2599, -1519, 897, -462, 193, -60, 10, 0},
+    {9, -50, 149, -311, 493, -551, 65, 14723, 2859, -1605, 929, -472, 196, -60, 10, 0},
+    {8, -49, 143, -295, 454, -465, -130, 14658, 3123, -1688, 959, -481, 197, -60, 10, 0},
+    {8, -48, 138, -279, 414, -379, -319, 14580, 3391, -1770, 988, -489, 199, -60, 10, 0},
+    {8, -46, 132, -263, 375, -295, -501, 14494, 3663, -1851, 1015, -497, 200, -60, 10, 0},
+    {7, -44, 126, -246, 336, -213, -676, 14397, 3938, -1929, 1041, -504, 200, -59, 10, 0},
+    {7, -43, 120, -229, 296, -131, -845, 14291, 4215, -2006, 1066, -509, 201, -59, 10, 0},
+    {7, -41, 114, -212, 258, -52, -1006, 14175, 4496, -2080, 1088, -514, 200, -58, 9, 0},
+    {7, -39, 108, -195, 219, 26, -1161, 14050, 4778, -2151, 1109, -518, 199, -57, 9, 0},
+    {6, -38, 102, -179, 181, 102, -1308, 13917, 5063, -2220, 1128, -521, 198, -56, 9, 0},
+    {6, -36, 96, -162, 144, 177, -1448, 13770, 5350, -2285, 1144, -522, 196, -54, 8, 0},
+    {6, -34, 89, -145, 107, 249, -1582, 13619, 5637, -2347, 1159, -523, 194, -53, 8, 0},
+    {5, -32, 83, -129, 70, 319, -1708, 13459, 5926, -2406, 1172, -522, 191, -51, 7, 0},
+    {5, -30, 77, -112, 35, 386, -1826, 13287, 6216, -2462, 1182, -520, 188, -49, 7, 0},
+    {5, -29, 71, -96, 0, 452, -1938, 13110, 6506, -2513, 1190, -517, 184, -47, 6, 0},
+    {4, -27, 65, -80, -34, 514, -2042, 12924, 6797, -2560, 1196, -513, 180, -45, 5, 0},
+    {4, -25, 59, -64, -68, 575, -2139, 12729, 7087, -2603, 1199, -508, 175, -42, 5, 0},
+    {4, -23, 53, -49, -100, 633, -2229, 12528, 7376, -2642, 1200, -501, 169, -39, 4, 0},
+    {3, -22, 47, -34, -131, 688, -2312, 12322, 7665, -2676, 1198, -493, 163, -37, 3, 0},
+    {3, -20, 41, -19, -162, 740, -2387, 12106, 7952, -2706, 1194, -484, 157, -33, 2, 0},
+    {3, -18, 35, -5, -191, 790, -2456, 11884, 8238, -2730, 1186, -473, 150, -30, 1, 0},
+    {3, -17, 29, 10, -219, 837, -2517, 11654, 8522, -2749, 1177, -461, 142, -27, 0, 0},
+    {2, -15, 24, 23, -246, 881, -2572, 11420, 8803, -2763, 1164, -448, 134, -23, -1, 1},
+    {2, -13, 18, 36, -272, 922, -2620, 11181, 9082, -2771, 1148, -434, 125, -19, -2, 1},
+    {2, -12, 13, 49, -296, 961, -2661, 10932, 9358, -2773, 1130, -418, 116, -15, -3, 1},
+    {2, -10, 8, 62, -320, 996, -2696, 10682, 9631, -2770, 1109, -401, 106, -11, -5, 1},
+    {1, -9, 3, 73, -342, 1029, -2724, 10427, 9900, -2761, 1085, -383, 96, -6, -6, 1},
+    {1, -7, -2, 85, -363, 1058, -2745, 10165, 10165, -2745, 1058, -363, 85, -2, -7, 1},
+};
+
+int pcm16(int sample) {
+    const int v = (sample + 8192) >> 14;
+    return v < -32768 ? -32768 : v > 32767 ? 32767 : v;
 }
 }
 
@@ -82,12 +122,28 @@ uint32_t Decoder::source_sample() const {
     return stereo(left, right);
 }
 
-void Resampler::reset() { rate = phase = previous = 0; have_previous = false; }
+void Resampler::reset() {
+    rate = phase = previous = head = 0;
+    have_previous = false;
+    std::memset(history, 0, sizeof(history));
+}
 
-bool Resampler::output(uint32_t current, uint32_t& frame, unsigned target) {
+bool Resampler::output(uint32_t, uint32_t& frame, unsigned target) {
     if (!have_previous || phase >= target) return false;
     // A 44.1 kHz source in full-rate mode needs no interpolation.
-    frame = phase ? lerp(previous, current, (phase << 12) / target) : previous;
+    if (rate == target) frame = previous;
+    else {
+        const unsigned p = (phase * 64 + target / 2) / target;
+        const int16_t* coeff = taps[p <= 32 ? p : 64 - p];
+        const uint32_t* samples = history + head;
+        int left = 0, right = 0;
+        for (unsigned i = 0; i < 16; ++i) {
+            const uint32_t s = samples[p <= 32 ? i : 15 - i];
+            left += (int16_t)s * coeff[i];
+            right += (int16_t)(s >> 16) * coeff[i];
+        }
+        frame = stereo(pcm16(left), pcm16(right));
+    }
     phase += rate;
     return true;
 }
@@ -96,6 +152,10 @@ void Resampler::advance(uint32_t current, unsigned source_rate, unsigned target)
     if (have_previous && rate == source_rate) phase -= target;
     else phase = 0;
     rate = source_rate;
+    if (source_rate != target) {
+        history[head] = history[head + 16] = current;
+        head = (head + 1) & 15;
+    }
     previous = current;
     have_previous = true;
 }
@@ -132,11 +192,14 @@ uint32_t Loudness::process(uint32_t sample, bool speakers, unsigned rate) {
 // RP2040 needs only aligned atomic loads/stores on this SPSC queue. The IRQ
 // is the sole reader and must finish before read/write indices are reset.
 void StereoQueue::reset() {
-    __atomic_store_n(&write, 0, __ATOMIC_RELAXED);
-    __atomic_store_n(&read, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&underruns, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&rendered, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&separated, 0, __ATOMIC_RELAXED);
+    clear_pending();
+}
+void StereoQueue::clear_pending() {
+    __atomic_store_n(&write, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&read, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&finished, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&state, MUTED, __ATOMIC_RELAXED);
     __atomic_store_n(&level, 0, __ATOMIC_RELAXED);

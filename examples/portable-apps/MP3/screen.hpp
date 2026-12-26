@@ -48,7 +48,12 @@ struct Screen {
     void files_footer(unsigned y, const char* status);
     TapeView tape_view() const { return tape; }
     void use_record();
-    void cache_tapes();
+    void begin_cache();
+    bool cache_step();
+    bool tape_cached() const {
+        const auto& asset = cached[tape == TapeView::cassette ? 0 : 1];
+        return tape_handle && asset.size && asset.copied == asset.size;
+    }
     void release_tapes();
     bool select_tape(TapeView view);
     void invalidate_tape() { tape_valid = winding_valid = reel_displayed = 0; }
@@ -65,7 +70,7 @@ private:
     TapeArtBuffer* tape_art;
     uint8_t* raster;
     TapeView tape;
-    struct CachedTape { uint32_t offset, size; } cached[2]{};
+    struct CachedTape { uint32_t offset, size, copied; } cached[2]{};
     uint32_t tape_handle = 0, tape_shadow = 0, tape_valid = 0, winding_valid = 0;
     struct TapeRect { unsigned left, right, first, end; };
     TapeRect tape_rects[2];

@@ -82,6 +82,24 @@ double speaker_energy(unsigned frequency, unsigned rate) {
     }
     return power;
 }
+double amplitude(const Frames& data, unsigned rate, unsigned hz) {
+    double s = 0, c = 0;
+    for (unsigned i = 0; i < rate; ++i) {
+        const double v = (int16_t)data.audio.at(rate / 2 + i);
+        const double angle = 6.283185307179586 * i * hz / rate;
+        s += v * std::sin(angle);
+        c += v * std::cos(angle);
+    }
+    return 2 * std::hypot(s, c) / rate;
+}
+void check_conversion(const char* path, unsigned rate, unsigned fundamental, unsigned image) {
+    const auto decoded = decode(path, 0, rate);
+    const double signal = amplitude(decoded, rate, fundamental);
+    const double alias = amplitude(decoded, rate, image);
+    assert(signal > 6800 && alias * 1000 < signal);
+    std::printf("MP3 %u -> %u Hz: %u Hz image of %u Hz at %.1f dBc\n",
+                decoded.time.rate, rate, image, fundamental, 20 * std::log10(alias / signal));
+}
 
 uint32_t synthesis_digest(bool half_rate) {
     mad_frame frame{};
@@ -113,8 +131,13 @@ uint32_t synthesis_digest(bool half_rate) {
 }
 
 int main(int argc, char** argv) {
-    assert(argc == 6);
-    for (int i = 3; i < argc; ++i) {
+    assert(argc == 7);
+    check_conversion(argv[6], mp3::output_rate, 8000, 10950);
+    check_conversion(argv[5], mp3::full_rate, 15000, 11100);
+    char name[] = u8"Живои\u0306 и гре\u0308зы.mp3";
+    mp3::display_name(name, name, sizeof(name));
+    assert(!std::strcmp(name, M8("Живой и грёзы.mp3")));
+    for (int i = 3; i < 6; ++i) {
         // Left carries 15 kHz, right carries the in-band 1 kHz reference.
         const auto half = decode(argv[i]);
         const double reference = energy(half, 1, 5, 15);
@@ -173,4 +196,6 @@ int main(int argc, char** argv) {
     assert(queue.push(0x80007ffeu));
     queue.play();
     assert(mp3::StereoQueue::consume(&queue) == 0xc0003fffu && queue.rendered == 2);
+    queue.clear_pending();
+    assert(queue.underruns == 1 && queue.rendered == 2 && queue.separated == 2);
 }

@@ -29,6 +29,9 @@ bool ready();
 const char* error();
 bool list(const char* path, unsigned skip, Entry* out, unsigned capacity, unsigned& used, bool& more,
           const char* filter=nullptr, ListView view=ListView::NORMAL);
+enum class ChildResult { ERROR, ENTRY, END };
+ChildResult child(const char* path, unsigned index, Entry& out);
+void release_child_cursor();
 // Recursive operations include dotfiles, but never . / .. or the journal.
 bool list_all(const char* path, unsigned skip, Entry* out, unsigned capacity, unsigned& used, bool& more);
 bool read(const char* path, u8* out, unsigned capacity, unsigned& used);

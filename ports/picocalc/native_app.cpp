@@ -139,6 +139,7 @@ public:
     },this,[](void* raw) { ((NativeHost*)raw)->pump(); },this);
   }
   ~NativeHost() {
+    files::release_child_cursor();
     s.presentation_suspended_=false;
 #if defined(PICO_ON_DEVICE)
     io_worker::suspend_frames(false);
@@ -583,20 +584,35 @@ static __attribute__((noinline)) bool app_file_path(const char* app,const char* 
   if(!slash) std::strcpy(base,"/");else if(slash==base) slash[1]=0;else *slash=0;
   return script::normalize_path(base,name,path);
 }
-static __attribute__((noinline)) bool app_file_info(u32 operation,const char* path,
-                                                   const mk61_service_file_bytes& request) {
+static __attribute__((noinline)) u32 app_file_info(u32 operation,const char* path,
+                                                  const mk61_service_file_bytes& request,bool native) {
   files::Entry entry{};
   if(operation==MK61_FILE_BYTES_STAT) { if(!files::stat(path,entry)) return false; }
+  else if(native) {
+    const auto status=files::child(path,request.offset,entry);
+    if(status!=files::ChildResult::ENTRY) return status==files::ChildResult::END?2:0;
+  }
   else {
     unsigned used=0;bool more=false;
     if(!files::list(path,request.offset,&entry,1,used,more) || used!=1) return false;
   }
   mk61_service_file_info info{};info.size=entry.size;info.directory=entry.directory;
-  usize count=0;
-  if(!mk8::from_utf8((const u8*)entry.name,std::strlen(entry.name),(u8*)info.name,sizeof(info.name)-1,count)) return false;
-  info.name[count]=0;*(mk61_service_file_info*)request.data=info;return true;
+  if(native) {
+    static_assert(sizeof(entry.name)<=sizeof(info.name));
+    std::strcpy(info.name,entry.name);
+  } else {
+    usize count=0;
+    if(!mk8::from_utf8((const u8*)entry.name,std::strlen(entry.name),(u8*)info.name,sizeof(info.name)-1,count)) return false;
+  }
+  *(mk61_service_file_info*)request.data=info;return 1;
 }
 __attribute__((noinline)) u32 NativeHost::file_bytes(u32 a,u32 b,u32 c,void* payload) {
+  const bool native=a==MK61_FILE_BYTES_NATIVE;
+  if(native) {
+    if(!b && !c && !payload) return 1;
+    if(b!=MK61_FILE_BYTES_STAT && b!=MK61_FILE_BYTES_CHILD && b!=MK61_FILE_BYTES_PATH && b!=MK61_FILE_BYTES_READ) return 0;
+    a=b;b=0;
+  }
   if(b || !payload || a>MK61_FILE_BYTES_ID) return 0;
   const bool stream=a==MK61_FILE_BYTES_WRITE_SOURCE;
   if(c!=(stream?sizeof(mk61_service_write_source):sizeof(mk61_service_file_bytes))) return 0;
@@ -604,6 +620,11 @@ __attribute__((noinline)) u32 NativeHost::file_bytes(u32 a,u32 b,u32 c,void* pay
   if(a==MK61_FILE_BYTES_PATH) {
     if(r->path || !r->data || !r->size || r->size>files::PATH_SIZE || r->offset>0xFFFF) return 0;
     const char* path=script::file_path((u16)r->offset);if(!path) return 0;
+    if(native) {
+      const usize length=std::strlen(path)+1;
+      if(length>r->size) return 0;
+      std::memcpy(r->data,path,length);return 1;
+    }
     u8 encoded[files::PATH_SIZE];usize size=0;
     if(!mk8::from_utf8((const u8*)path,std::strlen(path),encoded,sizeof(encoded)-1,size) || size>=r->size) return 0;
     std::memcpy(r->data,encoded,size);((char*)r->data)[size]=0;return 1;
@@ -622,14 +643,16 @@ __attribute__((noinline)) u32 NativeHost::file_bytes(u32 a,u32 b,u32 c,void* pay
                   !r->size || r->size>4096 : r->size!=sizeof(mk61_service_file_info)))) return 0;
   // Resolve the name before FatFs takes its own long-name/sector scratch.
   char path[files::PATH_SIZE];
-  if(!app_file_path(s.path_,requested,path)) return 0;
+  if(native) {
+    if(requested[0]!='/' || !script::normalize_path("/",requested,path)) return 0;
+  } else if(!app_file_path(s.path_,requested,path)) return 0;
   if(stream) return write_binary(*this,path,*source);
   if(a==MK61_FILE_BYTES_WRITE) return files::write_range(path,r->offset,(const u8*)r->data,r->size);
   if(a==MK61_FILE_BYTES_READ) {
     unsigned got=0;
     return files::read_range(path,r->offset,(u8*)r->data,r->size,got) && got==r->size;
   }
-  return app_file_info(a,path,*r);
+  return app_file_info(a,path,*r,native);
 }
 
 u32 NativeHost::call(u32 op, u32 a, u32 b, u32 c, void *payload) {

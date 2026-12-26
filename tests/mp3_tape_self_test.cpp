@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "lcd_color.hpp"
+#include "builtin_font.hpp"
 
 #define main mp3_app_entry
 #include "../examples/portable-apps/MP3/main.cpp"
@@ -22,8 +23,38 @@ unsigned sd_reads = 0, lcd_pixels = 0;
 unsigned buffer_bytes = 0, lcd_calls = 0;
 unsigned now_ms = 0;
 bool emulate_busy = false, busy = false;
+bool scroll = false, transaction = false, finish_busy = false, fault = false;
+unsigned commits = 0;
 
 uint32_t call(uint32_t operation, uint32_t a, uint32_t b, uint32_t, void* data) {
+    if (operation == MK61_SERVICE_FONT) {
+        builtin_font::Raster raster{};
+        if (!builtin_font::decode(builtin_font::FaceId::FONT_5X8, b, raster)) return 0;
+        auto& glyph = *static_cast<mk61_service_glyph*>(data);
+        glyph = {};
+        glyph.width = raster.width;
+        glyph.height = raster.height;
+        for (unsigned y = 0; y < raster.height; ++y)
+            for (unsigned x = 0; x < raster.width; ++x)
+                if (fmk::bitmapPixel(raster.data, raster.width, x, y)) glyph.pixels[y] |= 0x80u >> x;
+        return 1;
+    }
+    if (operation == MK61_SERVICE_COLOR_DISPLAY && scroll) {
+        if (a == MK61_COLOR_SCROLL_BEGIN) {
+            const auto& region = *static_cast<mk61_service_color_scroll*>(data);
+            assert(!transaction && !region.top && !region.offset && region.height == 320);
+            transaction = finish_busy = true;
+            return commits ? 1 : 3;
+        }
+        assert(transaction);
+        if (a == MK61_COLOR_SCROLL_END) {
+            if (finish_busy) { finish_busy = false; return 2; }
+            if (fault) { fault = false; return 0; }
+            transaction = false;
+            ++commits;
+            return 1;
+        }
+    }
     if (operation == MK61_SERVICE_KEYBOARD) {
         assert(a == MK61_SERVICE_KEY_BITMAP && b == keyboard.size());
         std::memcpy(data, keyboard.data(), keyboard.size());
@@ -95,12 +126,20 @@ void press(mp3::Player& player, unsigned key) {
     player.keyboard();
 }
 
-const auto& render(mp3::Screen& screen, unsigned position, unsigned time, bool playing, bool full = false) {
+void cache(mp3::Screen& screen) {
+    const unsigned before = sd_reads;
+    screen.begin_cache();
+    assert(sd_reads == before);
+    while (screen.cache_step()) {}
+}
+
+const auto& render(mp3::Screen& screen, unsigned position, unsigned time, bool playing, bool full = false,
+                   const char* status = nullptr, unsigned volume = 100, const char* artist = M8("Малая волна")) {
     constexpr unsigned duration = 160;
     screen.tape_pose(position, duration, time, playing ? 0xfb0007a0 : 0);
     for (unsigned y = 0; y < 320; y += mp3::strip_height) {
         for (unsigned layer = 0; layer < 3; ++layer) assert(screen.read_tape_band(y, layer, !full));
-        screen.paint_tape(y, "Title", "Artist", position, duration, 100, playing, false, 0, nullptr);
+        screen.paint_tape(y, M8("Ночной сигнал"), artist, position, duration, volume, playing, false, 0, status);
         unsigned result, attempts = 0;
         do {
             assert(++attempts <= 3);
@@ -117,7 +156,7 @@ void check_prepared_reels(const mk61_app_services& services) {
     uint8_t strip[mp3::tape_band_bytes], disk_strip[mp3::tape_band_bytes];
     cached.begin(&services, strip, &art);
     reference.begin(&services, disk_strip, &disk_art);
-    cached.cache_tapes();
+    cache(cached);
     assert(cached.select_tape(mp3::TapeView::reel) && reference.select_tape(mp3::TapeView::reel));
 
     unsigned transferred = 0, windows = 0;
@@ -150,7 +189,7 @@ void check_reel_cadence(const mk61_app_services& services, mp3::Workspace& work)
     player.playing = true;
     work.decoder.eof = true;
     player.screen.begin(&services, work.strip, &art);
-    player.screen.cache_tapes();
+    cache(player.screen);
     assert(player.screen.select_tape(mp3::TapeView::reel));
     player.lcd_hz = 24000000;
     const auto draw = [&](unsigned at) {
@@ -159,7 +198,7 @@ void check_reel_cadence(const mk61_app_services& services, mp3::Workspace& work)
         do {
             player.draw();
             assert(!player.display_failed && ++steps < 200);
-        } while (player.draw_y < player.draw_end);
+        } while (player.draw_y < player.draw_end || player.lcd_open);
     };
     player.redraw();
     draw(0);
@@ -180,6 +219,13 @@ void check_reel_cadence(const mk61_app_services& services, mp3::Workspace& work)
     draw(140);
     draw(1000);
     assert(player.reel_frames == 4 && player.reel_ms == 140);
+    if (scroll) {
+        lcd_pixels = 0;
+        fault = true;
+        player.refresh_deck();
+        draw(1001);
+        assert(!fault && !transaction && commits >= 7 && lcd_pixels >= 320 * 320);
+    }
     player.screen.release_tapes();
 }
 }
@@ -213,7 +259,7 @@ int main(int argc, char** argv) {
     api.millis_ms = [] { return now_ms; };
     mk61_api = &api;
     player.screen.begin(&services, work.strip, &art);
-    player.screen.cache_tapes();
+    cache(player.screen);
     assert(sd_reads && !psram.empty());
     sd_reads = 0;
     using mp3::TapeView;
@@ -225,6 +271,18 @@ int main(int argc, char** argv) {
     assert(player.seek_seconds == 26 && player.current == 1 && player.playing && !player.paused);
     assert(work.queue.queued() == 1);
     const auto reel = render(player.screen, 26, 550, true);
+    for (const char* note : {M8("44,1 кГц / 10 бит"), M8("Динамики")}) {
+        const auto status = render(player.screen, 26, 550, true, true, note);
+        const auto no_artist = render(player.screen, 26, 550, true, true, note, 100, "");
+        const auto quieter = render(player.screen, 26, 550, true, true, note, 95);
+        const auto differs = [](const auto& x, const auto& y, unsigned top, unsigned bottom) {
+            return !std::equal(x.begin() + top * 320, x.begin() + bottom * 320, y.begin() + top * 320);
+        };
+        assert(!differs(reel, status, 0, 268) && differs(reel, status, 268, 276));
+        assert(differs(status, no_artist, 255, 263) && !differs(status, no_artist, 263, 320));
+        assert(differs(status, quieter, 268, 276));
+    }
+    render(player.screen, 26, 550, true, true);
     lcd_pixels = 0;
     emulate_busy = true;
     const auto rotated = render(player.screen, 26, 650, true);
@@ -257,6 +315,9 @@ int main(int argc, char** argv) {
     assert(render(player.screen, 26, 650, false) == cached_frame && sd_reads > 0);
     check_prepared_reels(services);
     check_reel_cadence(services, work);
+    scroll = true;
+    check_reel_cadence(services, work);
+    scroll = false;
     mp3::Player tuning{};
     tuning.services = &services;
     tuning.work = &work;

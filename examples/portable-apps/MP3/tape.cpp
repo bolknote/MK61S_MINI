@@ -30,7 +30,7 @@ unsigned root(unsigned value) {
 }
 }
 
-void Screen::cache_tapes() {
+void Screen::begin_cache() {
     if (!raster || tape_handle) return;
     constexpr unsigned max_tape_bytes = 2 * 1024 * 1024;
     unsigned total = 0;
@@ -39,7 +39,7 @@ void Screen::cache_tapes() {
         mk61_service_file_bytes stat{tape_path(view), &info, 0, sizeof(info)};
         if (services->call(MK61_SERVICE_FILE_BYTES, MK61_FILE_BYTES_STAT, 0, sizeof(stat), &stat) &&
             !info.directory && info.size >= tape_header_bytes && info.size <= max_tape_bytes) {
-            cached[tape_slot(view)] = {total, info.size};
+            cached[tape_slot(view)] = {total, info.size, 0};
             total += (info.size + 3) & ~3u;
         }
     }
@@ -48,26 +48,29 @@ void Screen::cache_tapes() {
                                           MK61_BUFFER_EXTERNAL, &cache)) return;
     tape_handle = cache.handle;
     tape_shadow = total;
+}
+
+bool Screen::cache_step() {
+    if (!tape_handle) return false;
     for (const auto view : tape_views) {
         auto& asset = cached[tape_slot(view)];
-        for (unsigned at = 0; at < asset.size;) {
-            const unsigned left = asset.size - at;
-            const unsigned n = left < tape_chunk_bytes ? left : tape_chunk_bytes;
-            if (!read_at(services, tape_path(view), raster, at, n) ||
-                !tape_buffer(MK61_BUFFER_WRITE, asset.offset + at, raster, n)) {
-                asset.size = 0;
-                break;
-            }
-            at += n;
-            mk61_api->service();
-        }
+        if (asset.copied == asset.size) continue;
+        const unsigned left = asset.size - asset.copied;
+        const unsigned n = left < tape_chunk_bytes ? left : tape_chunk_bytes;
+        if (!read_at(services, tape_path(view), raster, asset.copied, n) ||
+            !tape_buffer(MK61_BUFFER_WRITE, asset.offset + asset.copied, raster, n))
+            asset = {};
+        else asset.copied += n;
+        return true;
     }
     if (!cached[0].size && !cached[1].size) release_tapes();
+    return false;
 }
 
 void Screen::release_tapes() {
     if (tape_handle) mk61_app_buffer_release(services, tape_handle);
     tape_handle = 0;
+    for (auto& asset : cached) asset = {};
     invalidate_tape();
 }
 
@@ -82,10 +85,10 @@ bool Screen::tape_buffer(unsigned operation, unsigned offset, void* data, unsign
 
 bool Screen::read_tape(TapeView view, void* data, unsigned offset, unsigned size) {
     auto& asset = cached[tape_slot(view)];
-    if (tape_handle && asset.size) {
+    if (tape_handle && asset.size && asset.copied == asset.size) {
         if (offset > asset.size || size > asset.size - offset) return false;
         if (tape_buffer(MK61_BUFFER_READ, asset.offset + offset, data, size)) return true;
-        asset.size = 0;
+        asset = {};
     }
     return read_at(services, tape_path(view), data, offset, size);
 }
@@ -151,13 +154,25 @@ bool Screen::read_tape_chunk(unsigned band, int side) {
             if (repeat) std::memset(dest + output, raster[input], count);
             else std::memcpy(dest + output, raster + input, count);
         } else {
-            for (unsigned i = 0; i < count; ++i) {
-                const unsigned pair = raster[input + (repeat ? 0 : i)];
-                if ((pair >> 4) != transparent) *dest = (*dest & 15) | (pair & 240);
-                if ((pair & 15) != transparent) *dest = (*dest & 240) | (pair & 15);
-                ++dest;
-                if (++column == row_bytes) {
-                    if (output + i + 1 < expected) dest += row_bytes;
+            // Split runs at row boundaries, skipping transparent spans and
+            // writing solid pairs without reading the underlying winding.
+            const unsigned value = raster[input];
+            for (unsigned i = 0; i < count;) {
+                const unsigned n = count - i < row_bytes - column ? count - i : row_bytes - column;
+                if (repeat && (!value || ((value & 15) && (value >> 4)))) {
+                    if (value) std::memset(dest, value, n);
+                } else {
+                    for (unsigned j = 0; j < n; ++j) {
+                        const unsigned pair = repeat ? value : raster[input + i + j];
+                        if ((pair >> 4) != transparent) dest[j] = (dest[j] & 15) | (pair & 240);
+                        if ((pair & 15) != transparent) dest[j] = (dest[j] & 240) | (pair & 15);
+                    }
+                }
+                i += n;
+                dest += n;
+                column += n;
+                if (column == row_bytes) {
+                    if (output + i < expected) dest += row_bytes;
                     column = 0;
                 }
             }
@@ -300,7 +315,7 @@ uint32_t Screen::present_tape(unsigned y) {
         if ((tape_valid & bit) && tape_buffer(MK61_BUFFER_READ, offset, raster, tape_band_bytes)) {
             // Split the reel strip into two independent damage rectangles.
             // The stationary area between the reels can stay in GRAM.
-            const unsigned part_width = tape == TapeView::reel && band < reel_bands ? stride / 2 : stride;
+            const unsigned part_width = tape == TapeView::reel && y < 224 ? stride / 2 : stride;
             for (unsigned start = 0; start < stride; start += part_width) {
                 const unsigned end = start + part_width;
                 TapeRect rect{end, start, strip_height, 0};
@@ -368,8 +383,8 @@ void Screen::paint_tape(unsigned y, const char* title, const char* artist, unsig
         }
     } else {
         text(13, 236, title, light, 244, false, 2);
-        text(13, 262, artist, muted, 144);
-        if (y == 208) {
+        text(13, 255, artist, muted, 292);
+        if (y == 192 || y == 208) {
             static const int8_t knob_x[] = {-19,-17,-15,-13,-10,-8,-5,-2,1,4,7,10,12,15,17,19};
             static const int8_t knob_y[] = {-11,-14,-16,-18,-19,-20,-21,-22,-22,-22,-21,-20,-18,-16,-14,-11};
             for (unsigned side = 0; side < 2; ++side) {

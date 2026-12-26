@@ -122,6 +122,27 @@ void suite(BYTE format,const char* name) {
     assert(files::read_range("/renamed.img",0,bytes,8,used) && used==2);
     assert(files::remove("/renamed.img"));
     assert(!files::read_range("/renamed.img",0,bytes,8,used));
+    // Enumerating every track must not repeatedly reopen the album and
+    // walk all earlier names. Count actual sector reads on FAT and exFAT.
+    assert(files::mkdir("/Album"));
+    for(unsigned i=0;i<1000;++i) {
+        char song[48];std::snprintf(song,sizeof(song),"/Album/Track %04u.mp3",i);
+        raw_file(song,0);
+    }
+    counts={};
+    files::Entry entry{};
+    for(unsigned i=0;i<1000;++i) {
+        char song[32];std::snprintf(song,sizeof(song),"Track %04u.mp3",i);
+        assert(files::child("/Album",i,entry)==files::ChildResult::ENTRY && !std::strcmp(entry.name,song));
+    }
+    assert(files::child("/Album",1000,entry)==files::ChildResult::END);
+    std::printf("PASS %s: 1000 tracks, %u sector reads\n",name,counts.sectors);
+    assert(counts.sectors < 800);
+    assert(files::child("/Album",20,entry)==files::ChildResult::ENTRY);
+    assert(files::child("/Album",1,entry)==files::ChildResult::ENTRY && !std::strcmp(entry.name,"Track 0001.mp3"));
+    assert(files::remove("/Album/Track 0000.mp3"));
+    assert(files::child("/Album",2,entry)==files::ChildResult::ENTRY && !std::strcmp(entry.name,"Track 0003.mp3"));
+    assert(files::child("/missing",0,entry)==files::ChildResult::ERROR);
     // A host replaces a file while native FatFs is unmounted. The old FIL
     // and old size may not survive the USB ownership/media epoch change.
     raw_file("/media.bin",1024);check_read("/media.bin",0);

@@ -70,6 +70,19 @@ uint8_t text_byte(uint32_t cp) {
     return '?';
 }
 
+// Compose common Russian decompositions only for display. A path on
+// the card must keep the original spelling, including combining marks.
+bool compose(char* out, unsigned length, uint32_t cp) {
+    if (!length || (cp != 0x306 && cp != 0x308)) return false;
+    const unsigned prev = mk8::codepoint((uint8_t)out[length - 1]);
+    if (cp == 0x306 && (prev == 0x418 || prev == 0x438))
+        out[length - 1] = (char)text_byte(prev + 1);
+    else if (cp == 0x308 && (prev == 0x415 || prev == 0x435))
+        out[length - 1] = (char)text_byte(prev == 0x415 ? 0x401 : 0x451);
+    else return false;
+    return true;
+}
+
 void trim(char* text, unsigned length) {
     while (length && text[length - 1] == ' ') --length;
     text[length] = 0;
@@ -111,7 +124,7 @@ void decode_text(const uint8_t* bytes, unsigned count, char (&out)[96]) {
         }
         if (!cp) break;
         const uint8_t value = text_byte(cp);
-        if (length || value != ' ') out[length++] = (char)value;
+        if (!compose(out, length, cp) && (length || value != ' ')) out[length++] = (char)value;
         bytes += used;
         count -= used;
     }
@@ -234,6 +247,17 @@ bool parse_header(const uint8_t* data, Header& info) {
     info.info_at = 4 + ((data[1] & 1) ? 0 : 2) + (mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17));
     return true;
 }
+}
+
+void display_name(const char* utf8, char* out, unsigned capacity) {
+    unsigned n = 0, remaining = (unsigned)std::strlen(utf8);
+    while (remaining && n + 1 < capacity) {
+        const auto ch = utf8_codec::decode((const uint8_t*)utf8, remaining);
+        if (!compose(out, n, ch.codepoint)) out[n++] = (char)text_byte(ch.codepoint);
+        utf8 += ch.size;
+        remaining -= ch.size;
+    }
+    if (capacity) out[n] = 0;
 }
 
 bool ends_in_mp3(const char* name) {

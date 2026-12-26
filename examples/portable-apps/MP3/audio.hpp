@@ -30,6 +30,9 @@ private:
 };
 
 struct Resampler {
+    // Two copies keep the 16-tap window contiguous at the ring boundary.
+    uint32_t history[32];
+    unsigned head;
     unsigned rate, phase;
     uint32_t previous;
     bool have_previous;
@@ -53,6 +56,7 @@ struct StereoQueue {
 
     // Called by the producer only, with the consumer stopped when resetting.
     void reset();
+    void clear_pending();
     unsigned queued() const;
     bool ready() const;
     void play();
