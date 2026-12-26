@@ -1,0 +1,1403 @@
+{
+  "verified": {
+    "serial": "2025030317",
+    "model": "57ee291803eba4cae785bdda9bdf13dc3b8aa7396bc613d17fa267bf3e2ad674",
+    "image": "f76f18321e61c9313e10a4332b2896db593937ad74b78051e6d2f28b7acfdbc1",
+    "profiles": {
+      "216": {
+        "bit": "a1e5af5a2a1323ff28e813ed82581f55816a5e7884cb6e65a0cb2c0e5bf51d49",
+        "sta": {
+          "clk": {
+            "achieved": 108.93245697021484,
+            "constraint": 108.0030288696289
+          },
+          "divided_dsp_clk": {
+            "achieved": 65.98046875,
+            "constraint": 54.00151443481445
+          },
+          "separate_dsp.dot.commands.read_clk": {
+            "achieved": 240.55809020996094,
+            "constraint": 216.0293731689453
+          }
+        },
+        "rtl": {
+          "decode_ms": 38.68547685185185,
+          "prefill_s": 7.504652898148148,
+          "total_s": 7.96887862037037
+        }
+      },
+      "240": {
+        "bit": "dd7c6dc9fe8ecf36d424e4f3a094f183cfbb6dbc2081438e1311d0de1639911f",
+        "sta": {
+          "clk": {
+            "achieved": 108.76658630371094,
+            "constraint": 108.0030288696289
+          },
+          "divided_dsp_clk": {
+            "achieved": 71.13387298583984,
+            "constraint": 60.00239944458008
+          },
+          "separate_dsp.dot.commands.read_clk": {
+            "achieved": 252.20681762695312,
+            "constraint": 240.0384063720703
+          }
+        },
+        "rtl": {
+          "decode_ms": 36.70320987654321,
+          "prefill_s": 7.40975412037037,
+          "total_s": 7.850192638888888
+        }
+      },
+      "252": {
+        "bit": "a601859397e1b11e8d25c67691a4bd19ae384f24bc6e0e07c3256807cd322e17",
+        "sta": {
+          "clk": {
+            "achieved": 108.3658447265625,
+            "constraint": 108.0030288696289
+          },
+          "divided_dsp_clk": {
+            "achieved": 74.91759490966797,
+            "constraint": 63.00006103515625
+          },
+          "separate_dsp.dot.commands.read_clk": {
+            "achieved": 257.7319641113281,
+            "constraint": 252.01612854003906
+          }
+        },
+        "rtl": {
+          "decode_ms": 35.78452932098765,
+          "prefill_s": 7.38213862962963,
+          "total_s": 7.811552981481482
+        }
+      }
+    }
+  },
+  "hardware": {
+    "216": {
+      "sha": "e67b07794c5efe500da83c8b174f91879b0a62d786a0255df13de81b5c44c626",
+      "results": [
+        {
+          "case": "square_sin",
+          "hex": "66 1C 22 50",
+          "emulator": 64,
+          "counters": {
+            "prefill": {
+              "total": 813016955,
+              "matrix": 335727444,
+              "attention": 339828266,
+              "softmax": 143134720,
+              "sdram_wait": 40996649
+            },
+            "decode": {
+              "total": 50708851,
+              "matrix": 23157891,
+              "attention": 24214608,
+              "softmax": 6753360,
+              "sdram_wait": 9303260
+            }
+          },
+          "prefill_s": 7.527934768518518,
+          "decode_ms": 39.12719984567901
+        },
+        {
+          "case": "square_sum",
+          "hex": "61 62 10 50",
+          "emulator": 10,
+          "counters": {
+            "prefill": {
+              "total": 813014727,
+              "matrix": 335727340,
+              "attention": 339826782,
+              "softmax": 143134720,
+              "sdram_wait": 40994189
+            },
+            "decode": {
+              "total": 50708463,
+              "matrix": 23157315,
+              "attention": 24215132,
+              "softmax": 6753360,
+              "sdram_wait": 9303091
+            }
+          },
+          "prefill_s": 7.527914138888889,
+          "decode_ms": 39.126900462962965
+        }
+      ],
+      "average": {
+        "prefill_s": 7.5279244537037036,
+        "decode_ms": 39.12705015432098,
+        "tokens_s": 25.557766201538332,
+        "total_s": 7.997449055555555
+      }
+    },
+    "240": {
+      "sha": "821ed4e233c53ad448b4638c50e715163b3071440ed246fc682678f294256b93",
+      "results": [
+        {
+          "case": "square_sin",
+          "hex": "66 1C 22 50",
+          "emulator": 64,
+          "counters": {
+            "prefill": {
+              "total": 800328806,
+              "matrix": 326775158,
+              "attention": 338160165,
+              "softmax": 143134720,
+              "sdram_wait": 34491850
+            },
+            "decode": {
+              "total": 47691791,
+              "matrix": 21916082,
+              "attention": 22494401,
+              "softmax": 6753360,
+              "sdram_wait": 7113772
+            }
+          },
+          "prefill_s": 7.410451907407407,
+          "decode_ms": 36.79922145061729
+        },
+        {
+          "case": "square_sum",
+          "hex": "61 62 10 50",
+          "emulator": 10,
+          "counters": {
+            "prefill": {
+              "total": 800330827,
+              "matrix": 326775660,
+              "attention": 338160007,
+              "softmax": 143134720,
+              "sdram_wait": 34494335
+            },
+            "decode": {
+              "total": 47691514,
+              "matrix": 21915130,
+              "attention": 22494793,
+              "softmax": 6753360,
+              "sdram_wait": 7115051
+            }
+          },
+          "prefill_s": 7.41047062037037,
+          "decode_ms": 36.79900771604938
+        }
+      ],
+      "average": {
+        "prefill_s": 7.410461263888889,
+        "decode_ms": 36.799114583333335,
+        "tokens_s": 27.17456686995696,
+        "total_s": 7.8520506388888895
+      }
+    },
+    "240-repeat": {
+      "sha": "08ffe4178fb45a58f97f3bdfdf286c145745f26a54485fd112803b5b794c3c5a",
+      "results": [
+        {
+          "case": "square_sin",
+          "hex": "66 1C 22 50",
+          "emulator": 64,
+          "counters": {
+            "prefill": {
+              "total": 800332656,
+              "matrix": 326776878,
+              "attention": 338159296,
+              "softmax": 143134720,
+              "sdram_wait": 34495558
+            },
+            "decode": {
+              "total": 47685505,
+              "matrix": 21909330,
+              "attention": 22494765,
+              "softmax": 6753360,
+              "sdram_wait": 7118697
+            }
+          },
+          "prefill_s": 7.410487555555555,
+          "decode_ms": 36.79437114197531
+        },
+        {
+          "case": "square_sum",
+          "hex": "61 62 10 50",
+          "emulator": 10,
+          "counters": {
+            "prefill": {
+              "total": 800329935,
+              "matrix": 326775024,
+              "attention": 338159374,
+              "softmax": 143134720,
+              "sdram_wait": 34494649
+            },
+            "decode": {
+              "total": 47683988,
+              "matrix": 21908186,
+              "attention": 22494873,
+              "softmax": 6753360,
+              "sdram_wait": 7117760
+            }
+          },
+          "prefill_s": 7.410462361111111,
+          "decode_ms": 36.79320061728395
+        }
+      ],
+      "average": {
+        "prefill_s": 7.410474958333333,
+        "decode_ms": 36.79378587962963,
+        "tokens_s": 27.17850245885233,
+        "total_s": 7.852000388888889
+      }
+    }
+  },
+  "mean": {
+    "216": {
+      "prefill_s": 7.5279244537037036,
+      "decode_ms": 39.12705015432098,
+      "tokens_s": 25.557766201538332,
+      "total_s": 7.997449055555555
+    },
+    "240": {
+      "prefill_s": 7.410468111111111,
+      "decode_ms": 36.79645023148149,
+      "tokens_s": 27.176534521920875,
+      "total_s": 7.852025513888889
+    }
+  },
+  "time_saved_percent": {
+    "prefill_s": 1.560275256678545,
+    "decode_ms": 5.956492793725509,
+    "total_s": 1.8183740922443903
+  },
+  "diagnostic_252": {
+    "traces": [
+      {
+        "n": 4,
+        "expected": [
+          "48308a54",
+          "6dc33f64",
+          "bb2baa33",
+          "63fd3542"
+        ],
+        "got": [
+          "0a703698",
+          "773bd86d",
+          "3c46b829",
+          "3acb07f4"
+        ],
+        "cycles": 3690960,
+        "kv": [
+          4087823669,
+          91239477,
+          255103093,
+          721886136,
+          4131401771,
+          80487903,
+          2416868482,
+          226256346,
+          2253368109,
+          1201593280
+        ],
+        "layer_ok": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "n": 4,
+        "expected": [
+          "48308a54",
+          "6dc33f64",
+          "bb2baa33",
+          "63fd3542"
+        ],
+        "got": [
+          "5f0790a3",
+          "21985de7",
+          "93a3aab2",
+          "852e644d"
+        ],
+        "cycles": 3691089,
+        "kv": [
+          2349419998,
+          2083016603,
+          721130009,
+          1213706678,
+          1955418296,
+          90546081,
+          2457681026,
+          4183296928,
+          245753191,
+          2045338175
+        ],
+        "layer_ok": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "n": 1,
+        "expected": [
+          "48308a54"
+        ],
+        "got": [
+          "0665dd66"
+        ],
+        "cycles": 2069060,
+        "kv": [
+          1566823561,
+          2203993906,
+          665273419,
+          1601015667,
+          1325300770,
+          1232621282,
+          1691707703,
+          2245625286,
+          2457740435,
+          3406249375
+        ],
+        "layer_ok": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "n": 2,
+        "expected": [
+          "48308a54",
+          "6dc33f64"
+        ],
+        "got": [
+          "eeafebf5",
+          "55c48556"
+        ],
+        "cycles": 2664066,
+        "kv": [
+          2839280246,
+          1662667918,
+          841177057,
+          3345365282,
+          2841945294,
+          758984757,
+          1256644062,
+          804764782,
+          3946821816,
+          3649914162
+        ],
+        "layer_ok": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "n": 3,
+        "expected": [
+          "48308a54",
+          "6dc33f64",
+          "bb2baa33"
+        ],
+        "got": [
+          "075e36f1",
+          "84edc847",
+          "448227f6"
+        ],
+        "cycles": 3171802,
+        "kv": [
+          3013382630,
+          3043035601,
+          543080099,
+          3192646734,
+          2091975579,
+          1632863845,
+          3113530039,
+          1088292389,
+          1764433619,
+          1309826002
+        ],
+        "layer_ok": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "n": 4,
+        "expected": [
+          "48308a54",
+          "6dc33f64",
+          "bb2baa33",
+          "63fd3542"
+        ],
+        "got": [
+          "2b1cf886",
+          "ff8769b8",
+          "919aea80",
+          "4067139a"
+        ],
+        "cycles": 3691182,
+        "kv": [
+          283196013,
+          77252346,
+          4019450623,
+          862231903,
+          3604117307,
+          120748960,
+          3057633913,
+          3867933742,
+          3101478555,
+          1461169396
+        ],
+        "layer_ok": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "n": 1,
+        "expected": [
+          "48308a54"
+        ],
+        "got": [
+          "3a547e19"
+        ],
+        "cycles": 2069170,
+        "kv": [
+          1566823561,
+          3877852412,
+          2168042399,
+          1331297656,
+          657695721,
+          757974898,
+          1297962870,
+          2306605203,
+          874260779,
+          1983795957
+        ],
+        "layer_ok": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "n": 4,
+        "expected": [
+          "48308a54",
+          "6dc33f64",
+          "bb2baa33",
+          "63fd3542"
+        ],
+        "got": [
+          "a71fb21f",
+          "c42b3967",
+          "893f1954",
+          "03b30054"
+        ],
+        "cycles": 3690946,
+        "kv": [
+          3826494783,
+          3787713343,
+          999695859,
+          644464908,
+          4278491992,
+          3806070476,
+          2711437085,
+          1734077333,
+          2166384291,
+          3725122203
+        ],
+        "layer_ok": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "memory": 32768,
+    "crc32": "0x613ee11e",
+    "rate": 252,
+    "fpga": "a601859397e1b11e8d25c67691a4bd19ae384f24bc6e0e07c3256807cd322e17"
+  },
+  "models": {
+    "base": {
+      "model": "9c0071dc333dd00dd8de5fcf0141507ce99762aa5d02a34c660e96768fc1a7ef",
+      "image": "0d677916222e910d2b8de482c4772830afff202f1b18aa6ac832978c86c370f4",
+      "crc": "d605d999",
+      "trace_sha": "2341774c35aed7c3029ee3d90c6dad4ff70958785f7e63b0761478d0ddd60931",
+      "oracle_sha": "c7ce7ffe6b279d8d8002f48ca16dd57847e4c57e7acf40056c1f9a950a69cc62",
+      "outcomes": {
+        "square_sin": {
+          "task": "Запрограммируй МК-61. Возьми синус R6 в градусах и возведи его в квадрат. Результат оставь в X.",
+          "angle": "DEG",
+          "positions": 512,
+          "prefill_s": 7.410491481481482,
+          "decode_ms": 36.7929375,
+          "hex": "66 1C 22 50",
+          "passed": 64,
+          "tokens": [
+            40,
+            40,
+            223,
+            20,
+            37,
+            223,
+            20,
+            26,
+            223,
+            18,
+            24,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 800333080,
+              "matrix": 326775450,
+              "attention": 338160749,
+              "softmax": 143134720,
+              "sdram_wait": 34493701
+            },
+            "decode": {
+              "total": 47683647,
+              "matrix": 21907563,
+              "attention": 22495087,
+              "softmax": 6753360,
+              "sdram_wait": 7122560
+            }
+          },
+          "controls_sha": "337261377d26b0087144fe75e9c2bd1869b60624e682d7407f6fac5687dd62a3"
+        },
+        "square_sum": {
+          "task": "Запрограммируй МК-61 для вычисления квадрата суммы R1 и R2. Ответ в X. После вычисления останови программу.",
+          "angle": "RAD",
+          "positions": 512,
+          "prefill_s": 7.410482148148148,
+          "decode_ms": 36.794239197530864,
+          "hex": "61 62 10 50",
+          "passed": 10,
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            18,
+            223,
+            18,
+            19,
+            223,
+            18,
+            20,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 800332072,
+              "matrix": 326774738,
+              "attention": 338161409,
+              "softmax": 143134720,
+              "sdram_wait": 34493382
+            },
+            "decode": {
+              "total": 47685334,
+              "matrix": 21908792,
+              "attention": 22495191,
+              "softmax": 6753360,
+              "sdram_wait": 7124354
+            }
+          },
+          "controls_sha": "dc9f23996f0d6a32ce7f0a711d9aac009c32ddb81d5c14248db37b440378ac24"
+        },
+        "grid_ratio": {
+          "task": "В прямоугольной сетке R2 столбцов и R9 строк. Во сколько раз столбцов больше, чем строк?",
+          "angle": "RAD",
+          "positions": 502,
+          "prefill_s": 7.2158141203703705,
+          "decode_ms": 36.45807561728395,
+          "hex": "62 69 13 50",
+          "passed": 64,
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            21,
+            223,
+            18,
+            20,
+            223,
+            18,
+            27,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 779307925,
+              "matrix": 321250030,
+              "attention": 325300184,
+              "softmax": 137628320,
+              "sdram_wait": 33901461
+            },
+            "decode": {
+              "total": 47249666,
+              "matrix": 21906715,
+              "attention": 22061832,
+              "softmax": 6623760,
+              "sdram_wait": 7031170
+            }
+          },
+          "controls_sha": "d02eadd9751a894145619c8c9d638679e69e85cee5f4a9cfe63af6d80ad24a3e"
+        },
+        "grid_size": {
+          "task": "В прямоугольной сетке R2 столбцов и R9 строк. Сколько ячеек в сетке?",
+          "angle": "RAD",
+          "positions": 499,
+          "prefill_s": 7.156332138888889,
+          "decode_ms": 36.350302469135805,
+          "hex": "62 69 10 50",
+          "passed": 0,
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            18,
+            223,
+            18,
+            20,
+            223,
+            18,
+            27,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 772883871,
+              "matrix": 318892823,
+              "attention": 322029862,
+              "softmax": 135997720,
+              "sdram_wait": 34047237
+            },
+            "decode": {
+              "total": 47109992,
+              "matrix": 21906671,
+              "attention": 21922655,
+              "softmax": 6584880,
+              "sdram_wait": 6995373
+            }
+          },
+          "controls_sha": "e086a9a8675a12dd96e22a0070d31a979dcbb5157d0b021ac38da7a5402bbae2"
+        }
+      }
+    },
+    "contrast": {
+      "model": "cc615788b84672156875e6edb72fea4bfecec6cc3f36033206fff0e403baf326",
+      "image": "ef31c4cdea2093951aafdbfd9e8acb0c3338ab0d0f0237507a37203a0331944a",
+      "crc": "9b7df202",
+      "trace_sha": "8d61cba53991d773afba42f8c641f844205257a3a07833a4ff949c0fe5739d27",
+      "oracle_sha": "0f869ef8767eefb00b971429d370aef83e5752e54cb9f0b9c5ca99bbf43a57e9",
+      "outcomes": {
+        "square_sin": {
+          "task": "Запрограммируй МК-61. Возьми синус R6 в градусах и возведи его в квадрат. Результат оставь в X.",
+          "angle": "DEG",
+          "positions": 512,
+          "prefill_s": 7.410509037037037,
+          "decode_ms": 36.79069058641975,
+          "hex": "66 1C 22 50",
+          "passed": 64,
+          "tokens": [
+            40,
+            40,
+            223,
+            20,
+            37,
+            223,
+            20,
+            26,
+            223,
+            18,
+            24,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 800334976,
+              "matrix": 326776709,
+              "attention": 338161324,
+              "softmax": 143134720,
+              "sdram_wait": 34495068
+            },
+            "decode": {
+              "total": 47680735,
+              "matrix": 21905320,
+              "attention": 22494355,
+              "softmax": 6753360,
+              "sdram_wait": 7115672
+            }
+          },
+          "controls_sha": "337261377d26b0087144fe75e9c2bd1869b60624e682d7407f6fac5687dd62a3"
+        },
+        "square_sum": {
+          "task": "Запрограммируй МК-61 для вычисления квадрата суммы R1 и R2. Ответ в X. После вычисления останови программу.",
+          "angle": "RAD",
+          "positions": 512,
+          "prefill_s": 7.410476629629629,
+          "decode_ms": 36.792631944444445,
+          "hex": "61 62 10 50",
+          "passed": 10,
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            18,
+            223,
+            18,
+            19,
+            223,
+            18,
+            20,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 800331476,
+              "matrix": 326775629,
+              "attention": 338159876,
+              "softmax": 143134720,
+              "sdram_wait": 34492109
+            },
+            "decode": {
+              "total": 47683251,
+              "matrix": 21907506,
+              "attention": 22494527,
+              "softmax": 6753360,
+              "sdram_wait": 7119104
+            }
+          },
+          "controls_sha": "dc9f23996f0d6a32ce7f0a711d9aac009c32ddb81d5c14248db37b440378ac24"
+        },
+        "grid_ratio": {
+          "task": "В прямоугольной сетке R2 столбцов и R9 строк. Во сколько раз столбцов больше, чем строк?",
+          "angle": "RAD",
+          "positions": 502,
+          "prefill_s": 7.215805398148148,
+          "decode_ms": 36.458588734567904,
+          "hex": "62 69 13 50",
+          "passed": 64,
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            21,
+            223,
+            18,
+            20,
+            223,
+            18,
+            27,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 779306983,
+              "matrix": 321250687,
+              "attention": 325299618,
+              "softmax": 137628320,
+              "sdram_wait": 33901521
+            },
+            "decode": {
+              "total": 47250331,
+              "matrix": 21907240,
+              "attention": 22062516,
+              "softmax": 6623760,
+              "sdram_wait": 7028796
+            }
+          },
+          "controls_sha": "a41d1e93ea942aa2e3e02f9065f6ec3e377fdd0bb894f5876cb2188839fb46bb"
+        },
+        "grid_size": {
+          "task": "В прямоугольной сетке R2 столбцов и R9 строк. Сколько ячеек в сетке?",
+          "angle": "RAD",
+          "positions": 499,
+          "prefill_s": 7.156332685185185,
+          "decode_ms": 36.351054783950616,
+          "hex": "62 69 10 50",
+          "passed": 0,
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            18,
+            223,
+            18,
+            20,
+            223,
+            18,
+            27,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 772883930,
+              "matrix": 318892154,
+              "attention": 322029838,
+              "softmax": 135997720,
+              "sdram_wait": 34048438
+            },
+            "decode": {
+              "total": 47110967,
+              "matrix": 21905936,
+              "attention": 21924296,
+              "softmax": 6584880,
+              "sdram_wait": 6994581
+            }
+          },
+          "controls_sha": "4bda69bccaee1024f781c7b22ebf719c0c38307842ceb018ef9a1407eb7022a6"
+        }
+      }
+    },
+    "inside": {
+      "model": "b54a551a362b71304a752e22a23effc3b2adeae384af585bd6bcb392ef9a4b7c",
+      "image": "f0bf43c8efc9026763551872f236192103ca5e466aa5b2aba282d9bcf7ee9ccb",
+      "crc": "e3245485",
+      "trace_sha": "b9f032cb3e8c8a82b6bb198762db3947979a1f04df4cf19a7dcd57d4917271b9",
+      "oracle_sha": "00eb0c01cbc57d0eb671cea1fc6340a7eaffd57e73de52103e36075fe51af1da",
+      "outcomes": {
+        "square_sin": {
+          "task": "Запрограммируй МК-61. Возьми синус R6 в градусах и возведи его в квадрат. Результат оставь в X.",
+          "angle": "DEG",
+          "positions": 512,
+          "prefill_s": 7.410483462962963,
+          "decode_ms": 36.792030864197535,
+          "hex": "66 1C 22 50",
+          "passed": 64,
+          "tokens": [
+            40,
+            40,
+            223,
+            20,
+            37,
+            223,
+            20,
+            26,
+            223,
+            18,
+            24,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 800332214,
+              "matrix": 326775297,
+              "attention": 338159570,
+              "softmax": 143134720,
+              "sdram_wait": 34492243
+            },
+            "decode": {
+              "total": 47682472,
+              "matrix": 21906666,
+              "attention": 22494620,
+              "softmax": 6753360,
+              "sdram_wait": 7120045
+            }
+          },
+          "controls_sha": "337261377d26b0087144fe75e9c2bd1869b60624e682d7407f6fac5687dd62a3"
+        },
+        "square_sum": {
+          "task": "Запрограммируй МК-61 для вычисления квадрата суммы R1 и R2. Ответ в X. После вычисления останови программу.",
+          "angle": "RAD",
+          "positions": 512,
+          "prefill_s": 7.410495518518519,
+          "decode_ms": 36.79398225308642,
+          "hex": "61 62 10 50",
+          "passed": 10,
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            18,
+            223,
+            18,
+            19,
+            223,
+            18,
+            20,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 800333516,
+              "matrix": 326775893,
+              "attention": 338162668,
+              "softmax": 143134720,
+              "sdram_wait": 34494053
+            },
+            "decode": {
+              "total": 47685001,
+              "matrix": 21908305,
+              "attention": 22495639,
+              "softmax": 6753360,
+              "sdram_wait": 7122072
+            }
+          },
+          "controls_sha": "dc9f23996f0d6a32ce7f0a711d9aac009c32ddb81d5c14248db37b440378ac24"
+        },
+        "grid_ratio": {
+          "task": "В прямоугольной сетке R2 столбцов и R9 строк. Во сколько раз столбцов больше, чем строк?",
+          "angle": "RAD",
+          "positions": 502,
+          "prefill_s": 7.215811712962963,
+          "decode_ms": 36.458017746913576,
+          "hex": "62 69 13 50",
+          "passed": 64,
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            21,
+            223,
+            18,
+            20,
+            223,
+            18,
+            27,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 779307665,
+              "matrix": 321249809,
+              "attention": 325299464,
+              "softmax": 137628320,
+              "sdram_wait": 33901663
+            },
+            "decode": {
+              "total": 47249591,
+              "matrix": 21906569,
+              "attention": 22062159,
+              "softmax": 6623760,
+              "sdram_wait": 7030079
+            }
+          },
+          "controls_sha": "54189b5656695941dc1a231bf161c43593cd021e5a074573ce08d644a4afc38d"
+        },
+        "grid_size": {
+          "task": "В прямоугольной сетке R2 столбцов и R9 строк. Сколько ячеек в сетке?",
+          "angle": "RAD",
+          "positions": 499,
+          "prefill_s": 7.156315333333334,
+          "decode_ms": 36.35165740740741,
+          "hex": "62 69 12 50",
+          "passed": 64,
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            20,
+            223,
+            18,
+            20,
+            223,
+            18,
+            27,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 772882056,
+              "matrix": 318892524,
+              "attention": 322028832,
+              "softmax": 135997720,
+              "sdram_wait": 34046589
+            },
+            "decode": {
+              "total": 47111748,
+              "matrix": 21907324,
+              "attention": 21924065,
+              "softmax": 6584880,
+              "sdram_wait": 6995110
+            }
+          },
+          "controls_sha": "86fabc44937294987e25cc02ce9b025a1e84a4ee26f53ed3847c657b6811ab3b"
+        }
+      }
+    },
+    "retain": {
+      "model": "f0d4fd89f1e019fd35de4af2609c6b45984645878ea75c8d220f91e0753bc46c",
+      "image": "b9d55d0f1fb0b3ee8c38dbd470ed3e2c088b770e8d108c3977752cd3f8a4b366",
+      "crc": "412f7cc9",
+      "trace_sha": "3bee6cf4eab05d71e81f8b1f29ac1da4d584ecc2616fc980536932ca3f8dff51",
+      "oracle_sha": "fd47c995da8ace911315bbfeb79402a5407b6f23f62b62dd4d955c1ebfcfbe51",
+      "outcomes": {
+        "square_sin": {
+          "task": "Запрограммируй МК-61. Возьми синус R6 в градусах и возведи его в квадрат. Результат оставь в X.",
+          "angle": "DEG",
+          "positions": 512,
+          "prefill_s": 7.410503851851852,
+          "decode_ms": 36.79132561728395,
+          "hex": "66 1C 22 50",
+          "passed": 64,
+          "tokens": [
+            40,
+            40,
+            223,
+            20,
+            37,
+            223,
+            20,
+            26,
+            223,
+            18,
+            24,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 800334416,
+              "matrix": 326776052,
+              "attention": 338161501,
+              "softmax": 143134720,
+              "sdram_wait": 34494361
+            },
+            "decode": {
+              "total": 47681558,
+              "matrix": 21906699,
+              "attention": 22493849,
+              "softmax": 6753360,
+              "sdram_wait": 7120310
+            }
+          },
+          "controls_sha": "337261377d26b0087144fe75e9c2bd1869b60624e682d7407f6fac5687dd62a3"
+        },
+        "square_sum": {
+          "task": "Запрограммируй МК-61 для вычисления квадрата суммы R1 и R2. Ответ в X. После вычисления останови программу.",
+          "angle": "RAD",
+          "positions": 512,
+          "prefill_s": 7.410479333333333,
+          "decode_ms": 36.79171759259259,
+          "hex": "61 62 10 50",
+          "passed": 10,
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            18,
+            223,
+            18,
+            19,
+            223,
+            18,
+            20,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 800331768,
+              "matrix": 326775510,
+              "attention": 338159939,
+              "softmax": 143134720,
+              "sdram_wait": 34493389
+            },
+            "decode": {
+              "total": 47682066,
+              "matrix": 21906176,
+              "attention": 22494623,
+              "softmax": 6753360,
+              "sdram_wait": 7120885
+            }
+          },
+          "controls_sha": "dc9f23996f0d6a32ce7f0a711d9aac009c32ddb81d5c14248db37b440378ac24"
+        },
+        "grid_ratio": {
+          "task": "В прямоугольной сетке R2 столбцов и R9 строк. Во сколько раз столбцов больше, чем строк?",
+          "angle": "RAD",
+          "positions": 502,
+          "prefill_s": 7.21582462962963,
+          "decode_ms": 36.4582137345679,
+          "hex": "62 69 13 50",
+          "passed": 64,
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            21,
+            223,
+            18,
+            20,
+            223,
+            18,
+            27,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 779309060,
+              "matrix": 321250076,
+              "attention": 325301191,
+              "softmax": 137628320,
+              "sdram_wait": 33903255
+            },
+            "decode": {
+              "total": 47249845,
+              "matrix": 21905973,
+              "attention": 22062520,
+              "softmax": 6623760,
+              "sdram_wait": 7031405
+            }
+          },
+          "controls_sha": "a6a8d83e7d9be2f09008d59936ecddf4c1a88e9c3290f86aa0ba077908215a98"
+        },
+        "grid_size": {
+          "task": "В прямоугольной сетке R2 столбцов и R9 строк. Сколько ячеек в сетке?",
+          "angle": "RAD",
+          "positions": 499,
+          "prefill_s": 7.156350277777777,
+          "decode_ms": 36.35112885802469,
+          "hex": "62 69 12 50",
+          "passed": 64,
+          "tokens": [
+            40,
+            40,
+            223,
+            22,
+            20,
+            223,
+            18,
+            20,
+            223,
+            18,
+            27,
+            30
+          ],
+          "counters": {
+            "prefill": {
+              "total": 772885830,
+              "matrix": 318893921,
+              "attention": 322029971,
+              "softmax": 135997720,
+              "sdram_wait": 34049971
+            },
+            "decode": {
+              "total": 47111063,
+              "matrix": 21907130,
+              "attention": 21923195,
+              "softmax": 6584880,
+              "sdram_wait": 6995836
+            }
+          },
+          "controls_sha": "43fe9eebb37b1508cfb7681bfde5c73bd642949bd93bf20aff682f7e56b9fa64"
+        }
+      }
+    }
+  },
+  "checks": {
+    "trials": 22,
+    "hashes": 11436,
+    "kv_crc": 440,
+    "tokens": 264,
+    "emulator_inputs": 1408
+  },
+  "host_exp_precision": {
+    "base": {
+      "square_sin": {
+        "fp32": "66 1C 22 50",
+        "fp64": "66 1C 22 50",
+        "training": null,
+        "different_hashes": 500,
+        "first_hash_position": 1,
+        "first_different_id": null
+      },
+      "square_sum": {
+        "fp32": "61 62 10 50",
+        "fp64": "61 62 10 50",
+        "training": null,
+        "different_hashes": 502,
+        "first_hash_position": 1,
+        "first_different_id": null
+      },
+      "grid_ratio": {
+        "fp32": "62 69 13 50",
+        "fp64": "62 69 13 50",
+        "training": "62 69 13 50",
+        "different_hashes": 492,
+        "first_hash_position": 1,
+        "first_different_id": null
+      },
+      "grid_size": {
+        "fp32": "62 69 10 50",
+        "fp64": "62 69 10 50",
+        "training": "62 69 10 50",
+        "different_hashes": 489,
+        "first_hash_position": 1,
+        "first_different_id": null
+      }
+    },
+    "contrast": {
+      "square_sin": {
+        "fp32": "66 1C 22 50",
+        "fp64": "66 1C 22 50",
+        "training": null,
+        "different_hashes": 500,
+        "first_hash_position": 1,
+        "first_different_id": null
+      },
+      "square_sum": {
+        "fp32": "61 62 10 50",
+        "fp64": "61 62 10 50",
+        "training": null,
+        "different_hashes": 502,
+        "first_hash_position": 1,
+        "first_different_id": null
+      },
+      "grid_ratio": {
+        "fp32": "62 69 13 50",
+        "fp64": "62 69 13 50",
+        "training": "62 69 13 50",
+        "different_hashes": 492,
+        "first_hash_position": 1,
+        "first_different_id": null
+      },
+      "grid_size": {
+        "fp32": "62 69 12 50",
+        "fp64": "62 69 10 50",
+        "training": "62 69 12 50",
+        "different_hashes": 489,
+        "first_hash_position": 1,
+        "first_different_id": 4
+      }
+    },
+    "inside": {
+      "square_sin": {
+        "fp32": "66 1C 22 50",
+        "fp64": "66 1C 22 50",
+        "training": null,
+        "different_hashes": 500,
+        "first_hash_position": 1,
+        "first_different_id": null
+      },
+      "square_sum": {
+        "fp32": "61 62 10 50",
+        "fp64": "61 62 10 50",
+        "training": null,
+        "different_hashes": 502,
+        "first_hash_position": 1,
+        "first_different_id": null
+      },
+      "grid_ratio": {
+        "fp32": "62 69 13 50",
+        "fp64": "62 69 13 50",
+        "training": "62 69 13 50",
+        "different_hashes": 492,
+        "first_hash_position": 1,
+        "first_different_id": null
+      },
+      "grid_size": {
+        "fp32": "62 69 12 50",
+        "fp64": "62 69 12 50",
+        "training": "62 69 12 50",
+        "different_hashes": 489,
+        "first_hash_position": 1,
+        "first_different_id": null
+      }
+    },
+    "retain": {
+      "square_sin": {
+        "fp32": "66 1C 22 50",
+        "fp64": "66 1C 22 50",
+        "training": null,
+        "different_hashes": 500,
+        "first_hash_position": 1,
+        "first_different_id": null
+      },
+      "square_sum": {
+        "fp32": "61 62 10 50",
+        "fp64": "61 62 10 50",
+        "training": null,
+        "different_hashes": 502,
+        "first_hash_position": 1,
+        "first_different_id": null
+      },
+      "grid_ratio": {
+        "fp32": "62 69 13 50",
+        "fp64": "62 69 13 50",
+        "training": "62 69 13 50",
+        "different_hashes": 492,
+        "first_hash_position": 1,
+        "first_different_id": null
+      },
+      "grid_size": {
+        "fp32": "62 69 12 50",
+        "fp64": "62 69 12 50",
+        "training": "62 69 12 50",
+        "different_hashes": 489,
+        "first_hash_position": 1,
+        "first_different_id": null
+      }
+    }
+  },
+  "scope": "Tang only, counters at 108 MHz, not end-to-end",
+  "last_model": "base",
+  "last_rate": 240
+}
