@@ -55,6 +55,9 @@ enum { SPECTRUM_BEAM_ROWS=16, SPECTRUM_BEAM_FRAME_BYTES=SPECTRUM_HAS_PENTAGON?
 enum { SPECTRUM_WIDE_BEAM_CELLS=48, SPECTRUM_WIDE_BEAM_BYTES=2*SPECTRUM_WIDE_BEAM_CELLS*SPECTRUM_BEAM_ROWS };
 static inline unsigned spectrum_beam_width(unsigned mode) { return mode==SPECTRUM_VIDEO_16C?256:320; }
 static inline unsigned spectrum_beam_height(unsigned mode) { return mode==SPECTRUM_VIDEO_WIDE?304:192; }
+static inline unsigned spectrum_pentagon_beam_start(unsigned mode) {
+    return mode==SPECTRUM_VIDEO_WIDE?17988u-64*224-32:17988u;
+}
 static inline unsigned spectrum_beam_row_bytes(unsigned mode) {
     return SPECTRUM_HAS_PENTAGON && mode==SPECTRUM_VIDEO_WIDE?2*SPECTRUM_WIDE_BEAM_CELLS:4*32;
 }

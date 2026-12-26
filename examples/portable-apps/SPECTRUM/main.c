@@ -253,8 +253,12 @@ static bool pentagon_raster_store(raster_output* r,unsigned strip,const uint8_t*
         uint8_t* packed=r->work+2*RASTER_PAIR;
         bytes=spectrum_wide_beam_pack(packed,data);
         data=packed;
-    } else if(!memcmp(data,data+R16_ROW,RASTER_SLOT-R16_ROW)) {
-        bytes=!memcmp(data,data+4,R16_ROW-4)?4:R16_ROW;
+    } else {
+        // A tile, dither or text band may repeat every 2, 4 or 8 rows.
+        // Keep only an exact power-of-two prefix. The existing LCD unpacker
+        // doubles that prefix and the signature still requires a byte match.
+        while(bytes>R16_ROW && !memcmp(data,data+bytes/2,bytes/2)) bytes/=2;
+        if(bytes==R16_ROW && !memcmp(data,data+4,R16_ROW-4)) bytes=4;
     }
     r->bytes[next][strip]=(uint16_t)bytes;
     uint32_t signature=0;
@@ -410,9 +414,11 @@ static bool raster_store(void* context,unsigned strip,const uint8_t* data) {
 }
 #if SPECTRUM_PENTAGON_RASTER
 static bool pentagon_raster_tail(const raster_output* r) {
-    // At SPI24, five Wide strips need 17.07 ms and six 16C strips need
-    // 16.38 ms. Only this tail can overlap another beam capture.
-    return r->next+(r->mode==SPECTRUM_VIDEO_WIDE?5:6)>=r->strips;
+    // Keep the 17 ms SPI budget, counting only strips still to be sent.
+    // A failed END invalidates the reference and forces a complete repaint.
+    unsigned left=r->strips-r->next;
+    if(r->valid) left-=__builtin_popcount(r->same[r->bank]>>r->next);
+    return left<=(r->mode==SPECTRUM_VIDEO_WIDE?5u:6u);
 }
 static void pentagon_raster_arm(raster_output* r,uint8_t* work) {
     // Keep at most one waiting frame and never mix geometries.
@@ -428,6 +434,13 @@ static void pentagon_raster_arm(raster_output* r,uint8_t* work) {
     r->same[next]=0;
     r->side[next]=r->side[r->bank];
     spectrum_beam_begin(&machine,r->mode,work+2*RASTER_PAIR,r,raster_store);
+}
+static void pentagon_raster_retry_arm(raster_output* r,uint8_t* work) {
+    // A strip can retire just after the guest frame boundary. Only retry
+    // before the beam's first fetch, with the same geometry and an empty queue.
+    if(!machine.video_bytes && !r->pending && r->mode &&
+       machine.frame_tstates<spectrum_pentagon_beam_start(r->mode) &&
+       r->mode==spectrum_pentagon_video_mode(&machine)) pentagon_raster_arm(r,work);
 }
 #endif
 static __attribute__((noinline)) bool raster_present(uint8_t* buffer,raster_output* raster) {
@@ -551,9 +564,8 @@ static __attribute__((noinline)) bool raster_present(uint8_t* buffer,raster_outp
             raster->next*SPECTRUM_BEAM_ROWS;
 #if SPECTRUM_PENTAGON_RASTER
         if(raster->mode==SPECTRUM_VIDEO_WIDE) {
-            // Two three-row DMA blocks are ready at kickoff. Limit the
-            // IRQ to one two-row refill per window. The initial clear
-            // has no IRQ refill, so split that strip into 6 + 6 + 4.
+            // Fixed eight-row windows fit a complete two-block chain.
+            // Keep the 6 + 6 + 4 clear compatible with older residents.
             part.pixels+=raster->lcd_row*(SPECTRUM_WIDE_WIDTH/2);
             part.y+=raster->lcd_row;
             const unsigned left=SPECTRUM_BEAM_ROWS-raster->lcd_row;
@@ -611,8 +623,9 @@ static __attribute__((noinline)) bool raster_step(uint8_t* work,raster_output* r
         // A busy capture can consume the whole pacing wait. Give the
         // outstanding tail one nonblocking step per Z80 slice anyway.
         // Never start a new transaction or a full retry on borrowed time.
-        if(!machine.video_bytes || !raster->selected || raster->repainted ||
-           !pentagon_raster_tail(raster)) return true;
+        // Only pentagon_raster_arm can start an overlapping capture.
+        // Its remaining strip count only decreases until END or retry.
+        if(!machine.video_bytes || !raster->selected || raster->repainted) return true;
 #else
         return true;
 #endif
@@ -620,8 +633,16 @@ static __attribute__((noinline)) bool raster_step(uint8_t* work,raster_output* r
     pacing_video_io=true;
     const bool ok=raster_present(work,raster);
     pacing_video_io=false;
-    const uint32_t needed=pacing_clock_us()-now+(prepare?2000:1000);
+    const uint32_t margin=SPECTRUM_PENTAGON_RASTER?(prepare?500:150):(prepare?2000:1000);
+    const uint32_t finished=pacing_clock_us();
+    const uint32_t needed=finished-now+margin;
     if(needed>*guard && (int32_t)needed<lead) *guard=needed;
+#if SPECTRUM_PENTAGON_RASTER
+    // Queue at most one prepared window before the next Z80 slice. If the
+    // LCD is busy, keep the prepared pixels and yield to CPU/audio as usual.
+    if(ok && prepare && raster->ready && (int32_t)(target-finished)>(int32_t)raster->submit_guard_us)
+        return raster_present(work,raster);
+#endif
     return ok;
 }
 #endif
@@ -2002,8 +2023,8 @@ static __attribute__((noinline)) void emulate_session(void) {
 #endif
 #if SPECTRUM_RASTER_ENABLED
     raster_output output={.next=RASTER_IDLE,
-        .guard_us=SPECTRUM_HAS_BEAM_VIDEO?VIDEO_READY_GUARD_US:VIDEO_INITIAL_GUARD_US,
-        .submit_guard_us=RASTER_SUBMIT_GUARD_US,.clear=true};
+        .guard_us=SPECTRUM_PENTAGON_RASTER?700:SPECTRUM_HAS_BEAM_VIDEO?VIDEO_READY_GUARD_US:VIDEO_INITIAL_GUARD_US,
+        .submit_guard_us=SPECTRUM_PENTAGON_RASTER?200:RASTER_SUBMIT_GUARD_US,.clear=true};
 #if SPECTRUM_HAS_BEAM_VIDEO && SPECTRUM_HAS_TIMEX
     // Keep the live scanline separate so LCD DMA can consume completed
     // Timex strips while the beam captures the rest of this frame.
@@ -2052,6 +2073,9 @@ static __attribute__((noinline)) void emulate_session(void) {
                !raster_step(scratch.pixels,&output,deadline+guest_time_us(machine.frame_tstates),pacing_clock_us())) {
                 error="Color output failed";break;
             }
+#if SPECTRUM_PENTAGON_RASTER
+            if(raster) pentagon_raster_retry_arm(&output,scratch.pixels);
+#endif
 #endif
             continue;
         }

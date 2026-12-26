@@ -387,10 +387,10 @@ static void beam_until(spectrum* s,uint32_t cycles) {
     const bool wide=mode==SPECTRUM_VIDEO_WIDE;
     // The Wide bitmap extends the standard Pentagon picture by 64 lines
     // above, 48 below and 64 guest pixels at each horizontal edge.
-    const unsigned start=wide?17988u-64*224-32:spectrum_is_pentagon(s)?17988u:ula_48_start(s)+1;
+    const unsigned start=wide || spectrum_is_pentagon(s)?spectrum_pentagon_beam_start(mode):ula_48_start(s)+1;
     const int32_t elapsed=(int32_t)(cycles-s->frame_origin-start);
     if(elapsed<=0 || !s->video_bytes || s->beam_geometry_changed) return;
-    const unsigned columns=wide?16:32,stride=spectrum_beam_row_bytes(mode);
+    const unsigned shift=wide?4:5,columns=1u<<shift,stride=spectrum_beam_row_bytes(mode);
     const unsigned height=spectrum_beam_height(mode),ticks=wide?12:4;
     unsigned end=height*columns;
     if((unsigned)elapsed<height*224) {
@@ -402,7 +402,7 @@ static void beam_until(spectrum* s,uint32_t cycles) {
     const unsigned loads=SPECTRUM_HAS_PENTAGON?s->memory->loads:0;
     const uint8_t* wide_colors=NULL;
     for(unsigned cell=s->video_cell;cell<end;) {
-        const unsigned row=cell/columns,first=cell%columns;
+        const unsigned row=cell>>shift,first=cell&(columns-1);
         const unsigned last=end-cell<columns-first?first+end-cell:columns;
         uint8_t* pixels=s->video_bytes+stride*(row%SPECTRUM_BEAM_ROWS);
         s->beam_io=true;

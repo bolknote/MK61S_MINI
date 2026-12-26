@@ -440,7 +440,17 @@ bool spectrum_pentagon_patch(const spectrum* s,unsigned mode,unsigned strip,cons
                 } else
 #endif
                 if(!video_read(s,NULL,page,at,row,cols)) return false;
-                for(unsigned x=0;x<cols;++x)pixels[4*x+part]=colors(src[x]);
+                unsigned x=0;
+#if SPECTRUM_HAS_BEAM_VIDEO
+                // Four consecutive cells per branch on the M0+. A mid-line
+                // write may split the span at any column.
+                for(;x+4<=cols;x+=4) {
+                    uint8_t* out=pixels+4*x+part;
+                    out[0]=colors(src[x]);out[4]=colors(src[x+1]);
+                    out[8]=colors(src[x+2]);out[12]=colors(src[x+3]);
+                }
+#endif
+                for(;x<cols;++x) pixels[4*x+part]=colors(src[x]);
             }
         }
     } else {
