@@ -193,7 +193,8 @@ uint32_t spectrum_run(spectrum*,uint32_t tstates);
 void spectrum_raster_begin(spectrum*,uint8_t*,void*,bool (*)(void*,unsigned,const uint8_t*));
 #if SPECTRUM_HAS_BEAM_VIDEO
 void spectrum_beam_begin(spectrum*,unsigned,uint8_t*,void*,bool (*)(void*,unsigned,const uint8_t*));
-bool spectrum_beam_span(const spectrum*,unsigned mode,unsigned row,unsigned first,unsigned last,
+// Capture one partial/full row, or four complete 16C rows aligned to a cache page.
+bool spectrum_beam_span(const spectrum*,unsigned mode,unsigned row,unsigned first,unsigned last,unsigned rows,
                         uint8_t* pixels,const uint8_t* wide_colors);
 #if SPECTRUM_HAS_PENTAGON
 unsigned spectrum_wide_beam_pack(uint8_t* dst,const uint8_t* src);

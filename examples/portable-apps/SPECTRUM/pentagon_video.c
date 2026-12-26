@@ -259,6 +259,24 @@ static const wide_area* wide_area_at(unsigned y) {
 }
 
 static void wide_attributes(uint8_t* attrs,unsigned count,bool flash) {
+#if SPECTRUM_HAS_BEAM_VIDEO
+    if(count==WIDE_COLUMNS && !((uintptr_t)attrs&3)) {
+        uint8_t* row=__builtin_assume_aligned(attrs,4);
+        for(unsigned i=0;i<WIDE_COLUMNS;i+=4) {
+            uint32_t a;
+            __builtin_memcpy(&a,row+i,4);
+            uint32_t packed=(a&0x07070707u)|((a&0x78787878u)<<1)|((a&0x40404040u)>>3);
+            // Exchange only the FLASH pairs, independently in each byte.
+            if(flash) {
+                uint32_t swaps=((a>>7)&0x01010101u)*15;
+                uint32_t d=((packed>>4)^packed)&swaps;
+                packed^=d|(d<<4);
+            }
+            __builtin_memcpy(row+i,&packed,4);
+        }
+        return;
+    }
+#endif
     for(unsigned i=0;i<count;++i) {
         const unsigned a=attrs[i];
         // Repeat BRIGHT in both INDEX4 colors and swap them during FLASH.
@@ -429,28 +447,8 @@ bool spectrum_pentagon_patch(const spectrum* s,unsigned mode,unsigned strip,cons
             const unsigned first=2048*strip+ula_line(y)+d->left;
             for(unsigned part=0;part<4;++part) {
                 const unsigned page=bank-1+(part&1),at=first+(part&2?8192:0);
-                const uint8_t* src=row;
-#if SPECTRUM_HAS_BEAM_VIDEO
-                if(s->beam_io) {
-                    // A 32-byte plane row fits in one 1 KiB cache page. Read
-                    // it before fetching the next plane can evict that page.
-                    src=page==5?s->memory->cache+at:
-                        spectrum_memory_external_byte(s->memory,page*SPECTRUM_BANK_BYTES+at,false);
-                    if(!src) return false;
-                } else
-#endif
                 if(!video_read(s,NULL,page,at,row,cols)) return false;
-                unsigned x=0;
-#if SPECTRUM_HAS_BEAM_VIDEO
-                // Four consecutive cells per branch on the M0+. A mid-line
-                // write may split the span at any column.
-                for(;x+4<=cols;x+=4) {
-                    uint8_t* out=pixels+4*x+part;
-                    out[0]=colors(src[x]);out[4]=colors(src[x+1]);
-                    out[8]=colors(src[x+2]);out[12]=colors(src[x+3]);
-                }
-#endif
-                for(;x<cols;++x) pixels[4*x+part]=colors(src[x]);
+                for(unsigned x=0;x<cols;++x) pixels[4*x+part]=colors(row[x]);
             }
         }
     } else {
@@ -598,7 +596,9 @@ unsigned spectrum_wide_beam_pack(uint8_t* dst,const uint8_t* src) {
     uint32_t mask=0;
     unsigned bytes=0;
     for(unsigned i=0;i<2*SPECTRUM_BEAM_ROWS;++i,src+=WIDE_COLUMNS) {
-        if(last[i&1] && !memcmp(src,last[i&1],WIDE_COLUMNS)) continue;
+        // Bitmap rows usually differ immediately. Avoid the resident
+        // memcmp call on a mismatch, but still compare all candidate matches.
+        if(last[i&1] && src[0]==last[i&1][0] && !memcmp(src,last[i&1],WIDE_COLUMNS)) continue;
         if(dst+bytes!=src) memcpy(dst+bytes,src,WIDE_COLUMNS);
         last[i&1]=dst+bytes;
         mask|=1u<<i;
@@ -641,8 +641,9 @@ bool spectrum_wide_beam_expand(uint8_t* pixels,const uint8_t* packed,unsigned by
 }
 #endif
 
-bool spectrum_beam_span(const spectrum* s,unsigned mode,unsigned y,unsigned first,unsigned last,
+bool spectrum_beam_span(const spectrum* s,unsigned mode,unsigned y,unsigned first,unsigned last,unsigned rows,
                         uint8_t* pixels,const uint8_t* wide_colors) {
+    if(rows!=1 && (mode!=SPECTRUM_VIDEO_16C || rows!=4 || (y&3) || first || last!=32)) return false;
 #if SPECTRUM_HAS_PENTAGON
     if(mode==SPECTRUM_VIDEO_WIDE) {
         const wide_area* area=wide_area_at(y);
@@ -652,6 +653,19 @@ bool spectrum_beam_span(const spectrum* s,unsigned mode,unsigned y,unsigned firs
         if(!wide_beam_row(s,bank,area->bitmap+ula_line(row),x,cols,pixels+x)) return false;
         // Ignore the four source pixels dropped by wide_pixels. Changes
         // confined to them must not force a new strip onto the LCD.
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        if(cols==WIDE_COLUMNS && !((uintptr_t)pixels&3)) {
+            // Four groups of three cells per iteration. The repeating
+            // DF 7D F7 mask starts on a different byte of each word.
+            uint8_t* row=__builtin_assume_aligned(pixels,4);
+            for(unsigned i=0;i<WIDE_COLUMNS;i+=12) {
+                uint32_t v[3];
+                __builtin_memcpy(v,row+i,12);
+                v[0]&=0xdff77ddfu;v[1]&=0x7ddff77du;v[2]&=0xf77ddff7u;
+                __builtin_memcpy(row+i,v,12);
+            }
+        } else
+#endif
         for(unsigned i=x;i<x+cols;i+=3) {
             pixels[i]&=0xdf;pixels[i+1]&=0x7d;pixels[i+2]&=0xf7;
         }
@@ -664,11 +678,31 @@ bool spectrum_beam_span(const spectrum* s,unsigned mode,unsigned y,unsigned firs
         }
         return true;
     }
-    const unsigned local=y%COLOR_LINES;
-    const spectrum_video_damage damage={first,last,local,local+1};
-    return spectrum_pentagon_patch(s,SPECTRUM_VIDEO_16C,y/COLOR_LINES,&damage,pixels+first*4,0);
+    const unsigned bank=(s->memory->paging&8)?7:5,offset=ula_line(y)+first;
+    const unsigned cols=last-first;
+    pixels+=first*4;
+    for(unsigned part=0;part<4;++part) {
+        const unsigned page=bank-1+(part&1),at=offset+(part&2?8192:0);
+        const uint8_t* src=page==5?s->memory->cache+at:
+            spectrum_memory_external_byte(s->memory,page*SPECTRUM_BANK_BYTES+at,false);
+        if(!src) return false;
+        // The four row starts are 256 bytes apart within this page.
+        // Consume them before fetching another plane can evict it.
+        for(unsigned line=0;line<rows;++line) {
+            const uint8_t* in=src+line*256;
+            uint8_t* out=pixels+line*128+part;
+            unsigned x=0;
+            for(;x+4<=cols;x+=4) {
+                uint8_t* dest=out+4*x;
+                dest[0]=colors(in[x]);dest[4]=colors(in[x+1]);
+                dest[8]=colors(in[x+2]);dest[12]=colors(in[x+3]);
+            }
+            for(;x<cols;++x) out[4*x]=colors(in[x]);
+        }
+    }
+    return true;
 #else
-    (void)mode;(void)wide_colors;timex_beam(s,y,first,last,pixels);
+    (void)rows;(void)mode;(void)wide_colors;timex_beam(s,y,first,last,pixels);
     return true;
 #endif
 }

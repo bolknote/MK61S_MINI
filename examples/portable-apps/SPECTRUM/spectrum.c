@@ -406,8 +406,12 @@ static void beam_until(spectrum* s,uint32_t cycles) {
         const unsigned last=end-cell<columns-first?first+end-cell:columns;
         uint8_t* pixels=s->video_bytes+stride*(row%SPECTRUM_BEAM_ROWS);
         s->beam_io=true;
-        const bool ok=spectrum_beam_span(s,mode,row,first,last,pixels,wide_colors) &&
-           (last!=columns || (row+1)%SPECTRUM_BEAM_ROWS ||
+        // The ULA stores four aligned 16C rows in a single 1 KiB page
+        // per plane. Only merge rows fully scanned since the last write.
+        const unsigned rows=SPECTRUM_HAS_PENTAGON && mode==SPECTRUM_VIDEO_16C &&
+            !(cell%(4*32)) && end-cell>=4*32?4:1;
+        const bool ok=spectrum_beam_span(s,mode,row,first,last,rows,pixels,wide_colors) &&
+           (last!=columns || (row+rows)%SPECTRUM_BEAM_ROWS ||
             s->video_store(s->video_context,row/SPECTRUM_BEAM_ROWS,s->video_bytes));
         s->beam_io=false;
         if(!ok) {
@@ -420,7 +424,7 @@ static void beam_until(spectrum* s,uint32_t cycles) {
         if(wide && !first && (row&7)!=7) wide_colors=pixels+SPECTRUM_WIDE_BEAM_CELLS;
         else wide_colors=NULL;
 #endif
-        cell+=last-first;
+        cell+=rows*(last-first);
     }
     // Cache evictions can affect the next CPU access, not the beam's own
     // bank lookups. Refresh the CPU view once, also on an aborted capture.

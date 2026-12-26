@@ -76,8 +76,8 @@ static void pentagon_screen(unsigned mode,unsigned start) {
     check_line(0,16,spectrum_color(0));
     check_line(width-16,width,spectrum_color(15));
     // The part sampled before the OUT must never seed the next line.
+    check_line(width,16*width,spectrum_color(15));
     if(mode==SPECTRUM_VIDEO_WIDE) {
-        check_line(width,16*width,spectrum_color(15));
         // Change the first attribute in the left wing of the shadow
         // screen between lines 3 and 4, inside an eight-line cell.
         strips=0;
@@ -94,6 +94,26 @@ static void pentagon_screen(unsigned mode,unsigned start) {
             const unsigned color=row>=4 && row<8?2:15;
             check_line(row*width,row*width+6,spectrum_color(color));
         }
+    } else {
+        // Split a group of four 16C rows. Plane 0 of cell 15 has already
+        // been sampled. Cell 16 on the same cache page is still ahead.
+        strips=0;
+        spectrum_beam_begin(&machine,mode,strip,&mode,save_strip);
+        const uint32_t origin=machine.frame_origin+start;
+        machine.cpu.port_out(&machine.cpu,0x7ffd,14);
+        for(unsigned x=15;x<=16;++x) {
+            const uint16_t address=0xc000+6*256+x;
+            machine.cpu.before_store(&machine,address,origin+6*224+15*4+x-15);
+            uint8_t* pair=spectrum_memory_byte(&memory,address,true);
+            assert(pair && *pair==0xff);
+            *pair=0;
+        }
+        machine.cpu.before_store(&machine,0xc000,origin+16*224-1);
+        assert(strips==1 && !memory.fault);
+        const unsigned changed=6*width+16*8;
+        check_line(0,changed,spectrum_color(15));
+        check_line(changed,changed+2,spectrum_color(0));
+        check_line(changed+2,16*width,spectrum_color(15));
     }
 
     strips=0;

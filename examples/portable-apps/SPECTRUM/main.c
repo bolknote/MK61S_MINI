@@ -74,11 +74,11 @@ typedef struct {
     bool clear,ready,selected,transaction,valid,repainted;
     uint32_t signatures[2][RASTER_MAX_STRIPS];
 #if SPECTRUM_PENTAGON_RASTER
-    // bank owns the complete image on its way to the LCD. The beam writes
-    // the opposite generation, sharing unchanged strips until the next END.
+    // bank is the LCD source. While streaming, only its first captured
+    // strips are readable. The opposite bank is still the complete reference.
     uint32_t side[2],same[2];
     uint16_t bytes[2][RASTER_MAX_STRIPS];
-    bool known,pending;
+    bool known,pending,streaming;
     uint8_t lcd_row;
     uint8_t* work;
 #endif
@@ -239,15 +239,15 @@ static uint8_t* pentagon_raster_pin(const raster_output* r,unsigned side,unsigne
     if(bytes>slot || strip*slot>=RASTER_SLOT) return NULL;
     return r->work+RASTER_PAIR+side*RASTER_SLOT+strip*slot;
 }
-static bool pentagon_raster_load(const raster_output* r,unsigned strip,uint8_t* dst,unsigned bytes) {
-    const unsigned side=(r->side[r->bank]>>strip)&1u;
+static bool pentagon_raster_load(const raster_output* r,unsigned bank,unsigned strip,uint8_t* dst,unsigned bytes) {
+    const unsigned side=(r->side[bank]>>strip)&1u;
     const uint8_t* pinned=pentagon_raster_pin(r,side,strip,bytes);
     if(!pinned) return external_read(NULL,raster_address(r,side,strip),dst,bytes);
     memcpy(dst,pinned,bytes);
     return true;
 }
 static bool pentagon_raster_store(raster_output* r,unsigned strip,const uint8_t* data) {
-    const unsigned old=r->bank,next=old^1u,bit=1u<<strip;
+    const unsigned old=r->bank^r->streaming,next=old^1u,bit=1u<<strip;
     unsigned bytes=RASTER_SLOT;
     if(r->mode==SPECTRUM_VIDEO_WIDE) {
         uint8_t* packed=r->work+2*RASTER_PAIR;
@@ -284,7 +284,7 @@ static bool pentagon_raster_store(raster_output* r,unsigned strip,const uint8_t*
     r->signatures[next][strip]=signature;
     if(r->known && bytes==r->bytes[old][strip] && signature==r->signatures[old][strip]) {
         uint8_t* previous=r->work+RASTER_PAIR-raster_strip_bytes(r);
-        if(bytes!=4 && !pentagon_raster_load(r,strip,previous,bytes)) return false;
+        if(bytes!=4 && !pentagon_raster_load(r,old,strip,previous,bytes)) return false;
         if(bytes==4 || !memcmp(data,previous,bytes)) {
             r->same[next]|=bit;
             return true;
@@ -307,6 +307,18 @@ static void pentagon_raster_select(raster_output* r) {
     r->known=true;
 }
 static void pentagon_raster_finish(raster_output* r) {
+    if(r->streaming) {
+        r->streaming=false;
+        if(machine.beam_geometry_changed) {
+            // EFF7 invalidated the capture. If BEGIN succeeded, repaint
+            // the intact reference in the same transaction before END.
+            r->bank^=1u;
+            r->ready=false;
+            r->next=r->selected?0:RASTER_IDLE;
+            if(r->selected) {r->valid=false;r->clear=true;}
+        }
+        return;
+    }
     // Changing EFF7 mid-frame discards only the incomplete generation.
     if(machine.beam_geometry_changed) return;
     r->pending=true;
@@ -387,7 +399,9 @@ static unsigned raster_shift(const raster_output* r) {
 static bool raster_store(void* context,unsigned strip,const uint8_t* data) {
     raster_output* output=context;
 #if SPECTRUM_PENTAGON_RASTER
-    return pentagon_raster_store(output,strip,data);
+    if(!pentagon_raster_store(output,strip,data)) return false;
+    output->captured=(uint8_t)(strip+1);
+    return true;
 #else
     const uint32_t at=raster_address(output,output->bank,strip);
     unsigned bytes=raster_strip_bytes(output);
@@ -420,27 +434,45 @@ static bool pentagon_raster_tail(const raster_output* r) {
     if(r->valid) left-=__builtin_popcount(r->same[r->bank]>>r->next);
     return left<=(r->mode==SPECTRUM_VIDEO_WIDE?5u:6u);
 }
-static void pentagon_raster_arm(raster_output* r,uint8_t* work) {
+// At 3.5 MHz a slice is at most 2,048 T and a Pentagon frame is 71,680 T.
+enum { RASTER_SLICE_US=2048*2/7, RASTER_HALF_FRAME_US=71680/7 };
+static unsigned pentagon_raster_slice(const spectrum* s) {
+    if(!s->video_bytes) return 2048;
+    // End in horizontal blanking before each group of eight rows. Wide
+    // shares the attributes. In 16C the extra blanking lets us end the
+    // last slice at the frame boundary (17988 - 68 + 30*1792 = 71680).
+    // Guest writes and OUTs still split the beam at their actual cycle.
+    const unsigned blank=s->beam_mode==SPECTRUM_VIDEO_WIDE?32:68;
+    const unsigned origin=spectrum_pentagon_beam_start(s->beam_mode)-blank;
+    const unsigned phase=s->frame_tstates,band=8*224;
+    if(phase<origin) return origin-phase<2048?origin-phase:2048;
+    return band-(phase-origin)%band;
+}
+static void pentagon_raster_arm(raster_output* r,uint8_t* work,uint32_t target) {
     // Keep at most one waiting frame and never mix geometries.
     const unsigned mode=spectrum_pentagon_video_mode(&machine);
     if(machine.video_bytes || r->pending || !mode ||
        (r->next!=RASTER_IDLE && (r->mode!=mode || !pentagon_raster_tail(r)))) return;
+    // The LCD can finish before the Z80 has recovered from the previous
+    // capture. Refill the sound timeline before sampling another frame.
+    if((int32_t)(pacing_clock_us()-target)>RASTER_SLICE_US) return;
     if(r->mode!=mode) r->known=false;
     if(!r->known) {r->valid=false;r->clear=true;}
     r->mode=(uint8_t)mode;
     r->strips=(uint8_t)(spectrum_beam_height(mode)/SPECTRUM_BEAM_ROWS);
     r->work=work;
+    r->captured=0;
     const unsigned next=r->bank^1u;
     r->same[next]=0;
     r->side[next]=r->side[r->bank];
     spectrum_beam_begin(&machine,r->mode,work+2*RASTER_PAIR,r,raster_store);
 }
-static void pentagon_raster_retry_arm(raster_output* r,uint8_t* work) {
+static void pentagon_raster_retry_arm(raster_output* r,uint8_t* work,uint32_t target) {
     // A strip can retire just after the guest frame boundary. Only retry
     // before the beam's first fetch, with the same geometry and an empty queue.
     if(!machine.video_bytes && !r->pending && r->mode &&
        machine.frame_tstates<spectrum_pentagon_beam_start(r->mode) &&
-       r->mode==spectrum_pentagon_video_mode(&machine)) pentagon_raster_arm(r,work);
+       r->mode==spectrum_pentagon_video_mode(&machine)) pentagon_raster_arm(r,work,target);
 }
 #endif
 static __attribute__((noinline)) bool raster_present(uint8_t* buffer,raster_output* raster) {
@@ -469,6 +501,9 @@ static __attribute__((noinline)) bool raster_present(uint8_t* buffer,raster_outp
 #if SPECTRUM_PENTAGON_RASTER
     if(raster->valid)
         while(raster->next<raster->strips && (raster->same[raster->bank]&(1u<<raster->next))) ++raster->next;
+    // The last strip can arrive before the guest frame boundary. Only
+    // finish may release END, even when the remaining pixels are unchanged.
+    if(raster->streaming && raster->next>=raster->captured) return true;
 #endif
     if(raster->next==raster_strips(raster)) {
         if(raster->transaction) {
@@ -520,7 +555,7 @@ static __attribute__((noinline)) bool raster_present(uint8_t* buffer,raster_outp
         uint8_t* packed=wide?buffer+RASTER_PAIR-SPECTRUM_WIDE_BEAM_BYTES:buffer;
         unsigned bytes=raster->bytes[raster->bank][strip];
         if(bytes==4) memcpy(packed,&raster->signatures[raster->bank][strip],4);
-        else if(!pentagon_raster_load(raster,strip,packed,bytes)) return false;
+        else if(!pentagon_raster_load(raster,raster->bank,strip,packed,bytes)) return false;
         if(wide) {
             if(!spectrum_wide_beam_expand(buffer,packed,bytes)) return false;
             raster->lcd_row=0;
@@ -605,6 +640,18 @@ static __attribute__((noinline)) bool raster_present(uint8_t* buffer,raster_outp
     return result!=0;
 }
 static __attribute__((noinline)) bool raster_step(uint8_t* work,raster_output* raster,uint32_t target,uint32_t now) {
+#if SPECTRUM_PENTAGON_RASTER
+    // Publish from the pacing loop, never inside a Z80 memory callback.
+    // Wait for the previous END and a recoverable image on cold starts.
+    if(machine.video_bytes) {
+        if(raster->next==RASTER_IDLE && raster->captured && raster->known && raster->valid &&
+           !machine.beam_geometry_changed) {
+            pentagon_raster_select(raster);
+            raster->streaming=true;
+        }
+        if(raster->streaming && (raster->next>=raster->captured || machine.beam_geometry_changed)) return true;
+    }
+#endif
     if(raster->next==RASTER_IDLE) return true;
     const unsigned strips=raster_strips(raster);
     if(SPECTRUM_HAS_BEAM_VIDEO && SPECTRUM_HAS_TIMEX && raster->captured<strips &&
@@ -620,12 +667,11 @@ static __attribute__((noinline)) bool raster_step(uint8_t* work,raster_output* r
     const int32_t lead=(int32_t)(target-now);
     if(lead<=(int32_t)*guard) {
 #if SPECTRUM_PENTAGON_RASTER
-        // A busy capture can consume the whole pacing wait. Give the
-        // outstanding tail one nonblocking step per Z80 slice anyway.
-        // Never start a new transaction or a full retry on borrowed time.
-        // Only pentagon_raster_arm can start an overlapping capture.
-        // Its remaining strip count only decreases until END or retry.
-        if(!machine.video_bytes || !raster->selected || raster->repainted) return true;
+        // A busy capture can consume the whole pacing wait. Allow one
+        // nonblocking step per Z80 slice for the old tail or live strips.
+        // A full repaint still needs time from the pacing budget.
+        if(!machine.video_bytes || raster->repainted ||
+           (raster->streaming ? lead < -RASTER_HALF_FRAME_US : !raster->selected)) return true;
 #else
         return true;
 #endif
@@ -2053,6 +2099,8 @@ static __attribute__((noinline)) void emulate_session(void) {
             if(left<slice) slice=left;
         }
         spectrum_run(&machine,slice);
+#elif SPECTRUM_PENTAGON_RASTER && !defined(SPECTRUM_HIL_SNAPSHOT_ONLY)
+        spectrum_run(&machine,pentagon_raster_slice(&machine));
 #else
         spectrum_run(&machine,2048);
 #endif
@@ -2069,13 +2117,15 @@ static __attribute__((noinline)) void emulate_session(void) {
         if(machine.frames==last_frame) {
 #if SPECTRUM_RASTER_ENABLED && !defined(SPECTRUM_HIL_SNAPSHOT_ONLY)
             // Spend guest lead between CPU slices on completed strips.
-            if(raster &&
-               !raster_step(scratch.pixels,&output,deadline+guest_time_us(machine.frame_tstates),pacing_clock_us())) {
-                error="Color output failed";break;
-            }
+            if(raster) {
+                const uint32_t target=deadline+guest_time_us(machine.frame_tstates);
+                if(!raster_step(scratch.pixels,&output,target,pacing_clock_us())) {
+                    error="Color output failed";break;
+                }
 #if SPECTRUM_PENTAGON_RASTER
-            if(raster) pentagon_raster_retry_arm(&output,scratch.pixels);
+                pentagon_raster_retry_arm(&output,scratch.pixels,target);
 #endif
+            }
 #endif
             continue;
         }
@@ -2152,7 +2202,7 @@ paced:
 #endif
                        )) goto done;
 #if SPECTRUM_PENTAGON_RASTER && !defined(SPECTRUM_HIL_SNAPSHOT_ONLY)
-        if(raster) pentagon_raster_arm(&output,scratch.pixels);
+        if(raster) pentagon_raster_arm(&output,scratch.pixels,deadline+guest_time_us(machine.frame_tstates));
 #elif SPECTRUM_HAS_BEAM_VIDEO && SPECTRUM_HAS_TIMEX && !defined(SPECTRUM_HIL_SNAPSHOT_ONLY)
         // END may have become ready during the pacing wait. Arm the next
         // capture before its first instruction can touch either plane.
