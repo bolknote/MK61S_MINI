@@ -5,6 +5,7 @@
 
 | Руководство | Исходник | PDF |
 | --- | --- | --- |
+| Клавиатура MK61S на PicoCalc. Режимы «Клавиши» и «Команды» | [Markdown](src/MK61s-mini-PicoCalc-Keyboard.md) | [PDF](MK61s-mini-PicoCalc-Keyboard.pdf) |
 | Первый APP: Hello World на C и Rust | [Markdown](src/MK61s-mini-APP-Quickstart.md) | [PDF](MK61s-mini-APP-Quickstart.pdf) |
 | Написание самостоятельных APP на C/C++ (ABI 6) | [Markdown](src/MK61s-mini-APP-Programming.md) | [PDF](MK61s-mini-APP-Programming.pdf) |
 | Формат, установка и manifest APP | [Markdown](src/MK61s-mini-APP.md) | [PDF](MK61s-mini-APP.pdf) |

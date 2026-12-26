@@ -52,7 +52,8 @@ SPI flash. Экран — LCD1602 на две строки или OLED1602 WS001
 
 <p>Готовый корпус с QWERTY-клавиатурой, цветным экраном 320×320, microSD
 и 8 МиБ PSRAM. Наш профиль использует Pico H с двухъядерным RP2040;
-интерфейс рисуется в родном разрешении. <a href="ports/picocalc/README.md">Подробнее</a>.</p>
+интерфейс рисуется в родном разрешении. <a href="ports/picocalc/README.md">Подробнее</a>.
+<a href="doc/MK61s-mini-PicoCalc-Keyboard.pdf">Клавиши и команды МК-61 на PicoCalc (PDF)</a>.</p>
 
 </td>
 </tr>
