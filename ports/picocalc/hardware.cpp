@@ -329,6 +329,11 @@ bool Panel::set_raster16(bool enable) {
     raster16_enabled_=enable;
     return true;
 }
+bool Panel::set_raster_wide(bool enable) {
+    if(color_active_ || color_scroll_.open || io_worker::frame_pending()) return false;
+    raster_wide_enabled_=enable;
+    return true;
+}
 u32 Panel::color_palette(const u16* colors) {
     if(!colors) return 0;
     if(io_worker::frame_pending()) return 2;
@@ -643,8 +648,13 @@ const mk61_service_color_frame* Panel::following_color_strip(const mk61_service_
     const mk61_service_color_frame* const next=job==transfer_color_slot<0>?&color_frames_[0]:
         job==transfer_color_slot<1>?&color_frames_[1]:nullptr;
     if(!next || next->x!=current.x || next->width!=current.width || next->y!=current.y+current.height ||
-       (current.width!=Screen::WIDTH && !raster16_window(*next,{next->x,next->y,next->width,next->height})) ||
        std::memcmp(next->palette,current.palette,sizeof(current.palette))) return nullptr;
+    // The IRQ ring and complete chains use different descriptor layouts.
+    // Keep an eight-row window separate from shorter clears and taller Wide jobs.
+    if(current.width!=Screen::WIDTH || (raster_wide_enabled_ && (current.height==8 || next->height==8))) {
+        if(next->height!=current.height || next->pixels==current.pixels ||
+           !raster_window(*next,{next->x,next->y,next->width,next->height})) return nullptr;
+    }
     return next;
 }
 bool Panel::prefill_queued_color(const mk61_service_color_frame& current,u16* pixels,unsigned buffer,unsigned block) {
@@ -674,29 +684,44 @@ unsigned Panel::publish_prefilled(unsigned count) {
     }
     return slot;
 }
-// A centred 256x16 INDEX4 window fits in four complete RGB565 blocks.
-// No descriptor needs an IRQ refill. Keep the packed copies for the CRC,
-// image comparison and repaint, including when both FIFO slots are in use.
-bool Panel::raster16_window(const mk61_service_color_frame& f,const lcd::Rect& rect) const {
-    return f.width==256 && f.height==16 && f.x==32 && f.pixel_bytes==2048 &&
-           rect.x==f.x && rect.y==f.y && rect.width==f.width && rect.height==f.height &&
+// Only complete, owned INDEX4 snapshots leave predictable space behind their
+// packed pixels. Preserve both inputs for CRC, damage comparison and retry.
+bool Panel::raster_window(const mk61_service_color_frame& f,const lcd::Rect& rect) const {
+    const bool centered=f.width==256 && f.height==16 && f.x==32 && f.pixel_bytes==2048;
+    const bool wide=raster_wide_enabled_ && f.width==320 && f.height==8 && !f.x && f.pixel_bytes==1280;
+    return (centered || wide) && rect.x==f.x && rect.y==f.y && rect.width==f.width && rect.height==f.height &&
            lcd::Index4Pairs::supports(f.format) && color_scroll_.open && !scroll_.offset &&
            scroll_.region==lcd::Region{0,Screen::HEIGHT} && update_.count==1 &&
            (f.pixels==(const u8*)previous_ || f.pixels==(const u8*)previous_+COLOR_SLOT_BYTES);
 }
-void Panel::prepare_raster16(const mk61_service_color_frame& f,lcd::Segment* blocks) {
+void Panel::prepare_raster_chain(const mk61_service_color_frame& f,lcd::Segment* blocks) {
     io_worker::FrameDeadlineScope frame_trace(WorkerDeadlineTrace::LCD_PREPARE);
+    const unsigned slot=f.pixels==previous_bytes()?0:1;
+    auto* const local=previous_bytes()+slot*COLOR_SLOT_BYTES;
+    if(f.width==Screen::WIDTH) {
+        // Each Wide slot owns a different two-row head and all six tail
+        // rows. The other slot is reusable as soon as the FIFO publishes it.
+        constexpr unsigned width=320,packed=width*8/2,head=2*width,tail=6*width;
+        static_assert(head*sizeof(u16)<=sizeof(scanlines) && sizeof(scanlines)==sizeof(chained_scanlines));
+        static_assert(packed+tail*sizeof(u16)<=COLOR_SLOT_BYTES);
+        auto* const first=slot?chained_scanlines:scanlines;
+        auto* const last=reinterpret_cast<u16*>(local+packed);
+        blocks[0]={head,(uintptr_t)first};
+        blocks[1]={tail,(uintptr_t)last};
+        index4_pairs_.expand_aligned(f.pixels,first,head/2);
+        index4_pairs_.expand_aligned(f.pixels+head/2,last,tail/2);
+        return;
+    }
     constexpr unsigned width=256,packed=width*16/2;
     static_assert(3*width*sizeof(u16)<=sizeof(scanlines) && sizeof(scanlines)==sizeof(chained_scanlines));
     static_assert(2*COLOR_SLOT_BYTES+4*width*sizeof(u16)<=sizeof(previous_));
     static_assert(packed+6*width*sizeof(u16)<=COLOR_SLOT_BYTES);
     // The last six rows are local to this slot. Once they are on the wire,
     // all three shared buffers can be reused by the next queued window.
-    const unsigned slot=f.pixels==previous_bytes()?0:1;
     blocks[0]={3*width,(uintptr_t)scanlines};
     blocks[1]={3*width,(uintptr_t)chained_scanlines};
     blocks[2]={4*width,(uintptr_t)(previous_bytes()+2*COLOR_SLOT_BYTES)};
-    blocks[3]={6*width,(uintptr_t)(previous_bytes()+slot*COLOR_SLOT_BYTES+packed)};
+    blocks[3]={6*width,(uintptr_t)(local+packed)};
     const u8* src=f.pixels;
     for(unsigned i=0;i<4;++i) {
         const auto& segment=blocks[i];
@@ -705,13 +730,13 @@ void Panel::prepare_raster16(const mk61_service_color_frame& f,lcd::Segment* blo
         src+=pairs;
     }
 }
-void Panel::publish_raster16(const mk61_service_color_frame& f) {
+void Panel::publish_raster_chain(const mk61_service_color_frame& f) {
     static_assert(lcd::Stream::CAPACITY>=9);
-    stream_.count=4;
+    stream_.count=f.width==Screen::WIDTH?2:4;
     if(prefilled_frame_==&f)
-        std::memcpy(stream_.segments,stream_.segments+5,4*sizeof(lcd::Segment));
-    else prepare_raster16(f,stream_.segments);
-    stream_.segments[4]={};
+        std::memcpy(stream_.segments,stream_.segments+5,stream_.count*sizeof(lcd::Segment));
+    else prepare_raster_chain(f,stream_.segments);
+    stream_.segments[stream_.count]={};
 }
 u32 Panel::start_chain_dma(unsigned total,bool timed,const mk61_service_color_frame* wide,unsigned next_slot) {
     auto control=dma_channel_get_default_config((unsigned)dma_control_);
@@ -741,22 +766,23 @@ void Panel::start_queued_chain() {
     const lcd::Rect rect{f.x,f.y,f.width,f.height};
     const u32 setup=time_us_32();
     unsigned free_slot=0;
-    if(f.width==Screen::WIDTH) {
+    const bool ring=f.width==Screen::WIDTH && !(raster_wide_enabled_ && f.height==8);
+    if(ring) {
         stream_.reset(rect);
         free_slot=publish_prefilled(prefilled_blocks_);
-    } else publish_raster16(f);
+    } else publish_raster_chain(f);
     auto& irq=lcd::wide_refill;
-    irq.started_us=start_chain_dma(f.width*f.height,true,f.width==Screen::WIDTH?&f:nullptr,free_slot);
+    irq.started_us=start_chain_dma(f.width*f.height,true,ring?&f:nullptr,free_slot);
     irq.setup_us=irq.started_us-setup;
     chain_prestarted_=true;
 }
-bool Panel::transfer_raster16(const mk61_service_color_frame& f,u32& pauses) {
+bool Panel::transfer_raster_chain(const mk61_service_color_frame& f,u32& pauses) {
     io_worker::FrameDeadlineScope frame_trace(WorkerDeadlineTrace::LCD_WAIT);
     auto& timer=lcd::wide_refill;
     if(!chain_prestarted_) {
         const u32 setup=time_us_32();
         configure_dma();
-        publish_raster16(f);
+        publish_raster_chain(f);
         timer.started_us=start_chain_dma(f.width*f.height,true,nullptr,0);
         timer.setup_us=timer.started_us-setup;
     }
@@ -772,7 +798,7 @@ bool Panel::transfer_raster16(const mk61_service_color_frame& f,u32& pauses) {
         return (dma_hw->ch[dma_control_].read_addr-(uintptr_t)stream_.segments)/sizeof(lcd::Segment);
     };
     while(dma_channel_is_busy((unsigned)dma_rx_) || dma_channel_is_busy((unsigned)dma_tx_) ||
-          dma_channel_is_busy((unsigned)dma_control_) || loaded()!=5) {
+          dma_channel_is_busy((unsigned)dma_control_) || loaded()!=stream_.count+1) {
         if(time_us_64()>=limit) { abort_dma();return false; }
         // A quiet null before the terminator is a real stop. Only resume
         // at a verified descriptor boundary after the SPI FIFO has drained.
@@ -790,13 +816,15 @@ bool Panel::transfer_raster16(const mk61_service_color_frame& f,u32& pauses) {
                 }
             }
         }
-        if(pair && !prefilled_frame_ && loaded()==4 && !dma_channel_is_busy((unsigned)dma_control_) &&
+        const bool wide=f.width==Screen::WIDTH;
+        if(pair && !prefilled_frame_ && (wide || loaded()==4) && !dma_channel_is_busy((unsigned)dma_control_) &&
            dma_channel_is_busy((unsigned)dma_tx_)) {
             if(const auto* next=following_color_strip(f)) {
                 // Leave the active descriptors and null terminator untouched.
-                prepare_raster16(*next,stream_.segments+5);
-                prefilled_frame_=next;prefilled_blocks_=4;
-                raster16_prefills_.store(raster16_prefills_.load(std::memory_order_relaxed)+1,std::memory_order_relaxed);
+                prepare_raster_chain(*next,stream_.segments+5);
+                prefilled_frame_=next;prefilled_blocks_=stream_.count;
+                auto& prefills=wide?wide8_prefills_:raster16_prefills_;
+                prefills.store(prefills.load(std::memory_order_relaxed)+1,std::memory_order_relaxed);
             }
         }
         io_worker::wait_for_progress();
@@ -812,8 +840,7 @@ bool Panel::transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_
         (pages_active_ || rect.width>=lcd::Index4Pairs::pixels_per_step);
     const bool full_indexed_strip=indexed_pairs && rect.width==Screen::WIDTH &&
         frame->pixel_bytes<=COLOR_SLOT_BYTES && color_scroll_.open && !scroll_.offset;
-    const bool raster16=frame && raster16_window(*frame,rect);
-    const bool timed=full_indexed_strip || raster16;
+    const bool timed=full_indexed_strip || (frame && raster_window(*frame,rect));
     const u32 setup_started=timed?time_us_32():0;
     const u32 initial_pauses=pauses;
     const bool prestarted=chain_prestarted_;
@@ -1090,10 +1117,10 @@ bool Panel::transfer_color_rect(const mk61_service_color_frame& frame,const lcd:
 bool Panel::transfer_color_window(const mk61_service_color_frame& frame,const lcd::Rect& rect,unsigned physical_y,
                                   bool background,u32& strips,u32& pauses) {
     io_worker::FrameDeadlineScope frame_trace(WorkerDeadlineTrace::LCD_CONTROL);
-    const bool raster16=MK61_PICOCALC_LCD_COLOR_CHAIN && chained_dma() && !background && raster16_window(frame,rect);
-    const bool fast16=raster16 && raster16_enabled_;
+    const bool raster=MK61_PICOCALC_LCD_COLOR_CHAIN && chained_dma() && !background && raster_window(frame,rect);
+    const bool fast=raster && (frame.width==Screen::WIDTH || raster16_enabled_);
     const bool mode3=MK61_PICOCALC_LCD_COLOR_CHAIN && chained_dma() && !background &&
-        (rect.width==Screen::WIDTH || fast16) && lcd::Index4Pairs::supports(frame.format) &&
+        (rect.width==Screen::WIDTH || fast) && lcd::Index4Pairs::supports(frame.format) &&
         frame.pixel_bytes<=COLOR_SLOT_BYTES && color_scroll_.open && !scroll_.offset;
     const bool can_pair=mode3 && !color_clear_ && update_.count==1 &&
         frame.format==(MK61_COLOR_INDEX4|MK61_COLOR_PRESERVE_OUTSIDE) &&
@@ -1147,16 +1174,18 @@ bool Panel::transfer_color_window(const mk61_service_color_frame& frame,const lc
         start_scanline(scanlines,pixels);
         ok=finish_scanline(true);
         ++strips;
-    } else if(raster16) {
+    } else if(raster) {
         const u32 before=pauses;
-        ok=fast16?transfer_raster16(frame,pauses):transfer_chain(rect,pauses,&frame);
+        ok=fast?transfer_raster_chain(frame,pauses):transfer_chain(rect,pauses,&frame);
         strips+=stream_.count;
         const auto add=[](std::atomic<u32>& sum,u32 value) {
             sum.store(sum.load(std::memory_order_relaxed)+value,std::memory_order_relaxed);
         };
-        add(raster16_stalls_,pauses-before);
-        if(ok) add(raster16_windows_,1);
-        if(fast16) {
+        if(frame.width!=Screen::WIDTH) {
+            add(raster16_stalls_,pauses-before);
+            if(ok) add(raster16_windows_,1);
+        }
+        if(fast) {
             add(color_chain_pauses_,pauses-before);
             if(ok) {
                 add(color_chain_bytes_,pixels*2);

@@ -43,7 +43,7 @@ struct Mock {
     bool selected=false;
     bool drain_before_trigger=false;
     unsigned skip_irq=0;
-    unsigned null_at=0,mode0=0,mode3=0;
+    unsigned null_at=0,mode0=0,mode3=0,refills=0;
     bool centered16=false;
     unsigned core=1;
     bool stall=false;
@@ -60,6 +60,7 @@ struct Mock {
 #ifdef TEST_STOCK
         auto& irq=lcd::wide_refill;
         if(!irq.mask.load()) return;
+        ++refills;
         if(skip_irq) { --skip_irq; return; }
         irq.interrupt((1u<<ctrl)|(pixels?0u:1u<<tx),control.read_addr);
 #elif defined(TEST_IRQ_REFILL)
@@ -204,7 +205,10 @@ static void check(unsigned mode,unsigned rotation,unsigned height,unsigned dispa
 #endif
     Panel panel;
     panel.dma_tx_=tx; panel.dma_rx_=rx; panel.dma_control_=ctrl;
-#ifndef TEST_STOCK
+#ifdef TEST_STOCK
+    // Exercise the IRQ fallback even at heights handled by complete chains.
+    panel.raster_wide_enabled_=false;
+#else
     panel.wide_feed_=mode;
 #endif
     panel.color_scroll_.open=true; panel.update_.count=1;
@@ -405,6 +409,63 @@ static void raster16(bool fast,unsigned null_at,unsigned dispatch) {
     assert(mock.windows==(fast?2u:12u) && mock.mode0==(fast?0u:12u) && mock.mode3==(fast?2u:0u));
 }
 
+static void raster_wide(bool fast,unsigned null_at,unsigned dispatch,bool mixed) {
+    registers={}; mock={}; following=nullptr;
+    mock.null_at=null_at;
+    mock.usec=0xfffffff0u;
+    Panel panel;
+    panel.dma_tx_=tx; panel.dma_rx_=rx; panel.dma_control_=ctrl;
+    panel.raster_wide_enabled_=fast;
+    panel.color_scroll_.open=true;
+    panel.scroll_.region={0,Screen::HEIGHT};
+    // Include the first clear and both directions across a ring/slot boundary.
+    const std::vector<unsigned> heights=mixed?std::vector<unsigned>{6,6,4,8,8,16,8,8,32,8}:
+        std::vector<unsigned>(38,8);
+    std::vector<u16> expected;
+    std::vector<unsigned> checks(heights.size());
+    unsigned top=8;
+    const auto write_slot=[&](unsigned i) {
+        const unsigned slot=i%2;
+        auto& f=panel.color_frames_[slot];
+        f.x=0; f.y=top; f.width=320; f.height=heights[i];
+        top+=f.height;
+        f.pixel_bytes=160*f.height; f.format=MK61_COLOR_INDEX4|MK61_COLOR_PRESERVE_OUTSIDE;
+        auto* data=panel.previous_bytes()+slot*Panel::COLOR_SLOT_BYTES;
+        f.pixels=data;
+        for(unsigned j=0;j<16;++j) f.palette[j]=0x1234*j+(i>=7);
+        for(unsigned j=0;j<f.pixel_bytes;++j) {
+            data[j]=static_cast<u8>(i*31+j*19+j/123);
+            expected.push_back(f.palette[data[j]>>4]);
+            expected.push_back(f.palette[data[j]&15]);
+        }
+        checks[i]=dma_support::crc32(data,f.pixel_bytes,[]{});
+    };
+    write_slot(0);
+    for(unsigned i=0;i<heights.size();++i) {
+        const bool next=i+1<heights.size();
+        if(next) write_slot(i+1);
+        following=!next?nullptr:(i%2?Panel::transfer_color_slot<0>:Panel::transfer_color_slot<1>);
+        panel.transfer_queued_color(i%2);
+        assert(!panel.failed_ && panel.frames_==i+1 && panel.frame_crc_==checks[i]);
+        if(next) {
+            const auto& f=panel.color_frames_[(i+1)%2];
+            assert(dma_support::crc32(f.pixels,f.pixel_bytes,[]{})==checks[i+1]);
+        }
+        if(fast && (!next || i==6 || (heights[i]==8)!=(heights[i+1]==8)))
+            assert(!panel.chain_prestarted_);
+        if(panel.chain_prestarted_) mock.progress(dispatch);
+    }
+    assert(mock.wire==expected && mock.starts==heights.size() && !mock.aborts && !mock.selected);
+    assert(mock.resumes==(null_at?1u:0u) && panel.color_chain_pauses_==mock.resumes);
+    assert(panel.color_chain_bytes_==expected.size()*sizeof(u16) && !panel.raster16_windows_);
+    assert(!lcd::wide_refill.mask.load() && !panel.raster16_prefills_);
+    if(!mixed) {
+        assert(mock.windows==2 && mock.mode3==2 && !mock.mode0);
+        assert(bool(mock.refills)==!fast);
+        assert(bool(panel.wide8_prefills())==fast);
+    }
+}
+
 static void raster16_boundaries() {
     registers={}; mock={}; following=nullptr;
     Panel panel;
@@ -417,11 +478,11 @@ static void raster16_boundaries() {
     frame.x=rect.x; frame.y=rect.y; frame.width=rect.width; frame.height=rect.height;
     frame.pixels=panel.previous_bytes(); frame.pixel_bytes=2048;
     frame.format=MK61_COLOR_INDEX4|MK61_COLOR_PRESERVE_OUTSIDE;
-    assert(panel.raster16_window(frame,rect));
-    assert(!panel.raster16_window(frame,{32,64,256,8}));
-    assert(!panel.raster16_window(frame,{33,64,255,16}));
+    assert(panel.raster_window(frame,rect));
+    assert(!panel.raster_window(frame,{32,64,256,8}));
+    assert(!panel.raster_window(frame,{33,64,255,16}));
     panel.scroll_.offset=1;
-    assert(!panel.raster16_window(frame,rect));
+    assert(!panel.raster_window(frame,rect));
     panel.scroll_.offset=0;
     auto& next=panel.color_frames_[1];
     next=frame; next.y+=16; next.pixels=panel.previous_bytes()+Panel::COLOR_SLOT_BYTES;
@@ -434,11 +495,11 @@ static void raster16_boundaries() {
     panel.index4_pairs_.refresh(frame.palette);
     u32 pauses=0;
     mock.stall=true;
-    assert(!panel.transfer_raster16(frame,pauses));
+    assert(!panel.transfer_raster_chain(frame,pauses));
     assert(mock.aborts==3 && !panel.prefilled_frame_ && !panel.chain_prestarted_);
     mock.stall=false;
     mock.wire.clear();
-    assert(panel.transfer_raster16(frame,pauses));
+    assert(panel.transfer_raster_chain(frame,pauses));
     assert(mock.wire.size()==4096 && !pauses && !panel.prefilled_frame_);
 }
 
@@ -480,6 +541,12 @@ int main(int argc,char** argv) {
     picocalc::raster16(false,0,0);
     picocalc::raster16(false,2,0);
     std::puts("PASS: 47 centred 16C sequences, A/B modes, injected DMA stops, RGB565 and CRCs");
+    for(unsigned dispatch:{0u,639u,640u,641u,1919u,1920u,2559u,2560u,8192u}) {
+        for(unsigned stop=0;stop<=2;++stop) picocalc::raster_wide(true,stop,dispatch,false);
+        picocalc::raster_wide(true,0,dispatch,true);
+        picocalc::raster_wide(false,0,dispatch,false);
+    }
+    std::puts("PASS: 45 Raster Wide sequences, IRQ fallback, independent slots, mixed heights and forced stops");
     const unsigned first_mode=11,last_mode=11;
 #else
     const unsigned first_mode=8;

@@ -218,9 +218,15 @@ bool Panel::transfer_chain(const lcd::Rect& rect,u32&,const mk61_service_color_f
     return true;
 }
 #ifdef MK61_TEST_RASTER16
+#ifdef MK61_TEST_RASTER_WIDE
+bool Panel::transfer_raster_chain(const mk61_service_color_frame& frame,u32&) {
+    lcd::wide_refill.started_us=time_us_32();
+    publish_raster_chain(frame);
+#else
 bool Panel::transfer_raster16(const mk61_service_color_frame& frame,u32&) {
     lcd::wide_refill.started_us=time_us_32();
     publish_raster16(frame);
+#endif
     for(unsigned i=0;i<stream_.count;++i) {
         const auto& segment=stream_.segments[i];
         controller.pixels(reinterpret_cast<const u16*>(segment.source),segment.count);

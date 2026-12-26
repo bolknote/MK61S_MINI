@@ -102,6 +102,9 @@ public:
     ColorChainTiming color_chain_timing() const;
     bool raster16_enabled() const { return raster16_enabled_; }
     bool set_raster16(bool enable);
+    bool raster_wide_enabled() const { return raster_wide_enabled_; }
+    bool set_raster_wide(bool enable);
+    u32 wide8_prefills() const { return wide8_prefills_.load(std::memory_order_relaxed); }
     u32 scrolls() const { return scrolls_.load(std::memory_order_relaxed); }
     u32 scrolled_rows() const { return scrolled_rows_.load(std::memory_order_relaxed); }
     unsigned scroll_offset() const { return scroll_.offset; }
@@ -143,7 +146,7 @@ private:
     u32 pages_scan_changed_at_=0;
     mk61_service_color_frame color_frames_[2]{};
     u8 color_slot_=0;
-    bool chain_prestarted_=false,raster16_enabled_=true;
+    bool chain_prestarted_=false,raster16_enabled_=true,raster_wide_enabled_=true;
     u32 queued_strips_=0;
     lcd::Index4Pairs index4_pairs_;
     u16 color_palette_[64]{};
@@ -161,6 +164,7 @@ private:
     std::atomic<u32> last_strips_{0},last_pauses_{0};
     std::atomic<u32> color_chain_bytes_{0},color_chain_setup_us_{0},color_chain_dma_us_{0},color_chain_pauses_{0};
     std::atomic<u32> raster16_windows_{0},raster16_stalls_{0},raster16_prefills_{0};
+    std::atomic<u32> wide8_prefills_{0};
     void configure_dma(bool chain=true);
     u32 color_clock(u32 hz);
     void apply_clock();
@@ -182,10 +186,10 @@ private:
     bool prefill_queued_color(const mk61_service_color_frame& current,u16* pixels,unsigned buffer,unsigned block);
     u16* chain_buffer(unsigned slot);
     unsigned publish_prefilled(unsigned count);
-    bool raster16_window(const mk61_service_color_frame& frame,const lcd::Rect& rect) const;
-    void prepare_raster16(const mk61_service_color_frame& frame,lcd::Segment* blocks);
-    void publish_raster16(const mk61_service_color_frame& frame);
-    bool transfer_raster16(const mk61_service_color_frame& frame,u32& pauses);
+    bool raster_window(const mk61_service_color_frame& frame,const lcd::Rect& rect) const;
+    void prepare_raster_chain(const mk61_service_color_frame& frame,lcd::Segment* blocks);
+    void publish_raster_chain(const mk61_service_color_frame& frame);
+    bool transfer_raster_chain(const mk61_service_color_frame& frame,u32& pauses);
     u32 start_chain_dma(unsigned total,bool timed,const mk61_service_color_frame* wide,unsigned next_slot);
     void start_queued_chain();
     bool transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_color_frame* frame=nullptr);

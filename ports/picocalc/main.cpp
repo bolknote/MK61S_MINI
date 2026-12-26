@@ -313,6 +313,8 @@ void report(unsigned math_failures) {
     std::printf("LCD_16C_FAST=%u LCD_16C_WINDOWS=%lu LCD_16C_STALLS=%lu LCD_16C_PREFILLS=%lu\n",
         panel.raster16_enabled(),(unsigned long)chain.windows16,(unsigned long)chain.stalls16,
         (unsigned long)chain.prefills16);
+    std::printf("LCD_WIDE8_FAST=%u LCD_WIDE8_PREFILLS=%lu\n",
+        panel.raster_wide_enabled(),(unsigned long)panel.wide8_prefills());
     std::printf("LCD_EXTERNAL=%u LCD_CLOCK_FALLBACKS=%lu UI_PARTIAL=%lu LCD_RESPONSE_COUNT=%lu LCD_RESPONSE_US=%lu LCD_RESPONSE_MAX_US=%lu\n",
         panel.external_power(),(unsigned long)panel.clock_fallbacks(),(unsigned long)screen.partial_renders(),
         (unsigned long)panel.responses(),(unsigned long)panel.response_us(),(unsigned long)panel.response_max_us());
@@ -621,11 +623,17 @@ int main() {
                 for(;;) tight_loop_contents();
             }
             if(id==CMD_DISPLAY) {
-                if(!std::strcmp(args,"raster16c0") || !std::strcmp(args,"raster16c1")) {
+                const bool wide8=!std::strcmp(args,"rasterwide0") || !std::strcmp(args,"rasterwide1");
+                if(wide8 || !std::strcmp(args,"raster16c0") || !std::strcmp(args,"raster16c1")) {
                     if(services.active() || m61_text::active() || picocalc::files::usb_active() ||
-                       remote_screen.attached() || !calculator.idle() || core_61::is_RUN() ||
-                       !panel.set_raster16(args[9]=='1')) return false;
-                    std::printf("LCD_16C_FAST=%u\n",panel.raster16_enabled());
+                       remote_screen.attached() || !calculator.idle() || core_61::is_RUN()) return false;
+                    if(wide8) {
+                        if(!panel.set_raster_wide(args[10]=='1')) return false;
+                        std::printf("LCD_WIDE8_FAST=%u\n",panel.raster_wide_enabled());
+                    } else {
+                        if(!panel.set_raster16(args[9]=='1')) return false;
+                        std::printf("LCD_16C_FAST=%u\n",panel.raster16_enabled());
+                    }
                     return true;
                 }
                 if(!std::strcmp(args,"buffers")) {
