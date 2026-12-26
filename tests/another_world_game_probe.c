@@ -201,7 +201,8 @@ static bool present(void *ctx, const uint8_t *pixels, const uint16_t *palette) {
                              compact.scratch, (uint32_t)size, storm_read, file));
         assert(storm.prelude.available == (!tight_psram && magic[3] >= '3'));
         assert(storm.prelude.idle_return.available == (magic[3] >= '4' && !tight_psram && !base_prelude_only));
-        assert(storm.tail.available == (magic[3] == '5' && !tight_psram && !base_prelude_only && !limited_tail));
+        assert(storm.tail.available == (magic[3] >= '5' && !tight_psram && !base_prelude_only && !limited_tail));
+        assert(storm.has_early == (magic[3] >= '6' && storm.tail.available && !getenv("AW_STORM_LIMITED_EARLY")));
         storm.tail.overlap = overlap && storm.tail.available;
         if (return_mismatch) storm.prelude.idle_return.hash ^= 1u;
         if (tail_mismatch == 1) storm.tail.frames[1].hash ^= 1u;
@@ -570,7 +571,10 @@ int main(int argc, char **argv) {
         h.capacity += AW_VIDEO_PAGE_BYTES;
         if (!base_prelude_only) {
             h.capacity += AW_STORM_IDLE_RETURN_RESERVE;
-            if (!limited_tail) h.capacity += AW_STORM_TAIL_RESERVE;
+            if (!limited_tail) {
+                h.capacity += AW_STORM_TAIL_RESERVE;
+                if (!getenv("AW_STORM_LIMITED_EARLY")) h.capacity += AW_STORM_SCENES * AW_VIDEO_PAGE_BYTES;
+            }
         }
     }
 #endif

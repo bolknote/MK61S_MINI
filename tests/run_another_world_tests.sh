@@ -217,8 +217,9 @@ PY
   "$build_dir/fragmentation" "$ANOTHER_WORLD_DATA" "$build_dir/fragmentation-tight.state" "$image_growth" tight
   "$build_dir/fragmentation" "$ANOTHER_WORLD_DATA" "$build_dir/fragmentation-tight.state" "$image_growth" tight
   # 108544-byte foreground heap, including both 32 KB pages and PCM.
-  # Without an ARM build use the largest image fitting this layout.
-  if [ -z "${ANOTHER_WORLD_APP_META:-}" ]; then image_growth=$((40608 - 41124)); fi
+  # Include 7 bytes for loader alignment and the model's 16-byte header.
+  # Exercise the largest word-aligned APP that fits without an ARM build.
+  if [ -z "${ANOTHER_WORLD_APP_META:-}" ]; then image_growth=$(((40608 - 7 - 16) / 4 * 4 - 41124)); fi
   "$build_dir/fragmentation" "$ANOTHER_WORLD_DATA" "$build_dir/fragmentation-min.state" "$image_growth" minimum
   "$build_dir/fragmentation" "$ANOTHER_WORLD_DATA" "$build_dir/fragmentation-min.state" "$image_growth" minimum
   ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror \
@@ -276,6 +277,7 @@ PY
     AW_STORM_CACHE="$build_dir/AWSTORM.BIN" AW_STORM_TAIL_MISMATCH=black "$build_dir/storm-game" "$ANOTHER_WORLD_DATA" 3000
     AW_STORM_CACHE="$build_dir/AWSTORM.BIN" AW_STORM_INCOMPLETE_BLACK=1 "$build_dir/storm-game" "$ANOTHER_WORLD_DATA" 3000
     AW_STORM_CACHE="$build_dir/AWSTORM.BIN" AW_STORM_LIMITED_TAIL=1 "$build_dir/storm-game" "$ANOTHER_WORLD_DATA" 3000
+    AW_STORM_CACHE="$build_dir/AWSTORM.BIN" AW_STORM_LIMITED_EARLY=1 "$build_dir/storm-game" "$ANOTHER_WORLD_DATA" 3000
     AW_STORM_CACHE="$build_dir/AWSTORM.BIN" AW_STORM_RETURN_MISMATCH=1 "$build_dir/storm-game" "$ANOTHER_WORLD_DATA" 3000
     AW_STORM_CACHE="$build_dir/AWSTORM.BIN" AW_STORM_BASE_PRELUDE=1 "$build_dir/storm-game" "$ANOTHER_WORLD_DATA" 3000
     AW_STORM_CACHE="$build_dir/AWSTORM.BIN" AW_STORM_TIGHT_PSRAM=1 "$build_dir/storm-game" "$ANOTHER_WORLD_DATA" 3000

@@ -68,7 +68,7 @@ def instrument(out, control_only):
         if not m: raise ValueError('missing probe-only fallback '+name)
         src=src[:m.start()]+src[m.end():]
     src = once(src, 'static unsigned scroll_offset;\nstatic int16_t previous_shake;\n', '')
-    mark = '        if (shown) return !input.quit && !pump_failed;'
+    mark = '        if (shown) return running();'
     src = once(src, mark, '''
         if (shown) {
             if (intro_frame == 2350) log_exit("EXIT FIRST %08X\\n", aw_storm_frame_hash(pixels,palette));

@@ -11,6 +11,29 @@
 _Static_assert(AW_VIDEO_HEIGHT % AW_VIDEO_BAND_ROWS == 0 && AW_VIDEO_BANDS < 32, "display band geometry");
 typedef aw_display_window rectangle;
 
+/* Fingerprint the whole indexed image before reusing cached rectangles. The
+ * app's video buffers are word-aligned, but host callers need not align them. */
+uint32_t aw_display_frame_hash(const uint8_t *pixels, const uint16_t *palette) {
+    uint32_t hash = AW_DISPLAY_HASH_INIT;
+#if defined(__GNUC__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    if (!((uintptr_t)pixels & 3u)) {
+        const uint8_t *aligned = (const uint8_t *)__builtin_assume_aligned(pixels, 4);
+        for (unsigned i = 0; i < AW_VIDEO_PAGE_BYTES; i += 4) {
+            uint32_t word;
+            __builtin_memcpy(&word, aligned + i, sizeof(word));
+            hash = (hash ^ word) * 16777619u;
+        }
+    } else
+#endif
+    for (unsigned i = 0; i < AW_VIDEO_PAGE_BYTES; i += 4) {
+        const uint32_t word = pixels[i] | ((uint32_t)pixels[i + 1] << 8) |
+            ((uint32_t)pixels[i + 2] << 16) | ((uint32_t)pixels[i + 3] << 24);
+        hash = (hash ^ word) * 16777619u;
+    }
+    for (unsigned i = 0; i < 16; ++i) hash = (hash ^ palette[i]) * 16777619u;
+    return hash;
+}
+
 bool aw_display_compact_init(aw_display_compact *d, aw_assets *a, uint32_t base, uint8_t *previous,
                              uint32_t capacity, uint8_t *scratch, uint32_t scratch_bytes) {
     if (!d || !a || !previous || !scratch || (previous == scratch && scratch_bytes > capacity) ||
@@ -198,7 +221,7 @@ static bool prepare(aw_display_compact *d, const uint8_t *pixels, const uint16_t
         return false;
     const unsigned band_rows = banded ? AW_VIDEO_BAND_ROWS : COMPACT_ROWS;
     const unsigned bands = AW_VIDEO_HEIGHT / band_rows;
-    bool full = !d->valid || memcmp(d->palette, palette, sizeof(d->palette));
+    bool full = !d->valid || d->snapshot_stale || memcmp(d->palette, palette, sizeof(d->palette));
     /* Equal strip identities prove that the entire index image already
      * matches the LCD. Identities 1 through 16 also specify a fill colour. */
     if (full && d->valid && !banded && known == (1u << bands) - 1u) {
@@ -214,11 +237,18 @@ static bool prepare(aw_display_compact *d, const uint8_t *pixels, const uint16_t
     rectangle rects[AW_VIDEO_BANDS];
     unsigned count = 0;
     *dirty = 0;
-    if (!full && banded && !known && d->windows && d->window_count <= AW_VIDEO_BANDS) {
+    if (banded && d->valid && d->windows && d->window_count && d->window_count <= AW_VIDEO_BANDS) {
+        full = false;
         count = d->window_count;
         memcpy(rects, d->windows, count * sizeof(*rects));
-        *dirty = (1u << bands) - 1u;
+        /* Known identities describe the panel, not the old PSRAM bands.
+         * The last patch must save every band. A broken chain takes the
+         * full path below before ordinary comparisons can resume. */
+        if (!d->defer_snapshot)
+            *dirty = ((1u << bands) - 1u) & (d->snapshot_stale ? ~0u : ~known);
+        d->snapshot_stale = d->defer_snapshot;
     } else if (full) {
+        d->snapshot_stale = false;
         *dirty = (1u << bands) - 1u;
         for (unsigned y = 0; y < AW_VIDEO_HEIGHT; y += MAX_ROWS) {
             unsigned end = y + MAX_ROWS;
@@ -435,7 +465,10 @@ bool aw_display_band_store(aw_display_compact *d, unsigned band, const uint8_t *
 
 bool aw_display_bands_write_one(aw_display_compact *d, const uint8_t *pixels, uint32_t *dirty) {
     if (!*dirty) return true;
-    const unsigned band = (unsigned)__builtin_ctz(*dirty);
+    /* The mask has only 25 bands. This loop avoids linking the ARMv6-M
+     * ctz helper into the tightly sized APP. */
+    unsigned band = 0;
+    for (uint32_t bits = *dirty; !(bits & 1u); bits >>= 1) ++band;
     if (!aw_display_band_store(d, band, pixels + band * BAND_BYTES)) {
         d->valid = false;
         return false;

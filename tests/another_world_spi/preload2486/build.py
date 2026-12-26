@@ -84,7 +84,7 @@ def main_source(src):
         samples[i].enter = exit_now();
     }
     const uint32_t deadline = last_frame - lead_ms;""")
-    mark = "    return !input.quit && !pump_failed;\n}\n/* The last hidden"
+    mark = "    return running();\n}\n/* The last hidden"
     src = once(src, mark, "    if (i >= 2) samples[i].leave = exit_now();\n" + mark)
     src = once(src, 'if (scan_frame >= 2350) printf("HASH',
                r'''if (scan_frame > 2486) printf("MORE %u %08X\n",scan_frame,aw_storm_frame_hash(pixels,palette));

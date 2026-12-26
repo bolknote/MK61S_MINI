@@ -141,6 +141,10 @@ void aw_vm_prepare_backdrop(aw_vm *v, uint32_t store, uint8_t *scratch) {
     }
 }
 
+/* Keep the bytecode interpreter out of the launch path with Thumb LTO. */
+#if defined(__GNUC__) && defined(__arm__)
+__attribute__((noinline))
+#endif
 static bool run_thread(aw_vm *v) {
     bool done = false;
     for (unsigned instructions = 0; !done && !v->fault && instructions < 100000u; ++instructions) {
@@ -241,6 +245,17 @@ static bool run_thread(aw_vm *v) {
             break;
         case 0x0F:
             a = byte(v); b = byte(v);
+            /* If a front-to-background copy is immediately followed by a
+             * front-to-back copy and a full background fill, no operation
+             * can observe the intermediate background. */
+            if (a == 0xFE && !b && v->video->front_page && v->video->back_page) {
+                static const uint8_t copy_fill[] = {0x0F, 0xFE, 0xFF, 0x0E, 0};
+                const aw_asset_entry *code = &v->assets->entries[v->code_id];
+                uint8_t ahead[sizeof(copy_fill)];
+                if (v->cursor + sizeof(ahead) < code->size &&
+                    aw_assets_read(v->assets, code->store_offset + v->cursor, ahead, sizeof(ahead)) &&
+                    !memcmp(ahead, copy_fill, sizeof(ahead))) break;
+            }
             if (!a && b == 3 && v->backdrop_scene && v->backdrop_rows == AW_VIDEO_HEIGHT) {
                 if (!aw_video_save_background(v->video)) return !(v->fault = true);
             } else if (!aw_video_copy(v->video, a, b, v->vars[0xF9])) return !(v->fault = true);

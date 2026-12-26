@@ -31,7 +31,8 @@ typedef struct {
     aw_display_pages display;
     uint8_t psram[PSRAM_BYTES], pixels[AW_VIDEO_PAGE_BYTES], spare[AW_VIDEO_PAGE_BYTES];
     uint8_t scratch[2 * AW_STORM_BLOCK];
-    cache_section clip, prelude, idle_return, tail;
+    cache_section clip, prelude, idle_return, tail, scenes;
+    unsigned scene_count;
     uint16_t gram[2][LCD_PIXELS], before[2][LCD_PIXELS];
     uint16_t saved_rgb[LCD_PIXELS], saved_palette[16];
     uint8_t saved_indices[AW_VIDEO_PAGE_BYTES];
@@ -39,6 +40,8 @@ typedef struct {
     bool palette_ready[2];
     bool prelude_ok, idle_return_ok, clip_done, tail_done, done;
     bool want_exit, have_exit;
+    unsigned cuts;
+    uint8_t cut_rows[2][AW_STORM_PALETTE_BYTES + 160 * AW_VIDEO_STRIDE];
 } builder;
 
 static bool bank_read(void *ctx, uint8_t bank, uint32_t offset, void *out, uint32_t bytes) {
@@ -313,6 +316,19 @@ static bool present(void *ctx, const uint8_t *pixels, const uint16_t *palette) {
     builder *b = ctx;
     if (b->done) return true;
     const unsigned n = b->vm.part == AW_STORM_PART ? b->index++ : 0;
+    if (b->scene_count < AW_STORM_SCENES && n == aw_storm_scene(b->scene_count)) {
+        uint8_t hash[4];
+        put32(hash, aw_storm_frame_hash(pixels, palette));
+        if (append(&b->scenes, hash, sizeof(hash)) && emit_image(&b->scenes, pixels, palette))
+            ++b->scene_count;
+    }
+    if (b->want_exit && (n == 2304 || n == 2372) && b->cuts == (unsigned)(n == 2372)) {
+        uint8_t *block = b->cut_rows[b->cuts++];
+        const unsigned bytes = 80 * AW_VIDEO_STRIDE;
+        encode_palette(block, palette);
+        memcpy(block + AW_STORM_PALETTE_BYTES, pixels, bytes);
+        memcpy(block + AW_STORM_PALETTE_BYTES + bytes, pixels + AW_VIDEO_PAGE_BYTES - bytes, bytes);
+    }
     if (b->tail_done) {
         if (n == 2451) {
             b->done = true;
@@ -454,6 +470,10 @@ static bool build(builder *b) {
                 b->clip.data[3] = '5';
         }
     }
+    /* Older formats remain usable if any optional section overflows. */
+    if (b->clip.data[3] == '5' && b->scene_count == AW_STORM_SCENES &&
+        append(&b->clip, b->scenes.data, b->scenes.bytes))
+        b->clip.data[3] = '6';
     uint32_t hash = AW_STORM_HASH_INIT;
     for (size_t i = 8; i < b->clip.bytes; ++i) hash = aw_storm_hash_byte(hash, b->clip.data[i]);
     put32(b->clip.data + 4, hash);
@@ -472,6 +492,8 @@ static bool write_exit(const char *path, const builder *b) {
              fwrite(b->saved_indices, 1, bytes, f) == bytes &&
              fwrite(b->saved_indices + AW_VIDEO_PAGE_BYTES - bytes, 1, bytes, f) == bytes;
     }
+    if (ok && b->have_exit && b->cuts == 2 && b->clip.data[3] == '6')
+        ok = fwrite(b->cut_rows, 1, sizeof(b->cut_rows), f) == sizeof(b->cut_rows);
     return fclose(f) == 0 && ok;
 }
 

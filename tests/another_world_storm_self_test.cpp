@@ -1,12 +1,48 @@
 #include "../examples/portable-apps/ANOTHER/display_storm.h"
+#include "../examples/portable-apps/ANOTHER/display_plan.h"
 #include <cassert>
+#include <iterator>
 #include <cstring>
 #include <vector>
 
 namespace {
+void verify_plan() {
+    static_assert(sizeof(aw_plan) == 672);
+    assert(!std::memcmp(aw_plan.signature, "AWP1", 4));
+    unsigned hashes = 0, windows = 0, last = 0;
+    bool deferred = false;
+    for (const auto &run : aw_plan.patch) {
+        assert(run.frame >= last && run.length >= 2 && run.lead < 40);
+        assert(run.first == windows && run.count && run.count <= AW_VIDEO_BANDS);
+        // Consecutive patches share the preceding verified frame.
+        if (deferred) assert(run.frame == last);
+        if (run.frame == last) --hashes;
+        assert(run.hash == hashes);
+        hashes += run.length;
+        windows += run.count;
+        deferred = run.defer != 0;
+        last = run.frame + run.length - 1;
+    }
+    assert(!deferred && hashes == std::size(aw_plan.cut_hashes));
+    assert(windows == std::size(aw_plan.cut_windows));
+    for (const auto &range : aw_plan.ranges) {
+        assert(range[1] && range[1] <= AW_VIDEO_BANDS && range[2] < 40);
+        assert(range[0] + range[1] <= std::size(aw_plan.exit_windows));
+    }
+    auto verify = [](const auto &rects) {
+        for (const auto &r : rects) {
+            assert(r.x0 < r.x1 && r.x1 <= AW_VIDEO_STRIDE);
+            assert(r.y0 < r.y1 && r.y1 <= AW_VIDEO_HEIGHT);
+        }
+    };
+    verify(aw_plan.cut_windows);
+    verify(aw_plan.exit_windows);
+}
+
+
 constexpr unsigned pixels = AW_VIDEO_WIDTH * AW_VIDEO_HEIGHT;
 constexpr unsigned storage_base = 65536;
-uint8_t ram[170000], scratch[2 * AW_STORM_BLOCK];
+uint8_t ram[170000 + AW_STORM_SCENES * AW_VIDEO_PAGE_BYTES], scratch[2 * AW_STORM_BLOCK];
 uint16_t gram[2][pixels];
 uint8_t live[AW_VIDEO_PAGE_BYTES];
 const uint16_t palette[16] = {0x1234, 0xabcd, 0xf01d};
@@ -68,21 +104,24 @@ std::vector<uint8_t> fixture(bool ahead = false) {
     return file;
 }
 
+// A ZX0 strip consisting of 6400 repeats of one packed pair of indices.
+void append_strip(std::vector<uint8_t> &file, unsigned y, uint8_t pair) {
+    const uint8_t strip[] = {0x90, pair, 0x15, 0x55, 0x75, 0x55, 0x58};
+    const uint8_t r[] = {0, uint8_t(y), AW_VIDEO_STRIDE, AW_STORM_STRIP_ROWS, sizeof(strip), 0};
+    file.insert(file.end(), r, r + sizeof(r));
+    file.insert(file.end(), strip, strip + sizeof(strip));
+}
+
 std::vector<uint8_t> prelude_fixture() {
     auto file = fixture(true);
     file[3] = '3';
     uint8_t meta[AW_STORM_PRELUDE_HEADER] = {};
     meta[16] = 1;
     file.insert(file.end(), meta, meta + sizeof(meta));
-    // A ZX0 strip consisting of 6400 repeats of packed index 0x11.
-    const uint8_t strip[] = {0x90, 0x11, 0x15, 0x55, 0x75, 0x55, 0x58};
     for (unsigned image = 0; image < 2; ++image) {
         file.resize(file.size() + AW_STORM_PALETTE_BYTES);
-        for (unsigned y = 0; y < AW_VIDEO_HEIGHT; y += AW_STORM_STRIP_ROWS) {
-            const uint8_t r[] = {0, uint8_t(y), AW_VIDEO_STRIDE, AW_STORM_STRIP_ROWS, sizeof(strip), 0};
-            file.insert(file.end(), r, r + sizeof(r));
-            file.insert(file.end(), strip, strip + sizeof(strip));
-        }
+        for (unsigned y = 0; y < AW_VIDEO_HEIGHT; y += AW_STORM_STRIP_ROWS)
+            append_strip(file, y, 0x11);
     }
     const uint8_t delta[] = {0, 0, 1, 1, 1, 0, 0x11};
     file.insert(file.end(), delta, delta + sizeof(delta));
@@ -148,6 +187,7 @@ void init_pages(aw_assets &assets, unsigned front) {
 }
 
 int main() {
+    verify_plan();
     aw_storm_tail timing{};
     timing.available = true;
     aw_storm_configure_timing(&timing, 125000000u, 24000000u);
@@ -283,6 +323,36 @@ int main() {
     assets.capacity = sizeof(ram);
     assert(!load(data.size() - 1));
     data[tail_start + 4] = 0x34;
+    seal(data);
+    assert(!load(data.size()));
+
+    // AWS6 uses a single PSRAM address per full image. Distinct strips
+    // catch aliasing between rows, adjacent images and the earlier tiers.
+    data[tail_start + 4] = 0x33;
+    data[3] = '6';
+    size_t last_strip = 0;
+    for (unsigned i = 0; i < AW_STORM_SCENES; ++i) {
+        data.resize(data.size() + 4 + AW_STORM_PALETTE_BYTES);
+        for (unsigned row = 0; row < AW_STORM_WARM_FRAMES; ++row) {
+            last_strip = data.size();
+            append_strip(data, row * AW_STORM_STRIP_ROWS, 1 + i * AW_STORM_WARM_FRAMES + row);
+        }
+    }
+    seal(data);
+    assert(load(data.size()) && storm.has_early && storm.tail.available);
+    assert(storm.prelude.before_flash.offset == storm.prelude.lab.offset + AW_VIDEO_PAGE_BYTES);
+    const auto base = storm.early[0].offset;
+    assert(base > storm.rects[storm.tail.frames[AW_STORM_TAIL_FRAMES - 1].first].offset);
+    for (unsigned i = 0; i < AW_STORM_SCENES; ++i) {
+        assert(storm.early[i].offset == base + i * AW_VIDEO_PAGE_BYTES);
+        for (unsigned j = 0; j < AW_VIDEO_PAGE_BYTES; ++j)
+            assert(ram[storm.early[i].offset + j] == 1 + i * AW_STORM_WARM_FRAMES + j / AW_STORM_BLOCK);
+    }
+    assets.capacity = base + AW_STORM_SCENES * AW_VIDEO_PAGE_BYTES - 1;
+    assert(load(data.size()) && !storm.has_early && storm.tail.available);
+    assets.capacity = sizeof(ram);
+    assert(!load(data.size() - 1));
+    --data[last_strip + 1]; // A valid rectangle, but it overlaps the previous strip.
     seal(data);
     assert(!load(data.size()));
 }

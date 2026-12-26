@@ -128,20 +128,22 @@ static void game_intro_game(void) {
         assert(restore_pages());
         pages_ready = true;
         memset(gram, 0x77, sizeof(gram));
-        storm_exit.enabled = true;
-        storm_exit.pending = i ? EXIT_SEND_WINDOW : EXIT_SHOW_BLACK;
-        storm_exit.deadline = 0;
+        app->storm_exit.enabled = true;
+        app->storm_exit.pending = i ? EXIT_SEND_WINDOW : EXIT_SHOW_BLACK;
+        app->storm_exit.deadline = 0;
         reject_once = i ? MK61_COLOR_PRESENT : MK61_COLOR_PAGE_SHOW;
         pump(NULL);
-        assert(storm_exit.failed && !storm_exit.pending && !pump_failed && !reject_once);
+        assert(app->storm_exit.failed && !app->storm_exit.pending && !pump_failed && !reject_once);
         assert(present(NULL, pixels, palette));
-        assert(!pages_ready && !paging && !storm_exit.enabled);
+        assert(!pages_ready && !paging && !app->storm_exit.enabled);
         for (unsigned p = 0; p < AW_VIDEO_WIDTH * AW_VIDEO_HEIGHT; ++p)
             assert(gram[0][p] == palette[(pixels[p / 2] >> (p & 1 ? 0 : 4)) & 15]);
     }
 }
 
 int main(void) {
+    struct app_state state = {0};
+    app = &state;
     leave_intro(2400, false);
     leave_intro(0, true);
     game_intro_game();

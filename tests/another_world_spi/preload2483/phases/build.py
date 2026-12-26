@@ -87,7 +87,7 @@ def main_source(source):
                   "        aw_storm_pump(storm, pages_display, &storm_lcd, NULL);\n    if (tracing) totals.pumps += exit_now() - start;")
     source = once(source, "    for (;;) {\n        const unsigned result = try_rect(ctx,",
                   "    point(REQUEST, width * height * 2);\n    for (;;) {\n        const unsigned result = try_rect(ctx,")
-    mark = "    return !input.quit && !pump_failed;\n}\n/* The last hidden"
+    mark = "    return running();\n}\n/* The last hidden"
     return once(source, mark, "    point(TIMER_END, 0);\n" + mark)
 
 

@@ -177,11 +177,11 @@ static void run(enum mode variant) {
     pages_available = mode != ORIGINAL;
     assert(aw_assets_init(assets, entries, list, bytes, sizeof(store), NULL, read_bank, read_memory, write_memory));
     raw_base = assets->used + 5 * AW_VIDEO_PAGE_BYTES + AW_VIDEO_PAGE3_PACKED_BYTES;
-    const unsigned tail = (BITMAP_BYTES - AW_TEXT_BYTES) & ~7u;
+    const unsigned tail = (BITMAP_BYTES - AW_TEXT_BYTES + AW_PLAN_BYTES) & ~7u;
     aw_font = bitmap + tail;
     assert(snprintf(path, sizeof(path), "%s/AWTEXT.BIN", directory) < (int)sizeof(path));
     f = fopen(path, "rb");
-    assert(f && fread(bitmap + tail, 1, AW_TEXT_BYTES, f) == AW_TEXT_BYTES);
+    assert(f && fread(bitmap + tail - AW_PLAN_BYTES, 1, AW_TEXT_BYTES, f) == AW_TEXT_BYTES);
     fclose(f);
     const unsigned room = (tail - sizeof(*storm) - sizeof(*pages_display)) & ~7u;
     pages_display = (aw_display_pages *)(bitmap + room);
@@ -239,6 +239,8 @@ static void run(enum mode variant) {
            mode, frame, samples, packed_size[1], packed_size[2], read_at_cut, staged_at_cut);
 }
 int main(int argc, char **argv) {
+    struct app_state state = {0};
+    app = &state;
     assert(argc == 2);
     directory = argv[1];
     for (enum mode variant = ORIGINAL; variant <= EARLY; ++variant) run(variant);

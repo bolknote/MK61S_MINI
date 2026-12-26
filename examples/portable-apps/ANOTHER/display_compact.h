@@ -19,20 +19,27 @@ typedef struct aw_display_compact {
     uint32_t scroll_ids[AW_VIDEO_BANDS];
     uint16_t palette[16];
     aw_assets *assets;
+    /* A one-frame plan supplied after verifying the *displayed* image and
+     * the new image, including their palettes. A chain may omit PSRAM
+     * writes between patches. Never diff against an outdated snapshot. */
     const aw_display_window *windows;
     uint8_t window_count;
-    bool valid, external;
+    bool valid, external, snapshot_stale;
     /* A predicted strip came from the other LCD page. Compare against
      * that page once, then refresh our own PSRAM snapshot. */
     const struct aw_display_compact *source;
     uint32_t refresh;
     bool paced, pack_ahead;
     uint8_t lead_ms;
+    bool defer_snapshot;
 } aw_display_compact;
 typedef bool (*aw_display_wait_fn)(void *ctx);
 #ifdef __cplusplus
 extern "C" {
 #endif
+#define AW_DISPLAY_HASH_INIT 2166136261u
+uint32_t aw_display_frame_hash(const uint8_t *pixels, const uint16_t *palette);
+
 /* A length-prefixed stream of independent, lossless eight-row bands.
  * The decoder may skip a range already copied into the destination. */
 unsigned aw_pack_scenery_band(const uint8_t *pixels, uint8_t *out, unsigned room);

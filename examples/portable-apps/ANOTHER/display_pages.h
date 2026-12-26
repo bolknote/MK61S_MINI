@@ -9,6 +9,7 @@ typedef bool (*aw_display_page_fn)(void *ctx, unsigned page);
 typedef struct {
     aw_display_compact *slot[2], second;
     unsigned selected, visible;
+    bool prefer_hidden; /* Also compose large same-palette changes off screen. */
     int8_t solid[2]; /* -1: not solid black/white, 0: black, 1: white. */
     uint32_t identities[2][AW_VIDEO_BANDS];
     const uint8_t *pending_pixels;

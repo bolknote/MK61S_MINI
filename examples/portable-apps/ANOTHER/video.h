@@ -39,9 +39,15 @@ typedef struct {
     uint8_t *spare;
     uint8_t spare_page;
     bool spare_valid, spare_dirty, last_copy_scrolled_scratch;
+    bool keep_front; /* Full copy from 0 may reuse its SRAM buffer. */
     uint8_t *background, *background_tail;
     uint16_t background_split, background_capacity, background_size, background_offsets[AW_VIDEO_HEIGHT + 1];
     bool background_valid, background_attempted;
+    /* An immutable contiguous picture in the caller's store can back
+     * pages 1 through 3 until overwritten. Background 0 can receive
+     * direct writes from spans and always retains its own store. */
+    uint32_t (*find_picture)(const uint8_t *, unsigned);
+    uint32_t borrowed[4];
     uint32_t page3_packed_base;
     uint16_t page3_packed_size, page3_packed_capacity;
     bool page3_packed_valid, page3_packed_attempted, page3_seen_copy;
@@ -65,6 +71,7 @@ bool aw_video_flush(aw_video *v);
 bool aw_video_write_one(aw_video *v);
 /* Publish up to two changed bands of the currently displayed VM page per batch. */
 bool aw_video_write_displayed(aw_video *v, unsigned batches);
+bool aw_video_prefetch_background(aw_video *v);
 bool aw_video_select(aw_video *v, uint8_t page);
 /* Select a drawing target without loading bytes that the next operation may
  * replace completely. Use aw_video_select for direct access to its pixels. */

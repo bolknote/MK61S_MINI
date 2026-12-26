@@ -241,7 +241,12 @@ def build(args: argparse.Namespace) -> dict:
     rust_target = "thumbv6m-none-eabi" if pico_target else "thumbv7em-none-eabihf"
     # Grouping globals lets Thumb-1 share base registers and literal pool
     # entries. Keep the default per-object section pruning for other APPs.
-    data_flags = (["-fno-data-sections", "-fno-tree-tail-merge"]
+    # One LTO partition also keeps the interpreter's shared display paths
+    # together. On the M0+ moving expressions across blocks and loop boundaries
+    # increases register pressure and spills enough to lose a 32 KB video page.
+    data_flags = (["-fno-data-sections", "-fno-tree-tail-merge", "-flto-partition=one",
+                   "-fno-tree-forwprop", "-fno-move-loop-invariants", "-fno-tree-dominator-opts",
+                   "-fno-tree-loop-optimize"]
                   if getattr(args, "compact_thumb", False) else ["-fdata-sections"])
     flags = [*cpu_flags, "-Oz" if system or getattr(args, "optimize_size", False) else "-Os", "-flto", "-fipa-pta",
              "-mword-relocations", "-fno-builtin", "-ffunction-sections", *data_flags,
@@ -526,7 +531,7 @@ def main() -> None:
     parser.add_argument("--handled-magic")
     parser.add_argument("--optimize-size", action="store_true", help="Use GCC -Oz for a tightly bounded user APP")
     parser.add_argument("--compact-thumb", action="store_true",
-                        help="Group globals and disable tree tail merging to reduce Thumb-1 code size")
+                        help="Use the compact Thumb-1 code and data layout for small SRAM budgets")
     parser.add_argument("--no-ipa-sra", action="store_true", help="Keep GCC from splitting function parameters during LTO")
     args = parser.parse_args()
     if args.local_float_math_mask is not None and not args.local_float_math:

@@ -3,7 +3,7 @@
 
 #include "display_pages.h"
 
-/* AWS1 through AWS5 are local caches of one DOS intro sequence. Frame indices are
+/* AWS1 through AWS6 are local caches of one DOS intro sequence. Frame indices are
  * relative to the intro part, independent of the copy-protection screen. */
 #define AW_STORM_PART 0x3E81u
 #define AW_STORM_WARM_FRAMES 5u
@@ -12,7 +12,7 @@
 #define AW_STORM_RECTS 48u
 #define AW_STORM_RETURN_RECTS 8u
 #define AW_STORM_IDLE_RETURN_RECTS 12u
-#define AW_STORM_PRELUDE_RECTS (2u * AW_STORM_WARM_FRAMES + AW_STORM_RETURN_RECTS + AW_STORM_IDLE_RETURN_RECTS)
+#define AW_STORM_PRELUDE_RECTS (AW_STORM_RETURN_RECTS + AW_STORM_IDLE_RETURN_RECTS)
 #define AW_STORM_TAIL_FRAMES 3u
 #define AW_STORM_TAIL_RECTS 24u
 #define AW_STORM_IDLE_LEAD 26u
@@ -27,7 +27,14 @@
 #define AW_STORM_TAIL_RESERVE (40u * 1024u)
 #define AW_STORM_BLACK_HEADER 5u
 #define AW_STORM_MAX_FILE 65536u
-#define AW_STORM_HASH_INIT 2166136261u
+#define AW_STORM_HASH_INIT AW_DISPLAY_HASH_INIT
+#define AW_STORM_SCENES 9u
+
+/* Stored in this order in AWS6. Keep preparation and playback in sync. */
+static inline unsigned aw_storm_scene(unsigned index) {
+    static const uint16_t at[AW_STORM_SCENES] = {4, 58, 217, 565, 1258, 2303, 2336, 2352, 2371};
+    return at[index];
+}
 
 typedef struct {
     uint32_t offset;
@@ -40,9 +47,10 @@ typedef struct {
 } aw_storm_frame;
 
 typedef struct {
-    uint32_t hash;
+    /* Strip offsets follow from their validated full-width geometry. */
+    uint32_t hash, offset;
     uint16_t palette[16];
-    uint8_t first, page, strips;
+    uint8_t page, strips;
     bool used;
 } aw_storm_image;
 
@@ -78,11 +86,13 @@ typedef struct {
 typedef struct {
     aw_storm_frame frames[AW_STORM_FRAMES];
     aw_storm_rect rects[AW_STORM_RECTS + AW_STORM_PRELUDE_RECTS + AW_STORM_TAIL_RECTS];
+    aw_storm_image early[AW_STORM_SCENES];
+    bool has_early;
     aw_storm_prelude prelude;
     uint32_t warm_hash[AW_STORM_WARM_FRAMES];
     uint16_t palette[2][16], first, at;
     uint8_t warmed, front;
-    uint8_t pending, cursor;
+    uint8_t pending, cursor, cut_binding;
     bool ready, ahead, staged, rendering;
     aw_storm_tail tail;
 } aw_display_storm;
@@ -112,27 +122,8 @@ static inline uint32_t aw_storm_hash_byte(uint32_t hash, uint8_t byte) {
     return (hash ^ byte) * 16777619u;
 }
 
-/* Fingerprint the whole indexed image before reusing cached rectangles. The
- * app's video buffers are word-aligned, but host callers need not align them. */
 static inline uint32_t aw_storm_frame_hash(const uint8_t *pixels, const uint16_t *palette) {
-    uint32_t hash = AW_STORM_HASH_INIT;
-#if defined(__GNUC__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    if (!((uintptr_t)pixels & 3u)) {
-        const uint8_t *aligned = (const uint8_t *)__builtin_assume_aligned(pixels, 4);
-        for (unsigned i = 0; i < AW_VIDEO_PAGE_BYTES; i += 4) {
-            uint32_t word;
-            __builtin_memcpy(&word, aligned + i, sizeof(word));
-            hash = (hash ^ word) * 16777619u;
-        }
-    } else
-#endif
-    for (unsigned i = 0; i < AW_VIDEO_PAGE_BYTES; i += 4) {
-        const uint32_t word = pixels[i] | ((uint32_t)pixels[i + 1] << 8) |
-            ((uint32_t)pixels[i + 2] << 16) | ((uint32_t)pixels[i + 3] << 24);
-        hash = (hash ^ word) * 16777619u;
-    }
-    for (unsigned i = 0; i < 16; ++i) hash = (hash ^ palette[i]) * 16777619u;
-    return hash;
+    return aw_display_frame_hash(pixels, palette);
 }
 
 #ifdef __cplusplus

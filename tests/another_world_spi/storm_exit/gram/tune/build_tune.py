@@ -42,7 +42,7 @@ def instrument(out):
     src=once(src,marker,marker+'''
     if (measuring() && !tune_frames[intro_frame-FIRST_EXIT].wait_start)
         tune_frames[intro_frame-FIRST_EXIT].wait_start=exit_now();''')
-    marker='    return !input.quit && !pump_failed;\n}\n/* The last hidden storm page'
+    marker='    return running();\n}\n/* The last hidden storm page'
     src=once(src,marker,'''    if (measuring()) tune_frames[intro_frame-FIRST_EXIT].wait_end=exit_now();
 '''+marker)
     marker='    exit_scheduled = exit_now();'

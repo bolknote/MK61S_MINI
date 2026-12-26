@@ -37,7 +37,7 @@ static unsigned exit_slices;
         if (getenv("AW_EXIT_MISMATCH")) storm->tail.black_hash ^= 1u;
     }
 """)
-    landmark = "        if (shown) return !input.quit && !pump_failed;"
+    landmark = "        if (shown) return running();"
     main = once(main, landmark, """        if (intro && shown) {
             extern void aw_host_check_pixels(const uint8_t *, const uint16_t *, unsigned);
             extern void report_exit_frame(unsigned, unsigned);

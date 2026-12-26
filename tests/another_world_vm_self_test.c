@@ -66,6 +66,26 @@ int main(void) {
     aw_vm_prepare_backdrop(vm, store, scratch);
     assert(!vm->backdrop_rows && !vm->fault && aw_vm_frame(vm, &input) && m.frames == 2);
     for (unsigned i = 0; i < AW_VIDEO_PAGE_BYTES; ++i) assert(!m.store[store + i]);
+    /* A copy into page 0 is dead only if the next copy reads the front
+     * page and the following fill replaces all of page 0. Exercise both
+     * near matches as well as an alias of page 0. */
+    for (unsigned mode = 0; mode < 4; ++mode) {
+        uint8_t seq[] = {0x0F,0xFE,0, 0x0F,0xFE,0xFF, 0x0E,0,3, 0x11};
+        if (mode == 1) seq[4] = 0;
+        if (mode == 2) seq[7] = 3;
+        assert(aw_vm_set_part(vm, vm->part));
+        assert(aw_assets_write(a, entries[vm->code_id].store_offset, seq, sizeof(seq)));
+        video->front_page = mode == 3 ? 0 : 1;
+        video->back_page = 2;
+        assert(aw_video_fill(video, 0, 7) && aw_video_fill(video, 1, 5));
+        assert(aw_vm_frame(vm, &input));
+        assert(aw_video_select(video, 2));
+        for (unsigned i = 0; i < AW_VIDEO_PAGE_BYTES; ++i)
+            assert(video->pixels[i] == (mode == 3 ? 0x77 : 0x55));
+        assert(aw_video_select(video, 0));
+        for (unsigned i = 0; i < AW_VIDEO_PAGE_BYTES; ++i)
+            assert(video->pixels[i] == (mode == 2 ? 0x55 : 0x33));
+    }
     free(vm); free(video); free(a); free(frame); free(m.store);
     puts("Another World VM tests passed"); return 0;
 }

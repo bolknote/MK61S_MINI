@@ -19,8 +19,11 @@ static _Alignas(8) uint8_t arena_bytes[109480];
 static bool pair_granted, background_single_granted, background_head_granted, background_tail_granted, cold_audio;
 static void *audio_allocation;
 
+static unsigned allocation_bytes(unsigned size) {
+    return ((size + 7u) & ~7u) + 16u;
+}
 static void *arena_allocate(unsigned size) {
-    const unsigned need = ((size + 7u) & ~7u) + 16u;
+    const unsigned need = allocation_bytes(size);
     for (unsigned i = 0; i < arena.count; ++i) if (!arena.blocks[i].used && arena.blocks[i].size >= need) {
         arena_block *b = &arena.blocks[i];
         if (b->size - need >= 16) {
@@ -160,7 +163,8 @@ int main(int argc, char **argv) {
     const long heap = minimum ? 108544 : 109480;
     cold_audio = argc == 5;
     if (tight) {
-        if (growth <= -41124 || growth >= heap - 41124 - 736 - 1024) return 2;
+        if (growth <= -41124 || growth >= heap - 41124 - 736 - 1024 ||
+            allocation_bytes((unsigned)(41124 + growth) + 7) > heap - 736 - 1024) return 2;
     } else if (growth < 0 || growth > 2600 || (warm && growth < 1600) ||
                (!cold_audio && growth > 1000)) return 2;
     directory = argv[1];
@@ -173,13 +177,11 @@ int main(int argc, char **argv) {
          * enough total RAM, but a resident allocation separates two holes. */
         arena.count = 3; arena.resident_allocated = true;
         if (tight) {
-            /* Resident 5CD0685C has 109480 bytes. The installed 41124-byte
-             * image leaves 408 bytes after two frames, PCM and the resident
-             * pool/cache. Reserve those measured overheads before starting. */
+            /* Resident 5CD0685C has 109480 bytes, newer builds only 108544.
+             * native_app.cpp requests memory_size + 7 before aligning the
+             * APP address. Apply the same block cost as for PCM and video. */
             arena.count = 1;
-            /* New firmware can have just 108544 bytes. Keep the same pool
-             * and cache overheads and round the APP reservation up to 8. */
-            const unsigned image = (41124u + growth + 7u) & ~7u;
+            const unsigned image = allocation_bytes((unsigned)(41124 + growth) + 7);
             const unsigned available = (unsigned)heap - image - 736 - 1024;
             /* Keep exercising the tight layout when a smaller APP leaves
              * extra memory for other resident allocations. */

@@ -117,7 +117,7 @@ static bool flush_exit_job(bool block) {''')
         held = scan_frame;
     }
 #endif''')
-    mark = "        if (shown) return !input.quit && !pump_failed;"
+    mark = "        if (shown) return running();"
     src = once(src, mark, '''        if (intro && shown) {
             if (scan_frame == 2350) report("PRE FIRST %08X\\n", aw_storm_frame_hash(pixels,palette));
 #ifdef AW_TRACE_HOST

@@ -94,51 +94,44 @@ static bool transfer_direct(aw_assets *a, uint32_t offset, uint8_t *bytes,
     return true;
 }
 
-bool aw_assets_read_direct(aw_assets *a, uint32_t offset, void *out, uint32_t size) {
-    if (!a || (!out && size) || offset > a->capacity || size > a->capacity - offset) return false;
-    return transfer_direct(a, offset, out, size, false);
-}
-bool aw_assets_write_direct(aw_assets *a, uint32_t offset, const void *in, uint32_t size) {
-    if (!a || (!in && size) || offset > a->capacity || size > a->capacity - offset) return false;
-    return transfer_direct(a, offset, (uint8_t *)in, size, true);
-}
-
-bool aw_assets_read(aw_assets *a, uint32_t offset, void *out, uint32_t size) {
-    if (!a || (!out && size) || offset > a->capacity || size > a->capacity - offset) return false;
-    uint8_t *p = out;
-    if (size == 1) {
+/* Use one bounds check for both paths. A direct operation must still
+ * reconcile dirty pages even when the caller requests a single byte. */
+static bool transfer_cached(aw_assets *a, uint32_t offset, uint8_t *p, uint32_t size, bool write, bool direct) {
+    if (!a || (!p && size) || offset > a->capacity || size > a->capacity - offset) return false;
+    if (direct || size >= AW_ASSET_PAGE) return transfer_direct(a, offset, p, size, write);
+    if (!write && size == 1) {
         aw_asset_cache *c = cached(a, offset);
         if (!c) return false;
         *p = c->data[offset % AW_ASSET_PAGE];
         return true;
     }
-    if (size >= AW_ASSET_PAGE) return transfer_direct(a, offset, p, size, false);
     while (size) {
         aw_asset_cache *c = cached(a, offset);
         if (!c) return false;
         const uint32_t pos = offset % AW_ASSET_PAGE;
         uint32_t n = AW_ASSET_PAGE - pos;
         if (n > size) n = size;
-        memcpy(p, c->data + pos, n);
+        if (write) {
+            memcpy(c->data + pos, p, n);
+            c->dirty = true;
+        } else memcpy(p, c->data + pos, n);
         p += n; offset += n; size -= n;
     }
     return !a->fault;
 }
 
+bool aw_assets_read(aw_assets *a, uint32_t offset, void *out, uint32_t size) {
+    return transfer_cached(a, offset, out, size, false, false);
+}
 bool aw_assets_write(aw_assets *a, uint32_t offset, const void *in, uint32_t size) {
-    if (!a || (!in && size) || offset > a->capacity || size > a->capacity - offset) return false;
-    const uint8_t *p = in;
-    if (size >= AW_ASSET_PAGE) return transfer_direct(a, offset, (uint8_t *)p, size, true);
-    while (size) {
-        aw_asset_cache *c = cached(a, offset);
-        if (!c) return false;
-        const uint32_t pos = offset % AW_ASSET_PAGE;
-        uint32_t n = AW_ASSET_PAGE - pos;
-        if (n > size) n = size;
-        memcpy(c->data + pos, p, n); c->dirty = true;
-        p += n; offset += n; size -= n;
-    }
-    return !a->fault;
+    return transfer_cached(a, offset, (uint8_t *)in, size, true, false);
+}
+
+bool aw_assets_read_direct(aw_assets *a, uint32_t offset, void *out, uint32_t size) {
+    return transfer_cached(a, offset, out, size, false, true);
+}
+bool aw_assets_write_direct(aw_assets *a, uint32_t offset, const void *in, uint32_t size) {
+    return transfer_cached(a, offset, (uint8_t *)in, size, true, true);
 }
 
 bool aw_assets_flush(aw_assets *a) {

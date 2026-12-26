@@ -107,6 +107,19 @@ int main(void) {
     /* Packed display bands use short direct I/O. A write across two cached
      * pages must preserve adjacent dirty bytes and invalidate both copies. */
     const uint32_t boundary = AW_ASSET_PAGE;
+    /* The one-byte shortcut applies to cached reads only. Even a direct
+     * request for one byte must reconcile dirty data and enter the store. */
+    marker = expected[boundary] = 0x34;
+    assert(aw_assets_write(&a, boundary, &marker, 1));
+    store_reads = m.store_reads;
+    assert(aw_assets_read_direct(&a, boundary, bulk, 1) && bulk[0] == marker);
+    assert(m.store_reads == store_reads + 1 && m.store[boundary] == marker);
+    marker = expected[boundary] = 0x47;
+    assert(aw_assets_write_direct(&a, boundary, &marker, 1));
+    assert(aw_assets_read(&a, boundary, bulk, 1) && bulk[0] == marker);
+    assert(!aw_assets_read_direct(&a, sizeof(m.store), bulk, 1));
+    assert(!aw_assets_write(&a, UINT32_MAX, bulk, 1));
+    assert(!aw_assets_write_direct(&a, 0, NULL, 1));
     marker = expected[boundary - 3] = 0x4a;
     assert(aw_assets_write(&a, boundary - 3, &marker, 1));
     marker = expected[boundary + 2] = 0xb4;

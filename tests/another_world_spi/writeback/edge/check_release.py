@@ -33,7 +33,7 @@ def check(out, data):
     src = once(src, marker, marker + """
     if (storm->tail.active && lead_ms) printf("COLOR WAIT %u %u\\n", observed_frame, lead_ms);
 """)
-    marker = "        if (shown) return !input.quit && !pump_failed;"
+    marker = "        if (shown) return running();"
     src = once(src, marker, """        if (intro && shown) {
             if (observed_frame >= 2387) {
                 extern void aw_host_check_pixels(const uint8_t *, const uint16_t *, unsigned);

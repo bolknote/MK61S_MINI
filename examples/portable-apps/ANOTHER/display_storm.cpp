@@ -1,6 +1,15 @@
+#include "display_plan.h"
 #include "display_storm.h"
 #include "zx0.hpp"
 #include <string.h>
+
+// Keep the large decoder and loader out of the VM's call frames. With
+// Thumb-1 LTO, also keep a single copy of the normal presentation path.
+#if defined(__GNUC__) && defined(__arm__)
+#define AW_STORM_NOINLINE __attribute__((noinline))
+#else
+#define AW_STORM_NOINLINE
+#endif
 
 namespace {
 
@@ -67,12 +76,24 @@ bool load_rects(Source &source, aw_assets &assets, uint32_t &at, uint8_t *scratc
         if (fits) {
             fits = size <= assets.capacity - at && store(assets, at, scratch, size, true);
             if (fits) {
-                rects[i] = r;
+                if (rects) rects[i] = r;
                 at += size;
             }
         }
     }
     return true;
+}
+
+bool load_image(aw_storm_image &image, Source &source, aw_assets &assets,
+                uint32_t &at, uint8_t *scratch, bool &fits) {
+    uint8_t colors[AW_STORM_PALETTE_BYTES];
+    if (!source.take(colors, sizeof(colors))) return false;
+    for (unsigned i = 0; i < 16; ++i) image.palette[i] = le16(colors + 2 * i);
+    image.offset = at;
+    image.page = 2;
+    image.strips = 0;
+    return load_rects(source, assets, at, scratch, nullptr, AW_STORM_WARM_FRAMES,
+                      AW_VIDEO_PAGE_BYTES, true, fits);
 }
 
 // AWS3 appends the idle and two image hashes, the return-frame dirty-band
@@ -91,14 +112,7 @@ bool load_prelude(aw_display_storm &s, Source &source, aw_assets &assets, uint32
     if ((pre.dirty_bands >> AW_VIDEO_BANDS) || !return_count || return_count > AW_STORM_RETURN_RECTS) return false;
     aw_storm_image *images[] = {&pre.lab, &pre.before_flash};
     for (auto *image : images) {
-        uint8_t colors[AW_STORM_PALETTE_BYTES];
-        if (!source.take(colors, sizeof(colors))) return false;
-        for (unsigned i = 0; i < 16; ++i) image->palette[i] = le16(colors + 2 * i);
-        image->first = uint8_t(rects);
-        image->page = 2;
-        if (!load_rects(source, assets, at, scratch, s.rects + rects, AW_STORM_WARM_FRAMES,
-                        AW_VIDEO_PAGE_BYTES, true, fits)) return false;
-        rects += AW_STORM_WARM_FRAMES;
+        if (!load_image(*image, source, assets, at, scratch, fits)) return false;
     }
     pre.return_first = uint8_t(rects);
     pre.return_end = uint8_t(rects + return_count);
@@ -127,7 +141,7 @@ bool load_idle_return(aw_display_storm &s, Source &source, aw_assets &assets,
 
 // AWS5 stores exact visible-page windows for 2439–2441 and the solid black
 // frame's fingerprint and index. The black upload needs no PSRAM payload.
-bool load_tail(aw_display_storm &s, Source &source, aw_assets &assets, uint32_t at,
+bool load_tail(aw_display_storm &s, Source &source, aw_assets &assets, uint32_t &at,
                 uint8_t *scratch, bool &fits) {
     uint8_t header[AW_STORM_BLACK_HEADER];
     if (!source.take(header, sizeof(header))) return false;
@@ -186,7 +200,7 @@ bool pump_rect(aw_display_storm &s, aw_display_pages &p, unsigned page, uint8_t 
     return result == 1 || result == 2;
 }
 
-bool upload_strip(aw_display_storm &s, aw_display_pages &p, aw_storm_image &image,
+bool upload_strip(aw_display_pages &p, aw_storm_image &image,
                   const aw_storm_output &lcd, bool asynchronous, void *ctx) {
     const unsigned page = image.page;
     if (page > 1 || p.visible != (page ^ 1u) || image.strips >= AW_STORM_WARM_FRAMES) return false;
@@ -199,18 +213,18 @@ bool upload_strip(aw_display_storm &s, aw_display_pages &p, aw_storm_image &imag
         return false;
     }
     auto &slot = *p.slot[page];
-    const auto &r = s.rects[image.first + image.strips];
+    const unsigned y = image.strips * AW_STORM_STRIP_ROWS;
     slot.valid = false;
-    if (!read_rect(slot, r)) return false;
+    if (!store(*slot.assets, image.offset + y * AW_VIDEO_STRIDE, slot.scratch, AW_STORM_BLOCK, false)) return false;
     const unsigned result = asynchronous
-        ? lcd.try_draw(ctx, 0, r.y, AW_VIDEO_WIDTH, r.height, slot.scratch, image.palette, false)
-        : lcd.draw(ctx, 0, r.y, AW_VIDEO_WIDTH, r.height, slot.scratch, image.palette, false);
+        ? lcd.try_draw(ctx, 0, y, AW_VIDEO_WIDTH, AW_STORM_STRIP_ROWS, slot.scratch, image.palette, false)
+        : lcd.draw(ctx, 0, y, AW_VIDEO_WIDTH, AW_STORM_STRIP_ROWS, slot.scratch, image.palette, false);
     if (result != 1) return result == 2;
     // The final source band can overlap the compression area. Save it
     // first so subsequent compression only touches already stored rows.
-    for (unsigned row = r.height; row; ) {
+    for (unsigned row = AW_STORM_STRIP_ROWS; row; ) {
         row -= AW_VIDEO_BAND_ROWS;
-        if (!aw_display_band_store(&slot, (r.y + row) / AW_VIDEO_BAND_ROWS,
+        if (!aw_display_band_store(&slot, (y + row) / AW_VIDEO_BAND_ROWS,
                                    slot.scratch + row * AW_VIDEO_STRIDE)) return false;
     }
     if (++image.strips == AW_STORM_WARM_FRAMES)
@@ -295,7 +309,7 @@ void begin_before_flash(aw_display_storm &s, aw_display_pages &p, const aw_storm
     aw_storm_pump(&s, &p, &lcd, ctx);
 }
 
-bool render_normal(aw_display_storm &s, const uint8_t *pixels, const uint16_t *palette,
+AW_STORM_NOINLINE bool render_normal(aw_display_storm &s, const uint8_t *pixels, const uint16_t *palette,
                    const uint32_t *identities, unsigned lead, aw_storm_normal_fn normal, void *ctx) {
     // The ordinary renderer owns the LCD selection and shared scratch until
     // it returns. Queued rectangles are copied, but staged ones must be reread.
@@ -305,6 +319,34 @@ bool render_normal(aw_display_storm &s, const uint8_t *pixels, const uint16_t *p
     s.rendering = false;
     if (!ok) s.ready = false;
     return ok;
+}
+
+// A mismatched live hash cancels both adjacent patches. While the
+// chain is intact the LCD holds the source for the following patch.
+// The final patch saves a complete snapshot before normal diffs resume.
+bool render_cut(aw_display_storm &s, aw_display_pages &p, unsigned n, const uint8_t *pixels,
+                const uint16_t *palette, const uint32_t *ids, aw_storm_normal_fn normal, void *ctx) {
+    const unsigned prev = s.cut_binding;
+    s.cut_binding = 0;
+    for (unsigned i = 0; i < sizeof(aw_plan.patch)/sizeof(aw_plan.patch[0]); ++i) {
+        const auto &patch = aw_plan.patch[i];
+        const unsigned step = n - patch.frame;
+        if (step >= patch.length) continue;
+        if (aw_storm_frame_hash(pixels, palette) != aw_plan.cut_hashes[patch.hash + step]) break;
+        auto &slot = *p.slot[p.visible];
+        if (step && prev == p.visible + 1 && slot.valid) {
+            slot.windows = aw_plan.cut_windows + patch.first;
+            slot.window_count = patch.count;
+            slot.lead_ms = patch.lead;
+            slot.defer_snapshot = patch.defer;
+        }
+        const bool ok = render_normal(s, pixels, palette, ids, 0, normal, ctx);
+        slot.defer_snapshot = false;
+        slot.windows = nullptr;
+        if (ok && p.visible < 2 && p.slot[p.visible]->valid) s.cut_binding = uint8_t(p.visible + 1);
+        return ok;
+    }
+    return render_normal(s, pixels, palette, ids, 0, normal, ctx);
 }
 
 // RGB565 on the wire plus the measured budget for PSRAM and window setup.
@@ -376,7 +418,7 @@ bool draw_tail_frame(aw_display_storm &s, aw_display_pages &p, unsigned index, c
     // Reserve the next LCD slot for the visible frame, even while waiting
     // for its start time. A late hidden strip would eat into its budget.
     s.rendering = true;
-    constexpr unsigned overlap_lead_ms[] = {28, 31, 25};
+    constexpr uint8_t overlap_lead_ms[] = {28, 31, 25};
     const unsigned lead = tail.overlap ? overlap_lead_ms[index] : lead_ms(s, frame, lcd.spi_hz);
     bool ok = finish_tail_visible(tail, lcd, ctx, true) == 1 &&
         lcd.wait(ctx, lead) && select_page(p, page, lcd.select, ctx);
@@ -429,7 +471,7 @@ bool draw_tail_frame(aw_display_storm &s, aw_display_pages &p, unsigned index, c
     }
     s.rendering = false;
     if (ok) {
-        constexpr unsigned overlap_black_limits[] = {32, 72, AW_VIDEO_HEIGHT};
+        constexpr uint8_t overlap_black_limits[] = {32, 72, AW_VIDEO_HEIGHT};
         tail.row_limit = tail.overlap ? overlap_black_limits[index]
             : white ? AW_VIDEO_HEIGHT : black_before_frame(tail, index + 1);
     }
@@ -476,9 +518,11 @@ void aw_storm_configure_timing(aw_storm_tail *tail, uint32_t cpu_hz, uint32_t sp
     }
 }
 
-bool aw_storm_load(aw_display_storm *s, aw_assets *assets, uint32_t base,
+AW_STORM_NOINLINE bool aw_storm_load(aw_display_storm *s, aw_assets *assets, uint32_t base,
                    uint8_t *scratch, uint32_t bytes, aw_storm_read_fn read, void *ctx) {
     s->ready = false;
+    s->cut_binding = 0;
+    s->has_early = false;
     s->prelude = {};
     s->tail = {};
     if (bytes < AW_STORM_HEADER || bytes > AW_STORM_MAX_FILE || base > assets->capacity ||
@@ -488,9 +532,10 @@ bool aw_storm_load(aw_display_storm *s, aw_assets *assets, uint32_t base,
     Source source{read, ctx, bytes};
     uint8_t header[AW_STORM_HEADER];
     if (!source.take(header, sizeof(header)) ||
-        memcmp(header, "AWS", 3) || header[3] < '1' || header[3] > '5' || le16(header + 10)) return false;
+        memcmp(header, "AWS", 3) || header[3] < '1' || header[3] > '6' || le16(header + 10)) return false;
     const uint32_t hash = le32(header + 4);
-    const bool has_prelude = header[3] >= '3', has_idle_return = header[3] >= '4', has_tail = header[3] == '5';
+    const bool has_prelude = header[3] >= '3', has_idle_return = header[3] >= '4';
+    const bool has_tail = header[3] >= '5', has_early = header[3] == '6';
     s->ahead = header[3] >= '2';
     s->first = le16(header + 8);
     const unsigned tail_frames = has_tail ? AW_STORM_TAIL_FRAMES + 1 : 0;
@@ -519,12 +564,24 @@ bool aw_storm_load(aw_display_storm *s, aw_assets *assets, uint32_t base,
     if (has_idle_return && !load_idle_return(*s, source, *assets, at, scratch, return_fits)) return false;
     bool tail_fits = return_fits;
     if (has_tail && !load_tail(*s, source, *assets, at, scratch, tail_fits)) return false;
+    // Append the optional images after the variable-length AWS5 payload.
+    // Short PSRAM still permits all tiers that fit before this one.
+    bool early_fits = has_early && tail_fits;
+    if (has_early) {
+        for (auto &entry : s->early) {
+            uint8_t hash_bytes[4];
+            if (!source.take(hash_bytes, 4) ||
+                !load_image(entry, source, *assets, at, scratch, early_fits)) return false;
+            entry.hash = le32(hash_bytes);
+        }
+    }
     s->at = 0;
     s->warmed = 0;
     s->pending = AW_STORM_FRAMES;
     s->staged = false;
     s->rendering = false;
     s->ready = source.at == bytes && source.hash == hash;
+    s->has_early = s->ready && early_fits;
     s->prelude.available = s->ready && has_prelude && fits;
     s->prelude.idle_return.available = s->ready && has_idle_return && return_fits;
     s->tail.available = s->ready && has_tail && tail_fits;
@@ -568,18 +625,23 @@ void aw_storm_pump(aw_display_storm *s, aw_display_pages *p, const aw_storm_outp
     }
     if (s->prelude.uploading) {
         auto &image = s->prelude.before_flash;
-        if (!upload_strip(*s, *p, image, *lcd, true, ctx)) image.page = 2;
+        // Post one 40-row transfer in the slack following each frame.
+        // Leave the two large lab updates at 2407/08 alone.
+        if (s->at + 7u < s->first + unsigned(image.strips)) return;
+        if (!upload_strip(*p, image, *lcd, true, ctx)) image.page = 2;
         s->prelude.uploading = image.page < 2 && image.strips < AW_STORM_WARM_FRAMES;
         return;
     }
     if (s->pending >= AW_STORM_FRAMES) return;
     const auto &f = s->frames[s->pending];
     if (s->cursor == f.end) return;
+    // Spread the first hidden update across the preceding warm frames.
+    if (!s->pending && s->cursor >= f.first + 2u * (s->at - s->first - 1u)) return;
     const unsigned page = f.page ^ s->front ^ 1u;
     if (!pump_rect(*s, *p, page, s->cursor, s->palette[f.page], *lcd, ctx)) s->ready = false;
 }
 
-bool aw_storm_present(aw_display_storm *s, aw_display_pages *p, unsigned index,
+AW_STORM_NOINLINE bool aw_storm_present(aw_display_storm *s, aw_display_pages *p, unsigned index,
                       const uint8_t *pixels, const uint16_t *palette,
                       const aw_storm_output *lcd, void *ctx) {
     if (!s->ready) return false;
@@ -636,12 +698,54 @@ bool aw_storm_present(aw_display_storm *s, aw_display_pages *p, unsigned index,
     return true;
 }
 
-bool aw_storm_present_intro(aw_display_storm *s, aw_display_pages *p, const uint8_t *pixels,
+AW_STORM_NOINLINE bool aw_storm_present_intro(aw_display_storm *s, aw_display_pages *p, const uint8_t *pixels,
                             const uint16_t *palette, const uint32_t *identities,
                             const aw_storm_output *lcd, aw_storm_normal_fn normal, void *ctx) {
     const unsigned n = s->at++;
+    // After the fast cuts, two sustained sequences allow 80--180 ms
+    // between steps. Draw the new frame off screen and latch on the
+    // deadline instead of exposing bursts of rectangles after the wait.
+    // The short run and the jumps also benefit on the tested DOS data.
+    // A hint only: the destination is still checked against its own snapshot.
+    p->prefer_hidden = (n >= 1376 && n <= 1934) || (n >= 854 && n <= 1040) ||
+                       (n >= 23 && n < 38) || (n >= 2289 && n <= 2295);
+    for (auto frame : aw_plan.hidden) if (n == frame) p->prefer_hidden = true;
+    if (s->has_early) {
+        for (unsigned i = 0; i < AW_STORM_SCENES; ++i) {
+            const unsigned frame = aw_storm_scene(i);
+            const unsigned lead = frame - n;
+            // Two short gaps fit five strips in three steps (2 + 2 + 1).
+            const bool quick = frame == 4 || frame == 2303;
+            const unsigned gap = frame != 2303;
+            if (lead > (quick ? 3u : AW_STORM_WARM_FRAMES) + gap || (gap && lead == 1)) continue;
+            auto &candidate = s->early[i];
+            if (!lead) {
+                if (candidate.page < 2) {
+                    p->prefer_hidden = true;
+                    // Only a matching live image can reuse the band identities.
+                    // Otherwise the normal renderer compares and repairs GRAM.
+                    use_image(*p, candidate, aw_storm_frame_hash(pixels, palette), palette, identities);
+                }
+                break;
+            }
+            if (!render_normal(*s, pixels, palette, identities, 0, normal, ctx)) return false;
+            if (!candidate.strips) candidate.page = uint8_t(p->visible ^ 1u);
+            // Leave a frame free for VM work after the normal five-strip
+            // prefetch. Stop if an intervening update takes the other page.
+            if (candidate.page < 2) {
+                if (p->visible == candidate.page) candidate.page = 2;
+                else {
+                    if (!upload_strip(*p, candidate, *lcd, false, ctx)) return false;
+                    if (quick && lead > 1 + gap && !upload_strip(*p, candidate, *lcd, false, ctx)) return false;
+                }
+            }
+            return true;
+        }
+    }
     auto &pre = s->prelude;
     if (n < s->first) {
+        if (p->visible < 2 && s->first - n > AW_STORM_IDLE_LEAD)
+            return render_cut(*s, *p, n, pixels, palette, identities, normal, ctx);
         if (!pre.available)
             return render_normal(*s, pixels, palette, identities, 0, normal, ctx);
         const unsigned lead = s->first - n;
@@ -666,7 +770,7 @@ bool aw_storm_present_intro(aw_display_storm *s, aw_display_pages *p, const uint
             if (lead == AW_STORM_IDLE_LEAD && p->visible < 2) pre.lab.page = uint8_t(p->visible ^ 1u);
             if (pre.lab.page < 2 &&
                 (p->visible != (pre.lab.page ^ 1u) || aw_storm_frame_hash(pixels, palette) != pre.idle_hash ||
-                 (pre.lab.strips < AW_STORM_WARM_FRAMES && !upload_strip(*s, *p, pre.lab, *lcd, false, ctx))))
+                 (pre.lab.strips < AW_STORM_WARM_FRAMES && !upload_strip(*p, pre.lab, *lcd, false, ctx))))
                 pre.lab.page = 2;
         } else if (lab_ready && p->visible == pre.lab.page && lcd->try_select && lcd->try_draw) {
             const unsigned idle_page = p->visible ^ 1u;

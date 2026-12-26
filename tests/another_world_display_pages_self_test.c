@@ -174,6 +174,36 @@ static void run(unsigned capacity) {
     assert(!pages.slot[pages.selected]->valid);
     p->fail_rect=false;
     assert(frame_at_deadline(&pages,frame,different,p));equal(p,frame,different);
+    /* Finish a chain with intact bindings, then lose the plan halfway.
+     * Each final snapshot must include the earlier patch in band zero. */
+    const aw_display_window edits[] = {{2,3,1,2}, {7,8,198,199}};
+    for (unsigned lost=0;lost<2;++lost) {
+        aw_display_compact *slot=pages.slot[pages.visible];
+        const unsigned saved=memory->writes, sent=p->pixel_bytes;
+        uint32_t ids[AW_VIDEO_BANDS];
+        for (unsigned i=0;i<AW_VIDEO_BANDS;++i) ids[i]=100+i;
+        frame[AW_VIDEO_STRIDE+2]^=0x40;
+        slot->windows=edits;
+        slot->window_count=1;
+        slot->defer_snapshot=true;
+        p->waited=false;
+        assert(aw_display_pages_present(&pages,frame,different,ids,select_page,show_page,send_rect,wait_for_frame,p));
+        equal(p,frame,different);
+        assert(slot->snapshot_stale && memory->writes==saved && p->pixel_bytes==sent+1);
+        frame[198*AW_VIDEO_STRIDE+7]^=0x80;
+        ids[AW_VIDEO_BANDS-1]+=200;
+        slot->windows=lost ? NULL : edits+1;
+        slot->defer_snapshot=false;
+        p->waited=false;
+        assert(aw_display_pages_present(&pages,frame,different,ids,select_page,show_page,send_rect,wait_for_frame,p));
+        equal(p,frame,different);
+        assert(!slot->snapshot_stale && memory->writes==saved+AW_VIDEO_BANDS);
+        assert(p->pixel_bytes==sent+1+(lost ? AW_VIDEO_PAGE_BYTES : 1));
+        slot->windows=NULL;
+        const unsigned bytes=p->pixel_bytes;
+        assert(frame_at_deadline(&pages,frame,different,p));
+        assert(p->pixel_bytes==bytes);
+    }
     free(memory);free(p);free(shared);free(frame);
 }
 int main(void){run(12800);run(3200);solid_flashes(12800);solid_flashes(3200);

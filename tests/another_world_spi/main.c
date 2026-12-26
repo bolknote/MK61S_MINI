@@ -163,10 +163,11 @@ static bool acquire_external(void) {
         AW_VIDEO_PAGE_BYTES,
         AW_VIDEO_PAGE_BYTES + AW_STORM_IDLE_RETURN_RESERVE,
         AW_VIDEO_PAGE_BYTES + AW_STORM_IDLE_RETURN_RESERVE + AW_STORM_TAIL_RESERVE,
+        (1 + AW_STORM_SCENES) * AW_VIDEO_PAGE_BYTES + AW_STORM_IDLE_RETURN_RESERVE + AW_STORM_TAIL_RESERVE,
     };
     char magic[4];
     unsigned tier = 0;
-    if (read_storm(0, magic, sizeof(magic)) && !memcmp(magic, "AWS", 3) && magic[3] >= '3' && magic[3] <= '5')
+    if (read_storm(0, magic, sizeof(magic)) && !memcmp(magic, "AWS", 3) && magic[3] >= '3' && magic[3] <= '6')
         tier = (unsigned)(magic[3] - '2');
     for (;;) {
         if (mk61_app_buffer_acquire(services, EXTERNAL_BYTES + reserve[tier], MK61_BUFFER_EXTERNAL, &external))

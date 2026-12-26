@@ -11,6 +11,7 @@ static uint8_t page_id(const aw_video *v, uint8_t page) {
     return 0;
 }
 static uint32_t page_at(const aw_video *v, unsigned page) {
+    if (v->borrowed[page]) return v->borrowed[page];
     return v->page_base + v->store_slot[page] * AW_VIDEO_PAGE_BYTES;
 }
 static void mark_dirty(aw_video *v) {
@@ -177,7 +178,10 @@ static bool unpack_page3(aw_video *v, uint8_t *pixels) {
 static bool transfer(aw_video *v, bool write, uint32_t offset, uint8_t *bytes, uint32_t count) {
     while (count) {
         const uint32_t n = count < 4096 ? count : 4096;
-        const bool ok = write ? aw_assets_write(v->assets, offset, bytes, n) : aw_assets_read(v->assets, offset, bytes, n);
+        /* A run of 13 bands ends with 256 bytes. Bypass the 512-byte
+         * asset cache for that tail too, even if it straddles two pages. */
+        const bool ok = write ? aw_assets_write_direct(v->assets, offset, bytes, n)
+                              : aw_assets_read(v->assets, offset, bytes, n);
         if (!ok) return false;
         offset += n; bytes += n; count -= n; aw_assets_progress(v->assets);
     }
@@ -191,6 +195,15 @@ enum { BAND_BYTES = AW_VIDEO_STRIDE * AW_VIDEO_BAND_ROWS };
  * During a display wait, publish at most two changed bands per call. */
 static bool store_page(aw_video *v, unsigned page, uint8_t *pixels, bool *dirty, bool idle) {
     if (!*dirty) return true;
+    if (page) {
+        v->borrowed[page] = v->find_picture ? v->find_picture(pixels, page) : 0;
+        if (v->borrowed[page]) {
+            /* stored[page] continues to describe the physical slot. Never
+             * mark the immutable picture as written to the old slot. */
+            *dirty = false;
+            return true;
+        }
+    }
     identify_bands(v, page);
     const uint32_t base = page_at(v, page);
     if (!v->bands) {
@@ -259,6 +272,19 @@ static bool writeback(aw_video *v) {
 bool aw_video_flush(aw_video *v) {
     if (!v || v->fault) return false;
     if (!writeback(v)) return !(v->fault = true);
+    for (unsigned page = 1; page < 4; ++page) if (v->borrowed[page]) {
+        uint8_t block[AW_ASSET_PAGE];
+        uint32_t from = v->borrowed[page];
+        v->borrowed[page] = 0;
+        for (unsigned off = 0; off < AW_VIDEO_PAGE_BYTES; off += sizeof(block)) {
+            unsigned n = AW_VIDEO_PAGE_BYTES - off;
+            if (n > sizeof(block)) n = sizeof(block);
+            if (!aw_assets_read_direct(v->assets, from + off, block, n) ||
+                !aw_assets_write_direct(v->assets, page_at(v, page) + off, block, n))
+                return !(v->fault = true);
+        }
+        if (v->bands) memcpy(v->bands->stored[page], v->bands->page[page], sizeof(v->bands->stored[page]));
+    }
     /* Flush publishes the four logical pages at their original offsets. */
     for (unsigned page = 0; page < 4; ++page) {
         const unsigned slot = v->store_slot[page];
@@ -288,7 +314,11 @@ static void swap_resident(aw_video *v) {
 }
 /* The donor's backing slot already contains the desired bytes. Exchange
  * the physical addresses and keep each page's stored identities in sync. */
+#if defined(__GNUC__) && defined(__arm__)
+__attribute__((noinline))
+#endif
 static void take_store(aw_video *v, unsigned page, unsigned donor, const uint32_t *ids) {
+    v->borrowed[page] = v->borrowed[donor] = 0;
     const uint8_t slot = v->store_slot[page];
     v->store_slot[page] = v->store_slot[donor];
     v->store_slot[donor] = slot;
@@ -333,6 +363,14 @@ static bool resident(aw_video *v, uint8_t page, bool overwrite) {
     if (!writeback(v) || (!overwrite && !transfer(v, false, page_at(v, page), v->pixels, AW_VIDEO_PAGE_BYTES)))
         return !(v->fault = true);
     v->resident_valid = true; v->resident_page = page;
+    return true;
+}
+/* Only change residency. Keep the draw page, front page and live pixels. */
+bool aw_video_prefetch_background(aw_video *v) {
+    if (!v->resident_page || !v->spare) return true;
+    if (!resident(v, 0, false)) return false;
+    swap_resident(v);
+    v->keep_front = true;
     return true;
 }
 bool aw_video_init(aw_video *v, aw_assets *a, uint32_t base, uint8_t *pixels,
@@ -389,7 +427,11 @@ bool aw_video_select(aw_video *v, uint8_t page) {
     return aw_video_set_draw_page(v, page) && resident(v, v->draw_page, false);
 }
 bool aw_video_fill(aw_video *v, uint8_t page, uint8_t color) {
-    if (!v || !resident(v, page_id(v, page), true)) return false;
+    if (!v || v->fault) return false;
+    /* When both backgrounds change, keep the upcoming display page in SRAM. */
+    if (page == 3 && !v->resident_page && v->spare_valid &&
+        v->spare_page == v->back_page) swap_resident(v);
+    if (!resident(v, page_id(v, page), true)) return false;
     color &= 15u;
     memset(v->pixels, (color << 4) | color, AW_VIDEO_PAGE_BYTES);
     v->page_scroll[v->resident_page] = 0;
@@ -451,6 +493,7 @@ bool aw_video_save_background(aw_video *v) {
 bool aw_video_copy(aw_video *v, uint8_t src, uint8_t dst, int16_t scroll) {
     if (!v || v->fault) return false;
     if (src == dst) return true;
+    int displacement;
     bool scrolled = false;
     if (src < 0xFE) { src &= 0xBF; scrolled = (src & 0x80) != 0; if (scrolled) src &= 3; }
     src = page_id(v, src); dst = page_id(v, dst);
@@ -471,10 +514,19 @@ bool aw_video_copy(aw_video *v, uint8_t src, uint8_t dst, int16_t scroll) {
         v->spare_valid && v->spare_page == 0 && v->resident_page != dst && v->resident_page != 3)
         swap_resident(v);
     v->last_copy_scrolled_scratch = scrolled && src == 3 && (dst == 1 || dst == 2);
-    /* When copying from the second resident page to an uncached one, keep
-     * the source in SRAM instead of evicting and rereading it. */
-    if (src != dst && v->spare_valid && v->spare_page == src && v->resident_page != dst)
+    if (src != dst && v->spare_valid && v->spare_page == src && v->resident_page != dst) {
+        /* Only a full replacement may reuse the source in place. First
+         * save the background under its own logical name. The destination
+         * gets exactly its bytes, scroll and band IDs, then becomes dirty. */
+        if (v->keep_front && size == AW_VIDEO_PAGE_BYTES && !src) {
+            if (!store_page(v, 0, v->spare, &v->spare_dirty, false)) return !(v->fault = true);
+            v->spare_page = dst;
+            swap_resident(v);
+            goto copied;
+        }
+        /* Otherwise keep the source available for repeated copies. */
         swap_resident(v);
+    }
     /* A complete replacement needs none of the destination's old bytes. */
     /* A full copy can retain exact bands already present in either SRAM
      * buffer. Remember which page provided the destination bytes. */
@@ -509,7 +561,8 @@ bool aw_video_copy(aw_video *v, uint8_t src, uint8_t dst, int16_t scroll) {
         else v->page3_seen_copy = true;
     }
 #endif
-    int displacement = v->page_scroll[src] + (scrolled ? scroll : 0);
+copied:
+    displacement = v->page_scroll[src] + (scrolled ? scroll : 0);
     if (displacement < 0) displacement += AW_VIDEO_HEIGHT;
     if (displacement >= (int)AW_VIDEO_HEIGHT) displacement -= AW_VIDEO_HEIGHT;
     v->page_scroll[dst] = (uint8_t)displacement;

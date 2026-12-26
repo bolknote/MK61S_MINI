@@ -20,33 +20,43 @@ SOURCES = ["main.c", "assets.c", "prepared.c", "video.c", "display.c", "display_
            "display_storm.cpp"]
 
 
+PLAN_SIGNATURE = b"AWP1"
+PLAN_BYTES = 672
+
+
 def text_resource(toolchain, directory):
     """Extract the exact tables used by the native tools, without running target code."""
     directory.mkdir(parents=True, exist_ok=True)
     suffix = ".exe" if os.name == "nt" else ""
     obj = directory / "text-tables.o"
     subprocess.run([toolchain / ("arm-none-eabi-gcc" + suffix), "-std=c11", "-Os", "-mcpu=cortex-m0plus",
-                    "-mthumb", "-fdata-sections", "-c", ROOT / "examples/portable-apps/ANOTHER/text.c",
+                    "-mthumb", "-fdata-sections", "-DAW_EXPORT_PLAN",
+                    "-include", ROOT / "examples/portable-apps/ANOTHER/display_plan.h",
+                    "-c", ROOT / "examples/portable-apps/ANOTHER/text.c",
                     "-o", obj], check=True)
     data = bytearray()
-    for symbol in ("aw_font", "packed_strings"):
+    for symbol in ("aw_plan", "aw_font", "packed_strings"):
         path = directory / (symbol + ".bin")
         subprocess.run([toolchain / ("arm-none-eabi-objcopy" + suffix), "-O", "binary", "-j",
                         ".rodata." + symbol, obj, path], check=True)
         section = path.read_bytes()
         if not section or (symbol == "aw_font" and len(section) != 96 * 8):
             raise ValueError(f"invalid text section {symbol}")
+        if symbol == "aw_plan" and (len(section) != PLAN_BYTES or not section.startswith(PLAN_SIGNATURE)):
+            raise ValueError("invalid render plan")
         data.extend(section)
     return bytes(data)
 
 
 def text_defines(data):
-    if not 96 * 8 + 4 <= len(data) <= 4096:
+    # Earlier host fixtures contain only the original font and records.
+    plan = PLAN_BYTES if data.startswith(PLAN_SIGNATURE) else 0
+    if not plan + 96 * 8 + 4 <= len(data) <= 4096:
         raise ValueError("text tables must fit a single SD read")
     checksum = 2166136261
     for value in data:
         checksum = ((checksum ^ value) * 16777619) & 0xFFFFFFFF
-    return (f"AW_TEXT_HASH=0x{checksum:08x}u", f"AW_TEXT_BYTES={len(data)}u")
+    return (f"AW_TEXT_HASH=0x{checksum:08x}u", f"AW_TEXT_BYTES={len(data)}u", f"AW_PLAN_BYTES={plan}u")
 
 
 def main():
@@ -91,7 +101,7 @@ def main():
     report["hardware_verified"] = False
     (args.build_dir / "manifest.json").write_text(json.dumps(report, indent=2) + "\n")
     print("Another World APP: " + str(args.output_dir / "ANOTHER.APP"))
-    print("Required font and text: " + str(args.output_dir / "AWTEXT.BIN"))
+    print("Required display plan, font and text: " + str(args.output_dir / "AWTEXT.BIN"))
 
 
 if __name__ == "__main__":

@@ -26,6 +26,33 @@ static bool present(void *ctx, const uint8_t *pixels, const uint16_t *palette) {
 static unsigned pixel(const uint8_t *p, unsigned x, unsigned y) {
     const uint8_t b = p[y * AW_VIDEO_STRIDE + x / 2]; return x & 1 ? b & 15 : b >> 4;
 }
+/* Six bands can be published during DMA. The next 13 bands end in
+ * 256 bytes spanning two cache pages at this PSRAM alignment. */
+static void partial_writeback(void) {
+    enum { BASE = 419, BAND = AW_VIDEO_BAND_ROWS * AW_VIDEO_STRIDE };
+    uint8_t page[AW_VIDEO_PAGE_BYTES], spare[AW_VIDEO_PAGE_BYTES];
+    memory m = {.size = BASE + 4 * AW_VIDEO_PAGE_BYTES};
+    m.bytes = calloc(1, m.size);
+    aw_assets a = {.capacity = m.size, .store_read = read_store, .store_write = write_store, .ctx = &m};
+    aw_video v;
+    aw_video_bands bands;
+    assert(m.bytes && aw_video_init(&v, &a, BASE, page, present, &m));
+    assert(aw_video_use_spare(&v, spare));
+    aw_video_track_bands(&v, &bands);
+    assert(aw_video_fill(&v, 3, 10) && aw_video_fill(&v, 0, 5) && aw_video_flush(&v));
+    const uint8_t glyph[8] = {0xC0, 0x30, 0x0C, 0x03};
+    assert(aw_video_set_draw_page(&v, 0));
+    for (unsigned i = 0; i < 19; ++i)
+        assert(aw_video_char(&v, 0, i * AW_VIDEO_BAND_ROWS, 1, glyph));
+    assert(aw_video_show(&v, 0));
+    m.read_bytes = m.write_bytes = 0;
+    assert(aw_video_write_displayed(&v, 3) && m.write_bytes == 6 * BAND);
+    assert(aw_video_flush(&v) && aw_assets_flush(&a));
+    assert(!m.read_bytes && m.write_bytes == 19 * BAND);
+    assert(!memcmp(v.pixels, m.bytes + BASE, AW_VIDEO_PAGE_BYTES));
+    free(m.bytes);
+}
+
 static void save_background(unsigned changed) {
     uint8_t page[AW_VIDEO_PAGE_BYTES], spare[AW_VIDEO_PAGE_BYTES], expected[AW_VIDEO_PAGE_BYTES];
     memory m = {.size = 4 * AW_VIDEO_PAGE_BYTES};
@@ -205,7 +232,145 @@ static void run(bool two_pages) {
     assert(!aw_video_polygon(&v, 100, 2, 0, 64, 0, 0) && v.fault);
     free(spare); free(frame); free(m.bytes);
 }
+static unsigned ref_offset(const uint8_t *pixels) {
+    for (unsigned i = 0; i < AW_VIDEO_PAGE_BYTES; ++i)
+        if (pixels[i] != 0x55) return 0;
+    return 4 * AW_VIDEO_PAGE_BYTES;
+}
+static unsigned cached_picture(const uint8_t *pixels, unsigned page) {
+    assert(page >= 1 && page <= 3);
+    return ref_offset(pixels);
+}
+static void check_reference(unsigned ref, bool spare, bool tracked, bool rewrite) {
+    uint8_t page[AW_VIDEO_PAGE_BYTES], second[AW_VIDEO_PAGE_BYTES];
+    memory m = {.size = 5 * AW_VIDEO_PAGE_BYTES};
+    m.bytes = calloc(1, m.size);
+    aw_assets a = {.capacity = m.size, .store_read = read_store, .store_write = write_store, .ctx = &m};
+    aw_video v;
+    aw_video_bands bands;
+    assert(m.bytes && aw_video_init(&v, &a, 0, page, present, &m));
+    if (spare) assert(aw_video_use_spare(&v, second));
+    if (tracked) aw_video_track_bands(&v, &bands);
+    v.find_picture = cached_picture;
+    const unsigned dst = ref == 2 ? 1 : 2;
+    memset(m.bytes + 4 * AW_VIDEO_PAGE_BYTES, 0x55, AW_VIDEO_PAGE_BYTES);
+    assert(aw_video_fill(&v, ref, 5));
+    const unsigned before = m.write_bytes;
+    assert(aw_video_select(&v, dst));
+    assert(aw_video_select(&v, 0));
+    assert(v.borrowed[ref] == 4 * AW_VIDEO_PAGE_BYTES && m.write_bytes == before);
+    assert(aw_video_copy(&v, ref, dst, 0));
+    assert(ref_offset(v.pixels));
+    /* Evict the copy while the original is still borrowed. Both can
+     * refer to the same immutable bytes until they diverge. */
+    assert(aw_video_select(&v, 0));
+    assert(aw_video_select(&v, 6 - ref - dst));
+    assert(v.borrowed[ref] && v.borrowed[ref] == v.borrowed[dst]);
+    assert(m.write_bytes == before);
+    if (rewrite) {
+        assert(aw_video_select(&v, ref));
+        assert(ref_offset(v.pixels));
+        const uint8_t glyph[8] = {0x80};
+        assert(aw_video_char(&v, 0, 0, 7, glyph));
+        assert(aw_video_write_one(&v));
+    }
+    /* The callback is no longer available once the intro has ended. */
+    v.find_picture = NULL;
+    assert(aw_video_flush(&v));
+    assert(!v.borrowed[ref] && !v.borrowed[dst] && ref_offset(m.bytes + 4 * AW_VIDEO_PAGE_BYTES));
+    assert(ref_offset(m.bytes + dst * AW_VIDEO_PAGE_BYTES));
+    const uint8_t *published = m.bytes + ref * AW_VIDEO_PAGE_BYTES;
+    assert(published[0] == (rewrite ? 0x75 : 0x55));
+    for (unsigned i = 1; i < AW_VIDEO_PAGE_BYTES; ++i) assert(published[i] == 0x55);
+    free(m.bytes);
+}
+static void keep_display_page(bool tracked, bool clean, bool partial, bool fail) {
+    uint8_t page[AW_VIDEO_PAGE_BYTES], spare[AW_VIDEO_PAGE_BYTES];
+    memory m = {.size = 4 * AW_VIDEO_PAGE_BYTES};
+    m.bytes = calloc(1, m.size);
+    aw_assets a = {.capacity = m.size, .store_read = read_store, .store_write = write_store, .ctx = &m};
+    aw_video v;
+    aw_video_bands bands;
+    assert(m.bytes && aw_video_init(&v, &a, 0, page, present, &m));
+    assert(aw_video_use_spare(&v, spare));
+    if (tracked) aw_video_track_bands(&v, &bands);
+    assert(aw_video_fill(&v, 0, 5));
+    v.page_scroll[0] = 9;
+    if (clean) assert(aw_video_flush(&v));
+    assert(aw_video_fill(&v, 2, 7) && v.spare_page == 0 && v.resident_page == 2);
+    v.keep_front = true;
+    m.read_bytes = m.write_bytes = 0;
+    if (fail) {
+        m.size = 0;
+        assert(!aw_video_copy(&v, 0, 0xff, 0) && v.fault);
+        assert(v.spare_page == 0 && v.spare[0] == 0x55 && v.resident_page == 2);
+        free(m.bytes);
+        return;
+    }
+    assert(aw_video_copy(&v, partial ? 0x80 : 0, 0xff, partial ? 4 : 0));
+    assert(v.resident_page == 1 && v.dirty && v.page_scroll[1] == (partial ? 13 : 9));
+    if (!partial) {
+        assert(v.spare_valid && v.spare_page == 2 && v.spare_dirty);
+        assert(!m.read_bytes && m.write_bytes == (clean ? 0u : AW_VIDEO_PAGE_BYTES));
+        if (tracked) assert(!memcmp(bands.page[0], bands.page[1], sizeof(bands.page[1])));
+    }
+    for (unsigned i = 0; i < AW_VIDEO_PAGE_BYTES; ++i)
+        assert(v.pixels[i] == (partial && i < 4 * AW_VIDEO_STRIDE ? 0 : 0x55));
+    assert(aw_video_fill(&v, 1, 3) && aw_video_show(&v, 2));
+    assert(v.pixels[0] == 0x77);
+    if (!partial) assert(!m.read_bytes);
+    assert(aw_video_flush(&v));
+    for (unsigned i = 0; i < AW_VIDEO_PAGE_BYTES; ++i) {
+        assert(m.bytes[i] == 0x55 && m.bytes[AW_VIDEO_PAGE_BYTES + i] == 0x33);
+        assert(m.bytes[2 * AW_VIDEO_PAGE_BYTES + i] == 0x77);
+    }
+    free(m.bytes);
+}
+
+/* Loading the next background must not evict the live picture or change
+ * the VM's selection. Repeat requests and the following COPY stay in SRAM. */
+static void prefetch_background(bool track, bool fail) {
+    uint8_t page[AW_VIDEO_PAGE_BYTES], spare[AW_VIDEO_PAGE_BYTES];
+    memory m = {.size = 4 * AW_VIDEO_PAGE_BYTES};
+    m.bytes = calloc(1, m.size);
+    aw_assets a = {.capacity = m.size, .store_read = read_store, .store_write = write_store, .ctx = &m};
+    aw_video v;
+    aw_video_bands bands;
+    assert(m.bytes && aw_video_init(&v, &a, 0, page, present, &m));
+    assert(aw_video_prefetch_background(&v) && !v.keep_front);
+    assert(aw_video_use_spare(&v, spare));
+    if (track) aw_video_track_bands(&v, &bands);
+    assert(aw_video_fill(&v, 0, 5) && aw_video_flush(&v));
+    assert(aw_video_prefetch_background(&v) && !v.keep_front);
+    assert(aw_video_fill(&v, 1, 3) && aw_video_fill(&v, 2, 7));
+    assert(aw_video_set_draw_page(&v, 3) && aw_video_flush(&v));
+    uint8_t *live = v.pixels;
+    const unsigned front = v.front_page, back = v.back_page;
+    m.read_bytes = m.write_bytes = 0;
+    if (fail) m.size = 0;
+    assert(aw_video_prefetch_background(&v) == !fail);
+    assert(v.pixels == live && v.resident_page == 2 && v.draw_page == 3);
+    assert(v.front_page == front && v.back_page == back && v.fault == fail);
+    if (!fail) {
+        assert(v.keep_front && v.spare_valid && !v.spare_dirty && v.spare_page == 0);
+        assert(m.read_bytes == AW_VIDEO_PAGE_BYTES && m.write_bytes == 0);
+        m.read_bytes = 0;
+        assert(aw_video_prefetch_background(&v) && v.pixels == live);
+        assert(aw_video_copy(&v, 0, 1, 0) && v.spare_page == 2);
+        for (unsigned i = 0; i < AW_VIDEO_PAGE_BYTES; ++i)
+            assert(v.pixels[i] == 0x55 && live[i] == 0x77);
+        assert(!m.read_bytes && !m.write_bytes);
+    } else assert(!v.keep_front && !v.spare_valid);
+    free(m.bytes);
+}
+
 int main(void) {
+    for (unsigned i = 0; i < 4; ++i) prefetch_background(i & 1, i & 2);
+    partial_writeback();
+    for (unsigned i = 0; i < 8; ++i) keep_display_page(i & 1, i & 2, i & 4, false);
+    keep_display_page(true, false, false, true);
+    for (unsigned page = 1; page <= 3; ++page)
+        for (unsigned i = 0; i < 8; ++i) check_reference(page, i & 1, i & 2, i & 4);
     run(false);
     run(true);
     for (unsigned changed = 0; changed <= 3; ++changed) save_background(changed);

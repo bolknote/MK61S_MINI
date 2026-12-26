@@ -80,7 +80,8 @@ bool aw_display_pages_present(aw_display_pages *p, const uint8_t *pixels, const 
     }
     unsigned next = p->visible < 2 ? p->visible : 0;
     const aw_display_compact *current = p->slot[next];
-    if (p->visible < 2 && (solid >= 0 || memcmp(current->palette, palette, sizeof(current->palette))))
+    if (p->visible < 2 && (p->prefer_hidden || solid >= 0 || (!current->windows &&
+        memcmp(current->palette, palette, sizeof(current->palette)))))
         next ^= 1u;
     if (p->selected != next) {
         if (!select(ctx, next)) return false;
