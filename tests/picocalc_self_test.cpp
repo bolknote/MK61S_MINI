@@ -133,7 +133,10 @@ void ui_test(picocalc::Calculator& calc, const char* preview_path) {
     Settings decoded;
     u32 sequence = 0;
     require(decode_settings(encoded, decoded, sequence) && sequence == 0xFEDCBA98, "settings roundtrip");
-    require(std::memcmp(&settings, &decoded, sizeof(settings)) == 0, "settings payload");
+    // Settings contains alignment padding that isn't part of the stored data.
+    u8 roundtrip[SETTINGS_PAGE_BYTES];
+    encode_settings(decoded, sequence, roundtrip);
+    require(std::memcmp(encoded, roundtrip, sizeof(encoded)) == 0, "settings payload");
     for(u8 profile=0;profile<3;++profile) {
         settings.compute_profile=profile;encode_settings(settings,1,encoded);
         require(decode_settings(encoded,decoded,sequence) && decoded.compute_profile==profile,"compute profile roundtrip");
