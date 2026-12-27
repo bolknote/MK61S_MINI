@@ -10,9 +10,9 @@ from image import details, verify_rtl
 from clock_results import inspect_plls
 
 
-def build(src, dst, feedback):
+def build(src, dst, feedback, *, reference_seed=13):
     assert 24 <= feedback <= 28
-    template = ROOT / f'route-map-{ROW}-c16-13'
+    template = ROOT / f'route-map-{ROW}-c16-{reference_seed}'
     verify_rtl(template, ROW)
     assert sha(src/'tang.json') == sha(template/'tang.json')
     params = inspect_plls(src, 252)

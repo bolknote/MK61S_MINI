@@ -1,0 +1,33 @@
+{
+  "variant": "kv-flow-block-att11c",
+  "seed": 27,
+  "before": "route-map-kv-flow-block-att11c-c16-27",
+  "after": "route-map-kv-flow-block-att11c-c16-27-wired",
+  "original_sha256": "b2b1692b9a3474c424ca937467152a0d73fc0305a6cd67fd5381854059443035",
+  "final_sha256": "c9e3622488fd1a34dbd4d97f526473ae1ec25688537b5a98efe72490d4730db6",
+  "edits": {
+    "model.position_DFFE_Q_D[1]": {
+      "delay_ps": {},
+      "remove": [
+        "X15Y50/E210/S100",
+        "X16Y50/B7/E211"
+      ],
+      "add": [
+        "X15Y50/E130/F0",
+        "X16Y50/B7/E131"
+      ]
+    },
+    "model.position_DFFE_Q_D_LUT2_I1_1_F[2]": {
+      "delay_ps": {},
+      "remove": [
+        "X16Y50/N100/F7",
+        "X16Y50/S200/N100",
+        "X16Y51/C7/S201"
+      ],
+      "add": [
+        "X16Y50/S130/F7",
+        "X16Y51/C7/S131"
+      ]
+    }
+  }
+}

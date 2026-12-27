@@ -43,7 +43,7 @@ def build(variant, seed):
     return route
 
 
-def select(route, variant, feedback=None):
+def select(route, variant, feedback=None, *, reference_seed=13):
     fmax = details(route)['fmax']
     print(fmax, flush=True)
     if fmax['clk']['achieved'] < 108:
@@ -55,14 +55,15 @@ def select(route, variant, feedback=None):
         raise ValueError('Unsupported DSP divider')
     # The mapper always uses the same RTL and 252 MHz target. Only change
     # the fast PLL feedback, then check its packed bits and all path budgets.
-    first = ROOT / f'route-map-{variant}-c16-13'
+    first = ROOT / f'route-map-{variant}-c16-{reference_seed}'
+    verify_rtl(first, variant)
     assert sha(first/'tang.json') == sha(route/'tang.json')
     assert sha(first/'tang.cst') == sha(route/'tang.cst')
     out = WORK / (route.name + f'-{feedback*9}')
     WORK.mkdir(exist_ok=True)
     divider.ROW = variant
     if not out.exists():
-        divider.build(route, out, feedback)
+        divider.build(route, out, feedback, reference_seed=reference_seed)
     info = json.loads((out/'image.json').read_bytes())
     original = json.loads((route/'tang-routed.json').read_bytes())
     pll = original['modules']['top']['cells']['separate_dsp.fast_pll']['parameters']
