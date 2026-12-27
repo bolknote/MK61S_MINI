@@ -8,7 +8,8 @@
 #include "tools.hpp"
 
 namespace terminal_script_backend {
-static class_terminal terminal;
+static class_terminal terminal{class_terminal::ColdStart{}};
+void boot_defaults() { terminal.boot_defaults(); }
 void reset() { terminal.init_script(); }
 u16 program_limit() {
   return library_mk61::program_memory_mode() == ProgramMemoryMode::CLASSIC_105

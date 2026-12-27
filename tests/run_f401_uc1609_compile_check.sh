@@ -55,7 +55,7 @@ platform_ram_flags='-DHAL_UART_MODULE_ONLY -DHAL_TIM_MODULE_ONLY -DUSBD_CLASS_US
 # single-function inlining threshold. Check the exact linked image; explicit
 # core O3 attributes are retained.
 size_flags='-Oz -flto-partition=one -fipa-pta -fno-inline-functions-called-once -fno-partial-inlining --param=max-inline-insns-single=500'
-strict_flags="$size_flags $board_flags -DMK61_ENABLE_LOADABLE_MODULES=1 -DMK61_F401_PRODUCT_BUILD=$product -DMK61_REQUIRE_RESIDENT_CRC=1 -DMK61_REQUIRE_F401_SELECTIVE_O3=1 $platform_ram_flags -Werror -Wno-error=cpp"
+strict_flags="$size_flags $board_flags -DMK61_ENABLE_LOADABLE_MODULES=1 -DMK61_F401_PRODUCT_BUILD=$product -DMK61_ENABLE_USB_POWER_OBSERVER=0 -DMK61_REQUIRE_RESIDENT_CRC=1 -DMK61_REQUIRE_F401_SELECTIVE_O3=1 $platform_ram_flags -Werror -Wno-error=cpp"
 layout_properties="$build_root/layout.properties"
 "$arduino_cli" compile --fqbn "$fqbn" \
   --build-path "$build_root/properties-layout" \
@@ -67,7 +67,7 @@ ld_name="$(sed -n 's/^build\.ldscript=//p' "$layout_properties" | tr -d '\r')"
 portable_linker="$build_root/mk61-portable.ld"
 python3 "$root/tools/arduino/compat/portable-layout.py" \
   "$variant_path/$ld_name" "$portable_linker"
-resident_link_flags="$size_flags -Wl,--wrap=USBD_CDC_ClearBuffer,--wrap=USBD_LL_SetupStage,--wrap=USBD_LL_Reset,--wrap=USBD_LL_Suspend,--wrap=USBD_LL_Resume,--wrap=USBD_LL_DevConnected,--wrap=USBD_LL_DevDisconnected -Wl,--default-script=$portable_linker"
+resident_link_flags="$size_flags -Wl,--wrap=USBD_CDC_ClearBuffer -Wl,--default-script=$portable_linker"
 
 set +e
 "$arduino_cli" compile \

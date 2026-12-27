@@ -2,6 +2,7 @@
 #include "config.h"
 #endif
 #include "shared_memory.hpp"
+#include "internal_statistics.hpp"
 #include "native_libc.h"
 #include "mpu_guard_policy.hpp"
 
@@ -190,16 +191,7 @@ static_assert(sizeof(owner_names) / sizeof(owner_names[0]) ==
               (usize) Owner::COUNT,
               "shared-memory owner name catalog is incomplete");
 
-struct ArenaState {
-  u8* memory;
-  usize capacity;
-  usize resident_size;
-  usize allocated_size;
-  usize high_water;
-  EvictionPrepare eviction_prepare;
-  Lease* eviction_lease;
-  u32 token;
-  u32 resident_epoch;
+struct ArenaCounters {
   u32 acquisitions;
   u32 nested_acquisitions;
   u32 releases;
@@ -212,6 +204,23 @@ struct ArenaState {
   u32 reclaim_attempts;
   u32 reclaims;
   u32 reclaim_failures;
+};
+
+struct ArenaState {
+  u8* memory;
+  usize capacity;
+  usize resident_size;
+  usize allocated_size;
+  usize high_water;
+  EvictionPrepare eviction_prepare;
+  Lease* eviction_lease;
+  u32 token;
+  u32 resident_epoch;
+#if MK61_ENABLE_INTERNAL_STATISTICS
+  ArenaCounters events;
+#else
+  static constexpr ArenaCounters events{};
+#endif
   u16 depth;
   u16 max_depth;
   Owner active;
@@ -219,6 +228,11 @@ struct ArenaState {
   u8 enabled : 1;
   u8 reclaiming : 1;
   u8 discard_pending : 1;
+
+  void note_busy(bool opportunistic) {
+    internal_statistics::increment(opportunistic ? events.cache_deferrals
+                                                  : events.busy_failures);
+  }
 };
 
 using ArenaTable = std::array<ArenaState, (usize) Arena::COUNT>;
@@ -358,20 +372,10 @@ static bool interrupt_context(void) {
 #endif
 }
 
-static void increment(u32& counter) {
-  if(counter != UINT32_MAX) counter++;
-}
+using internal_statistics::increment;
 
 static void note_invalid(ArenaState* arena) {
-  if(arena != nullptr) increment(arena->invalid_failures);
-}
-
-static void add(u32& counter, usize value) {
-  if(value >= UINT32_MAX || counter > UINT32_MAX - (u32) value) {
-    counter = UINT32_MAX;
-  } else {
-    counter += (u32) value;
-  }
+  if(arena != nullptr) increment(arena->events.invalid_failures);
 }
 
 static void advance_resident_epoch(ArenaState& arena) {
@@ -501,7 +505,7 @@ bool detail_try_reclaim(Arena arena_id) {
   if(arena == nullptr || arena->active == Owner::NONE ||
      arena->eviction_prepare == nullptr || arena->eviction_lease == nullptr ||
      transition_in_progress() || arena->depth != 1) return false;
-  increment(arena->reclaim_attempts);
+  increment(arena->events.reclaim_attempts);
   arena->reclaiming = true;
   const EvictionPrepare prepare = arena->eviction_prepare;
   Lease* const registered = arena->eviction_lease;
@@ -515,10 +519,10 @@ bool detail_try_reclaim(Arena arena_id) {
   }
   arena->reclaiming = false;
   if(released) {
-    increment(arena->reclaims);
+    increment(arena->events.reclaims);
     return true;
   }
-  increment(arena->reclaim_failures);
+  increment(arena->events.reclaim_failures);
   return false;
 }
 
@@ -548,7 +552,7 @@ bool Lease::acquire_impl(Arena next_arena, Owner next_owner,
   if(next_arena == Arena::WORKSPACE && workspace_partition &&
      next_owner != Owner::LANGUAGE_VM && next_owner != Owner::FOCAL &&
      next_owner != Owner::TINYBASIC) {
-    increment(arena->busy_failures);
+    increment(arena->events.busy_failures);
     return false;
   }
 #endif
@@ -572,7 +576,7 @@ bool Lease::acquire_impl(Arena next_arena, Owner next_owner,
   // Eviction preparation is a one-way, non-reentrant hand-off. The callback
   // cannot acquire this arena; on RELEASE the manager revokes the old lease.
   if(transition_in_progress()) {
-    increment(arena->invalid_failures);
+    increment(arena->events.invalid_failures);
     return false;
   }
 
@@ -585,14 +589,13 @@ bool Lease::acquire_impl(Arena next_arena, Owner next_owner,
   // Even eviction of APP cannot make OVERLAY grow across its fixed address.
   if(next_arena == Arena::OVERLAY && overlay_buffer &&
      ((required + 7U) & ~(usize)7U) > arena->capacity) {
-    increment(opportunistic ? arena->cache_deferrals : arena->busy_failures);
+    arena->note_busy(opportunistic);
     return false;
   }
 
   if(arena->active != Owner::NONE && arena->active != next_owner) {
     if(!detail_try_reclaim(next_arena)) {
-      increment(opportunistic ? arena->cache_deferrals
-                              : arena->busy_failures);
+      arena->note_busy(opportunistic);
       return false;
     }
   }
@@ -600,7 +603,7 @@ bool Lease::acquire_impl(Arena next_arena, Owner next_owner,
   if(opportunistic && arena->active == Owner::NONE &&
      policy->retain_resident && arena->resident != Owner::NONE &&
      arena->resident != next_owner) {
-    increment(arena->cache_deferrals);
+    increment(arena->events.cache_deferrals);
     return false;
   }
 
@@ -617,7 +620,7 @@ bool Lease::acquire_impl(Arena next_arena, Owner next_owner,
           ? pool_end() - aligned : 0;
 #endif
       if(!address) {
-        increment(opportunistic ? arena->cache_deferrals : arena->busy_failures);
+        arena->note_busy(opportunistic);
         return false;
       }
       arena->memory = (u8*)address;
@@ -625,7 +628,7 @@ bool Lease::acquire_impl(Arena next_arena, Owner next_owner,
       refresh_pool();
     } else if(aligned > arena->capacity) {
       if(!detail_try_reclaim(Arena::APP) || aligned > arena->capacity) {
-        increment(opportunistic ? arena->cache_deferrals : arena->busy_failures);
+        arena->note_busy(opportunistic);
         return false;
       }
     }
@@ -637,26 +640,27 @@ bool Lease::acquire_impl(Arena next_arena, Owner next_owner,
     if(!policy->allow_nested || arena->depth == 0 ||
        arena->depth == 0xFFFFU || arena->eviction_prepare != nullptr ||
        required > arena->resident_size) {
-      increment(arena->busy_failures);
+      increment(arena->events.busy_failures);
       return false;
     }
     arena->depth++;
-    increment(arena->nested_acquisitions);
+    increment(arena->events.nested_acquisitions);
     is_nested = true;
     is_fresh = false;
   } else {
     if(policy->retain_resident) {
       is_fresh = arena->resident != next_owner;
       if(is_fresh) {
-        if(arena->resident != Owner::NONE) increment(arena->owner_switches);
+        if(arena->resident != Owner::NONE) increment(arena->events.owner_switches);
         arena->resident = next_owner;
         arena->resident_size = 0;
       }
       if(required > arena->resident_size && policy->zero_new_owner) {
         memset(arena->memory + arena->resident_size, 0,
                required - arena->resident_size);
-        increment(arena->clears);
-        add(arena->cleared_bytes, required - arena->resident_size);
+        increment(arena->events.clears);
+        internal_statistics::add(arena->events.cleared_bytes,
+                                 required - arena->resident_size);
       }
       if(required > arena->resident_size) arena->resident_size = required;
     } else {
@@ -671,7 +675,7 @@ bool Lease::acquire_impl(Arena next_arena, Owner next_owner,
     arena->token++;
     if(arena->token == 0) arena->token++;
     if(policy->retain_resident) advance_resident_epoch(*arena);
-    increment(arena->acquisitions);
+    increment(arena->events.acquisitions);
   }
 
   if(required > arena->high_water) arena->high_water = required;
@@ -722,7 +726,7 @@ void Lease::release_impl(bool from_manager) {
     __builtin_trap();
   }
   arena->depth--;
-  increment(arena->releases);
+  increment(arena->events.releases);
   if(arena->depth == 0) {
     arena->allocated_size = 0;
     if(arena_ == Arena::APP) {
@@ -951,18 +955,18 @@ Snapshot snapshot(Arena arena) {
     value->resident,
     value->depth,
     value->max_depth,
-    value->acquisitions,
-    value->nested_acquisitions,
-    value->releases,
-    value->busy_failures,
-    value->cache_deferrals,
-    value->invalid_failures,
-    value->owner_switches,
-    value->clears,
-    value->cleared_bytes,
-    value->reclaim_attempts,
-    value->reclaims,
-    value->reclaim_failures,
+    value->events.acquisitions,
+    value->events.nested_acquisitions,
+    value->events.releases,
+    value->events.busy_failures,
+    value->events.cache_deferrals,
+    value->events.invalid_failures,
+    value->events.owner_switches,
+    value->events.clears,
+    value->events.cleared_bytes,
+    value->events.reclaim_attempts,
+    value->events.reclaims,
+    value->events.reclaim_failures,
     value->enabled != 0,
     value->eviction_prepare != nullptr
   };
@@ -1159,18 +1163,9 @@ void reset_statistics(void) {
     // correct baseline for a new high-water measurement interval.
     arena.high_water = arena.resident_size;
     arena.max_depth = arena.depth;
-    arena.acquisitions = 0;
-    arena.nested_acquisitions = 0;
-    arena.releases = 0;
-    arena.busy_failures = 0;
-    arena.cache_deferrals = 0;
-    arena.invalid_failures = 0;
-    arena.owner_switches = 0;
-    arena.clears = 0;
-    arena.cleared_bytes = 0;
-    arena.reclaim_attempts = 0;
-    arena.reclaims = 0;
-    arena.reclaim_failures = 0;
+#if MK61_ENABLE_INTERNAL_STATISTICS
+    arena.events = {};
+#endif
   }
 }
 

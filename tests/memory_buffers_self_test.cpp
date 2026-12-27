@@ -13,6 +13,10 @@
 #error "MK61_EXPECTED_EXCLUSIVE_BUFFER_SIZE is required"
 #endif
 
+static constexpr u32 expected_events(u32 count) {
+  return MK61_ENABLE_INTERNAL_STATISTICS ? count : 0;
+}
+
 struct ReclaimProbe {
   bool called;
   shared_memory::Lease* attempted_lease;
@@ -524,11 +528,11 @@ int main(void) {
   }
   const shared_memory::Snapshot workspace =
       shared_memory::snapshot(shared_memory::Arena::WORKSPACE);
-  assert(workspace.reclaim_attempts == 1);
-  assert(workspace.reclaims == 1);
+  assert(workspace.reclaim_attempts == expected_events(1));
+  assert(workspace.reclaims == expected_events(1));
   assert(workspace.reclaim_failures == 0);
   assert(workspace.high_water == 512);
-  assert(workspace.acquisitions == 2);
+  assert(workspace.acquisitions == expected_events(2));
 
   // KEEP не разрешает конкуренту продолжить и не меняет исходную аренду.
   {
@@ -720,7 +724,8 @@ int main(void) {
     }
   }
   swap = workspace_swap::statistics();
-  assert(!swap.valid && swap.captures == 1 && swap.restores == 1 &&
+  assert(!swap.valid && swap.captures == expected_events(1) &&
+         swap.restores == expected_events(1) &&
          swap.integrity_failures == 0);
 
   // Swap is only a cache: a real BULK client may reclaim it, after which the
@@ -733,7 +738,7 @@ int main(void) {
   assert(exclusive_buffer::acquire(exclusive_buffer::Owner::DISPLAY_FONT, 1));
   exclusive_buffer::release(exclusive_buffer::Owner::DISPLAY_FONT);
   assert(!workspace_swap::statistics().valid);
-  assert(workspace_swap::statistics().evictions == 1);
+  assert(workspace_swap::statistics().evictions == expected_events(1));
   {
     language_workspace::Lease focal(Owner::FOCAL, SWAP_RUNTIME_SIZE);
     assert(focal.ok() && focal.fresh());
@@ -770,7 +775,7 @@ int main(void) {
       memset(focal.data(), 0x33, focal.size());
     }
     assert(workspace_swap::statistics().integrity_failures ==
-           header_failures_before + 1);
+           header_failures_before + expected_events(1));
     if(corrupt + 1U < SWAP_HEADER_SIZE) {
       language_workspace::Lease viewer(Owner::MARKDOWN_VIEWER, 128);
       assert(viewer.ok());
@@ -793,6 +798,9 @@ int main(void) {
   }
   swap = workspace_swap::statistics();
   assert(swap.valid && swap.compressed && swap.stored_size != 0);
+  assert(swap.generation != 0);
+  workspace_swap::reset_statistics();
+  assert(workspace_swap::statistics().generation == swap.generation);
   swap_bytes = (u8*) shared_memory::data(
       shared_memory::Arena::BULK,
       shared_memory::Owner::WORKSPACE_SWAP);
@@ -809,7 +817,7 @@ int main(void) {
     }
   }
   assert(workspace_swap::statistics().integrity_failures ==
-         payload_failures_before + 1);
+         payload_failures_before + expected_events(1));
 
   // Incompressible but fitting data uses RAW rather than expanding through
   // ZX0; CRC and restoration semantics remain identical.
@@ -876,7 +884,7 @@ int main(void) {
     assert(focal.ok() && focal.fresh());
   }
   assert(workspace_swap::statistics().integrity_failures ==
-         schema_failures_before + 1);
+         schema_failures_before + expected_events(1));
 
   // Raw CRC is an independent end-to-end guard after successful payload CRC
   // and decoding. Re-sealing the envelope proves this is not another header
@@ -915,7 +923,7 @@ int main(void) {
     }
   }
   assert(workspace_swap::statistics().integrity_failures ==
-         raw_failures_before + 1);
+         raw_failures_before + expected_events(1));
 
   // With one BULK slot, switching languages is a true exchange: the requested
   // image is restored while the departing resident is encoded into the space
@@ -946,7 +954,7 @@ int main(void) {
     }
     swap = workspace_swap::statistics();
     assert(swap.valid && swap.owner == shared_memory::Owner::FOCAL &&
-           swap.captures == 1 && swap.exchanges == 0);
+           swap.captures == expected_events(1) && swap.exchanges == 0);
     {
       language_workspace::Lease focal(Owner::FOCAL, PING_FOCAL_SIZE);
       assert(focal.ok() && !focal.fresh());
@@ -957,8 +965,8 @@ int main(void) {
     }
     swap = workspace_swap::statistics();
     assert(swap.valid && swap.owner == shared_memory::Owner::TINYBASIC &&
-           swap.captures == 2 && swap.restores == 1 &&
-           swap.exchange_attempts == 1 && swap.exchanges == 1 &&
+           swap.captures == expected_events(2) && swap.restores == expected_events(1) &&
+           swap.exchange_attempts == expected_events(1) && swap.exchanges == expected_events(1) &&
            swap.exchange_fallbacks == 0);
     {
       language_workspace::Lease basic(Owner::TINYBASIC, PING_BASIC_SIZE);
@@ -970,9 +978,9 @@ int main(void) {
     }
     swap = workspace_swap::statistics();
     assert(swap.valid && swap.owner == shared_memory::Owner::FOCAL &&
-           swap.capture_attempts == 3 && swap.captures == 3 &&
-           swap.restores == 2 && swap.exchange_attempts == 2 &&
-           swap.exchanges == 2 && swap.exchange_fallbacks == 0);
+           swap.capture_attempts == expected_events(3) && swap.captures == expected_events(3) &&
+           swap.restores == expected_events(2) && swap.exchange_attempts == expected_events(2) &&
+           swap.exchanges == expected_events(2) && swap.exchange_fallbacks == 0);
 
     // If two incompressible images cannot coexist transiently, restoring the
     // requested image retains historical foreground semantics and records the
@@ -1021,9 +1029,10 @@ int main(void) {
       }
     }
     swap = workspace_swap::statistics();
-    assert(!swap.valid && swap.captures == 1 && swap.restores == 1 &&
-           swap.exchange_attempts == 1 && swap.exchanges == 0 &&
-           swap.exchange_fallbacks == 1);
+    assert(!swap.valid && swap.captures == expected_events(1) &&
+           swap.restores == expected_events(1) &&
+           swap.exchange_attempts == expected_events(1) && swap.exchanges == 0 &&
+           swap.exchange_fallbacks == expected_events(1));
   }
 
   run_workspace_state_model();

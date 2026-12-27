@@ -34,6 +34,10 @@ build_and_run host 8192 -DMK61_DISPLAY_UC1609
 # Проверяет и компактный размер, и то, что полный профиль платы включает
 # буфер в отдельной translation unit без предварительного include config.h.
 build_and_run f401 1536 -DSTM32F401xC -DMK61_BOARD_CLASSIC_V3
+build_and_run compact 1536 -DSTM32F401xC -DMK61_BOARD_CLASSIC_V3 \
+  -DMK61_ENABLE_INTERNAL_STATISTICS=0
+build_and_run compact-large 8192 -DMK61_DISPLAY_UC1609 \
+  -DMK61_ENABLE_INTERNAL_STATISTICS=0
 
 no_bulk_out="${TMPDIR:-/tmp}/memory_buffers_no_bulk_self_test"
 clang++ -std=c++17 -Wall -Wextra -Werror \

@@ -19,6 +19,7 @@
 #include "mk61emu_core.h"
 #include "language_workspace.hpp"
 #include "shared_memory.hpp"
+#include "internal_statistics.hpp"
 #include "workspace_swap.hpp"
 
 static_assert(MK61_MATH_BACKEND_BINARY64 == 0, "saved BINARY64 setting changed");
@@ -2909,6 +2910,7 @@ static void test_context_slot_arbitration(void) {
 
 #if MK61_CORE_HOT_TABLES_IN_SRAM > 0
 static void test_hot_table_cache_eviction(void) {
+  constexpr bool count_events = MK61_ENABLE_INTERNAL_STATISTICS;
   std::printf("core hot-table cache eviction:\n");
   shared_memory::reset_statistics();
   core_61::reset_hot_table_cache_statistics();
@@ -2935,7 +2937,8 @@ static void test_hot_table_cache_eviction(void) {
       shared_memory::WORKSPACE_SIZE);
   check_true("foreground evicts core cache", foreground.ok());
   cache = core_61::hot_table_cache_statistics();
-  check_true("cache reports eviction", !cache.cached && cache.evictions == 1);
+  check_true("cache reports eviction",
+      !cache.cached && cache.evictions == (count_events ? 1U : 0U));
   check_true("cached result saved after rebase",
       core_61::save_context(cached_result));
 
@@ -2947,17 +2950,18 @@ static void test_hot_table_cache_eviction(void) {
                   sizeof(cached_result.bytes)) == 0);
   cache = core_61::hot_table_cache_statistics();
   check_true("busy interval counted as Flash steps",
-      cache.flash_steps == STEPS);
+      cache.flash_steps == (count_events ? STEPS : 0));
 
   foreground.reset();
   core_61::enable();
   cache = core_61::hot_table_cache_statistics();
   check_true("cache reloads after foreground release",
-      cache.cached && cache.loads >= 2);
+      cache.cached && (count_events ? cache.loads >= 2 : cache.loads == 0));
   const shared_memory::Snapshot workspace =
       shared_memory::snapshot(shared_memory::Arena::WORKSPACE);
   check_true("arena records one successful reclaim",
-      workspace.reclaim_attempts == 1 && workspace.reclaims == 1 &&
+      workspace.reclaim_attempts == (count_events ? 1U : 0U) &&
+      workspace.reclaims == (count_events ? 1U : 0U) &&
       workspace.reclaim_failures == 0);
 
   // Returning from a language to the calculator must not leave the core on

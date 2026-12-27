@@ -40,7 +40,7 @@ public:
 class Reader {
   const char* plain_;
   unsigned bit_,pending_=0;
-  uint16_t stack_[MAX_PAIR_DEPTH+1];
+  Token stack_[MAX_PAIR_DEPTH+1];
   bool packed_,ended_=false;
   unsigned symbol();
 public:

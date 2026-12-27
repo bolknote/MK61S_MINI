@@ -2,6 +2,7 @@
 #define MK61_CRC32_HPP
 
 #include "rust_types.h"
+#include "internal_statistics.hpp"
 
 #include <string.h>
 
@@ -56,17 +57,17 @@ namespace detail {
 
 struct ArbitrationState {
   bool busy;
+#if MK61_ENABLE_INTERNAL_STATISTICS
   u32 acquisitions;
   u32 fallbacks;
+#else
+  static constexpr u32 acquisitions = 0, fallbacks = 0;
+#endif
 };
 
 inline ArbitrationState& arbitration_state(void) {
   static ArbitrationState value = {};
   return value;
-}
-
-inline void increment(u32& value) {
-  if(value != 0xFFFFFFFFUL) value++;
 }
 
 inline u32 enter_critical(void) {
@@ -99,9 +100,9 @@ inline bool acquire_hardware(void) {
   const bool acquired = !state.busy;
   if(acquired) {
     state.busy = true;
-    increment(state.acquisitions);
+    internal_statistics::increment(state.acquisitions);
   } else {
-    increment(state.fallbacks);
+    internal_statistics::increment(state.fallbacks);
   }
   leave_critical(primask);
   return acquired;
@@ -319,9 +320,11 @@ inline ArbitrationSnapshot arbitration_statistics(void) {
 }
 
 inline void reset_arbitration_statistics(void) {
+#if MK61_ENABLE_INTERNAL_STATISTICS
   detail::ArbitrationState& state = detail::arbitration_state();
   state.acquisitions = 0;
   state.fallbacks = 0;
+#endif
 }
 
 inline u32 calculate(const u8* data, usize size) {

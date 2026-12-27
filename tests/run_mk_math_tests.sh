@@ -24,6 +24,7 @@ build_and_run() {
     -Wno-cpp \
     "${sanitizer_flags[@]}" \
     -DMK61_MATH_BACKEND=1 \
+    -DMK61_ENABLE_INTERNAL_STATISTICS="${3:-1}" \
     -DMK61_CORE_HOT_TABLES_IN_SRAM="$hot_tables" \
     -DMK61_CORE_BODY_PROFILE="$body_profile" \
     -DMK61_CORE_NATIVE_HOT_PATHS="$native_hot_paths" \
@@ -47,3 +48,4 @@ build_and_run() {
 
 build_and_run flash 0
 build_and_run evictable-sram 2
+build_and_run evictable-sram-compact 2 0

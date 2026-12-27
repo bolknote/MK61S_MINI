@@ -146,6 +146,11 @@ u.emu_start(symbol('Reset_Handler') | 1, stop, timeout=10000000, count=1000000)
 assert u.reg_read(UC_ARM_REG_PC) == main, hex(u.reg_read(UC_ARM_REG_PC))
 assert get(core_clock) == frequency
 assert bytes(u.mem_read(retained, 192)) == retained_bytes
+# Interactive and script terminals must be zero-filled by startup. Their
+# nonzero slot and directory defaults are set later by setup().
+for terminal in ('_ZL8terminal', '_ZN23terminal_script_backendL8terminalE'):
+    address = symbol(terminal)
+    assert sbss <= address < ebss and get(address) == 0, terminal
 # At entry to main the first ArenaState already describes WORKSPACE.
 # F401 has fixed backing storage and F411 acquires its backing storage lazily.
 workspace = e.symbol('L6arenasE')

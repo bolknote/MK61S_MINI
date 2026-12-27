@@ -6,7 +6,9 @@ from unicorn_runtime import Uc
 from unicorn import UC_ARCH_ARM,UC_MODE_THUMB,UC_MODE_MCLASS,UC_HOOK_MEM_READ,UC_HOOK_MEM_WRITE,UC_HOOK_CODE
 from unicorn.arm_const import *
 from run_portable_system_arm_tests import Elf
-p=argparse.ArgumentParser();p.add_argument('elf',type=Path);p.add_argument('--offline-profiles',action='store_true');a=p.parse_args();e=Elf(a.elf)
+p=argparse.ArgumentParser();p.add_argument('elf',type=Path);p.add_argument('--offline-profiles',action='store_true')
+p.add_argument('--direct-callbacks',action='store_true',help='Expect the F401 product without the USB power observer')
+a=p.parse_args();e=Elf(a.elf)
 u=Uc(UC_ARCH_ARM,UC_MODE_THUMB|UC_MODE_MCLASS)
 u.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M4)
 for base,size in [(0x08000000,0x100000),(0x20000000,0x20000),(0x40000000,0x30000),(0x50000000,0x20000),(0xE000E000,0x2000)]:u.mem_map(base,size)
@@ -35,8 +37,13 @@ def memory(uc,access,addr,size,value,_):
    put(addr,get(addr)&~value)
   if FIFO<=addr<FIFO+4*0x1000 and (addr-FIFO)%0x1000==0:tx_words.append((addr,value))
 callbacks={}
-for name in ['USBD_LL_DataInStage','USBD_LL_DataOutStage','__wrap_USBD_LL_SetupStage','__wrap_USBD_LL_Reset','USBD_LL_SetSpeed','__wrap_USBD_LL_Suspend','__wrap_USBD_LL_Resume','USBD_LL_SOF','__wrap_USBD_LL_DevConnected','__wrap_USBD_LL_DevDisconnected','USBD_SystemClockConfigFromResume']:
+for name in ['USBD_LL_DataInStage','USBD_LL_DataOutStage','USBD_LL_SetSpeed','USBD_LL_SOF','USBD_SystemClockConfigFromResume']:
  if name in e.symbols:callbacks[e.symbols[name]&~1]=name
+for event in ['SetupStage','Reset','Suspend','Resume','DevConnected','DevDisconnected']:
+ name='USBD_LL_'+event
+ wrapper='__wrap_'+name
+ assert (wrapper in e.symbols) != a.direct_callbacks,wrapper
+ callbacks[e.symbols[name if a.direct_callbacks else wrapper]&~1]=name
 # Clock passage is a boundary of this peripheral model. STM32duino's delay
 # also invokes the application yield loop, which is not booted in this test.
 for name,value in e.symbols.items():
@@ -135,19 +142,25 @@ for index in [4,15,0x84,0x8F,0x100,0x70]:
 put(USB+0x18,get(USB+0x18)|(1<<12)|(1<<13)|(1<<11)|(1<<31));put(USB+0x14,1<<12);call('OTG_FS_IRQHandler')
 assert get(D+0x1C)==0x10001 and (get(D)&0x7F0)==0
 put(USB+0x14,1<<13);call('OTG_FS_IRQHandler')
-assert sum(x[0]=='__wrap_USBD_LL_Reset' for x in events)==1
+assert sum(x[0]=='USBD_LL_Reset' for x in events)==1
 put(D+8,1);put(USB+0x14,1<<11);call('OTG_FS_IRQHandler')
-assert any(x[0]=='__wrap_USBD_LL_Suspend' for x in events)
+assert any(x[0]=='USBD_LL_Suspend' for x in events)
 assert get(USB+0xE00)&1
 put(USB+0x14,1<<31);call('OTG_FS_IRQHandler')
-assert any(x[0]=='__wrap_USBD_LL_Resume' for x in events) and not get(USB+0xE00)&1
+assert any(x[0]=='USBD_LL_Resume' for x in events) and not get(USB+0xE00)&1
 # Setup payload in the FIFO and STUP in the same IRQ must reach middleware intact.
 setup_data=struct.pack('<BBHHH',0x80,6,0x100,0,18)
 queue.append((8<<4)|(6<<17));rx_words.extend(struct.unpack('<II',setup_data))
 put(D+0x18,1<<16);put(OUT+8,1<<3);put(USB+0x14,(1<<4)|(1<<19))
 call('OTG_FS_IRQHandler')
-setup_event=[x for x in events if x[0]=='__wrap_USBD_LL_SetupStage'][-1]
+setup_event=[x for x in events if x[0]=='USBD_LL_SetupStage'][-1]
 assert bytes(u.mem_read(setup_event[2],8))==setup_data
+# Session request and session end must also reach the device stack.
+put(USB+0x18,get(USB+0x18)|(1<<30)|(1<<2))
+put(USB+0x14,1<<30);call('OTG_FS_IRQHandler')
+assert events[-1][0]=='USBD_LL_DevConnected'
+put(USB+4,1<<2);put(USB+0x14,1<<2);call('OTG_FS_IRQHandler')
+assert events[-1][0]=='USBD_LL_DevDisconnected'
 # Cleanup/reinitialization preserves primask and starts a clean controller context.
 assert call('USBD_LL_Stop',0x20016000)==0
 assert call('USBD_LL_DeInit',0x20016000)==0

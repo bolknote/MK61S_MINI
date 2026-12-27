@@ -96,8 +96,8 @@ static void test_nested_contexts_are_isolated(void) {
       mk61_crc32::arbitration_statistics();
 #if defined(MK61_CRC32_EMULATE_STM32)
   assert(arbitration.supported && !arbitration.busy);
-  assert(arbitration.hardware_acquisitions == 1);
-  assert(arbitration.software_fallbacks == 1);
+  assert(arbitration.hardware_acquisitions == MK61_ENABLE_INTERNAL_STATISTICS);
+  assert(arbitration.software_fallbacks == MK61_ENABLE_INTERNAL_STATISTICS);
   mk61_crc32::Context after;
   assert(after.using_hardware());
 #else

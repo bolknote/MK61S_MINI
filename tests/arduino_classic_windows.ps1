@@ -182,5 +182,5 @@ Invoke-Checked $TestPython @((Join-Path $PSScriptRoot 'check_usb_cdc_rx_elf.py')
 Invoke-Checked $TestPython @((Join-Path $PSScriptRoot 'check_narrow_stm32_drivers_elf.py'), '--native-panel', $elf)
 Invoke-Checked $TestPython @((Join-Path $PSScriptRoot 'check_app_memory_elf.py'), '--system-dir', (Join-Path $stage 'System'), $elf)
 Invoke-Checked $TestPython @((Join-Path $PSScriptRoot 'stm32f4_cdc_arm_self_test.py'), $elf)
-Invoke-Checked $TestPython @((Join-Path $PSScriptRoot 'stm32f4_usb_arm_self_test.py'), $elf)
+Invoke-Checked $TestPython @((Join-Path $PSScriptRoot 'stm32f4_usb_arm_self_test.py'), $elf, '--direct-callbacks')
 Write-Host 'Reported Classic V2 F401 configuration: exact options, System identity, full APP capacity and production USB ARM models PASS'

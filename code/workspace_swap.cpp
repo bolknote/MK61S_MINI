@@ -1,4 +1,5 @@
 #include "workspace_swap.hpp"
+#include "internal_statistics.hpp"
 #include "dwt_profiler.hpp"
 
 #include "crc32.hpp"
@@ -100,7 +101,6 @@ static_assert(sizeof(ImageHeader) < shared_memory::BULK_SIZE,
               "workspace swap header does not fit bulk arena");
 
 struct Counters {
-  u32 generation;
   u32 capture_attempts;
   u32 captures;
   u32 restores;
@@ -132,11 +132,12 @@ struct StagedResident {
 };
 
 static shared_memory::Lease swap_lease;
-static Counters counters = {};
+// The image generation survives statistics resets and is always maintained.
+static u32 generation;
+using internal_statistics::increment;
 
-static void increment(u32& value) {
-  if(value != 0xFFFFFFFFUL) value++;
-}
+#if MK61_ENABLE_INTERNAL_STATISTICS
+static Counters counters = {};
 
 static void increment_exchange(bool success) {
   if(success) {
@@ -149,6 +150,11 @@ static void increment_exchange(bool success) {
     counters.exchange_counts += 0x10000UL;
   }
 }
+
+#else
+static constexpr Counters counters{};
+static void increment_exchange(bool) {}
+#endif
 
 static u32 exchange_successes(void) {
   return counters.exchange_counts & 0xFFFFU;
@@ -307,9 +313,9 @@ static bool commit_image(ImageHeader header, const u8* payload) {
   u8* const canonical_payload =
       swap_lease.data() + sizeof(ImageHeader);
   memmove(canonical_payload, payload, header.stored_size);
-  increment(counters.generation);
-  if(counters.generation == 0) counters.generation = 1;
-  header.generation = counters.generation;
+  if(generation != UINT32_MAX) generation++;
+  if(generation == 0) generation = 1;
+  header.generation = generation;
   header.header_crc = preferred_crc(
       reinterpret_cast<const u8*>(&header),
       offsetof(ImageHeader, header_crc));
@@ -633,7 +639,7 @@ Statistics statistics(void) {
     valid ? header.schema : (u8) 0,
     valid ? (usize) header.raw_size : (usize) 0,
     valid ? (usize) header.stored_size : (usize) 0,
-    valid ? header.generation : counters.generation,
+    valid ? header.generation : generation,
     counters.capture_attempts,
     counters.captures,
     counters.restores,
@@ -649,9 +655,9 @@ Statistics statistics(void) {
 }
 
 void reset_statistics(void) {
-  const u32 generation = counters.generation;
+#if MK61_ENABLE_INTERNAL_STATISTICS
   counters = {};
-  counters.generation = generation;
+#endif
 }
 
 void discard(void) {

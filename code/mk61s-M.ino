@@ -125,9 +125,10 @@ extern const char display_symbols[16] = {
                                        //0123456789ABCD
 char        display_text[15];          //-12345678.-12
 
+#include "terminal_script_backend.hpp"
 #ifdef SERIAL_OUTPUT
   #include "terminal.hpp"
-  static  class_terminal      terminal;
+  static class_terminal terminal{class_terminal::ColdStart{}};
 #endif
 
 #ifdef MK61_EXTENDED
@@ -503,6 +504,10 @@ void setup() {
   // идёт до дисплея, C9, USB и watchdog; повреждённый release образ может
   // только оставить компактный breadcrumb и уйти через тот же ROM DFU путь.
   resident_firmware::enforce_or_dfu();
+  #ifdef SERIAL_OUTPUT
+    terminal.boot_defaults();
+  #endif
+  terminal_script_backend::boot_defaults();
   power_monitor::initialize();
   crash_dump::update_runtime(crash_dump::RUNTIME_BOOT, 1, 0);
 
@@ -1339,7 +1344,9 @@ void idle_main_process(void) {
   { MK61_IDLE_PROFILE_SCOPE(IDLE_RTC); rtc_clock::poll(); }
   { MK61_IDLE_PROFILE_SCOPE(IDLE_MSC); usb_mass_storage::service(); }
   usb_screen::service();
+#if MK61_USB_POWER_OBSERVER_SUPPORTED
   { MK61_IDLE_PROFILE_SCOPE(IDLE_USB_POWER); usb_power::service(millis()); }
+#endif
   // Уведомление принимается здесь, но нельзя считать, что передним планом
   // владеет калькулятор. Активный редактор или меню перерисуется при смене
   // ревизии режима дисплея, а внешний цикл обработает калькулятор после выхода

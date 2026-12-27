@@ -25,8 +25,18 @@ wrappers=(
 )
 builders=(
   "$root/tools/arduino/hardware/mk61/stm32/platform.txt"
-  "$root/tests/run_f401_uc1609_compile_check.sh"
+  "$root/tests/run_f411_o3_compile_check.sh"
 )
+boards="$root/tools/arduino/hardware/mk61/stm32/boards.txt"
+grep -Fxq 'mk61_f411.build.usb_power_hooks={compiler.usb_power_hooks}' "$boards"
+grep -Fxq 'mk61_f401_app.build.usb_power_hooks=' "$boards"
+grep -Fq -- '-DMK61_ENABLE_USB_POWER_OBSERVER=0' "$boards"
+grep -Fq -- '-DMK61_ENABLE_USB_POWER_OBSERVER=0' "$root/tests/run_f401_uc1609_compile_check.sh"
+grep -Fq -- '--wrap=USBD_CDC_ClearBuffer {build.usb_power_hooks}' "${builders[0]}"
+if grep -Fq -- '--wrap=USBD_LL_' "$root/tests/run_f401_uc1609_compile_check.sh"; then
+  echo 'Unexpected power observer on the F401 product' >&2
+  exit 1
+fi
 for wrapper in "${wrappers[@]}"; do
   for builder in "${builders[@]}"; do
     grep -Fq -- "--wrap=$wrapper" "$builder"

@@ -282,14 +282,23 @@ class class_terminal {
     usize recive_pos;
     usize input_cursor;
 
-    constexpr class_terminal(void)
-      : AT(0), pending_confirmation_cmd(CMD_UNKNOWN), nSlot(-1),
+    // Both resident terminals start in .bss. Only three fields need a
+    // nonzero value before the first command, set once in setup().
+    struct ColdStart {};
+    constexpr explicit class_terminal(ColdStart)
+      : AT(0), pending_confirmation_cmd(CMD_UNKNOWN), nSlot(0),
         input_overflow(false), pending_save_name{},
-        pending_save_parent_id(program_store::ROOT_ID),
-        current_directory(program_store::ROOT_ID), file_upload_active(false),
+        pending_save_parent_id(0), current_directory(0), file_upload_active(false),
         file_upload_size(0), file_upload_received(0),
         file_upload_checksum(0), file_upload_checksum_state(0),
         file_upload_target{}, recive_pos(0), input_cursor(0) {}
+
+    constexpr void boot_defaults() {
+      nSlot = -1;
+      pending_save_parent_id = current_directory = program_store::ROOT_ID;
+    }
+
+    constexpr class_terminal() : class_terminal(ColdStart{}) { boot_defaults(); }
 
     void reset_command_state(void);
 

@@ -1,17 +1,20 @@
 #include "usb_cdc_rx_guard.hpp"
 
 #if MK61_USB_CDC_RX_GUARD_SUPPORTED
+  #include "config.h"
   #include <usbd_def.h>
 #endif
 
 namespace usb_cdc_rx_guard {
 
 #if MK61_USB_CDC_RX_GUARD_SUPPORTED
+#if MK61_ENABLE_DWT_PROFILER
 namespace {
 
 static volatile u32 throttle_count;
 
 } // namespace
+#endif
 
 // STM32 Arduino Core 2.12.0 and 3.0.0 try to suspend a full CDC OUT queue by
 // preparing a zero-length transfer with a null destination.  OTG FS interprets
@@ -25,7 +28,9 @@ extern "C" u8 __wrap_USBD_CDC_ClearBuffer(USBD_HandleTypeDef* device) {
      device->pClassDataCmsit[device->classId] == nullptr) {
     return (u8) USBD_FAIL;
   }
+#if MK61_ENABLE_DWT_PROFILER
   if(throttle_count != 0xFFFFFFFFUL) throttle_count++;
+#endif
   return (u8) USBD_OK;
 }
 
@@ -49,7 +54,7 @@ Snapshot statistics(void) {
   const Snapshot result = {
     MK61_USB_CDC_RX_GUARD_SUPPORTED != 0,
     wrapper_linked(),
-#if MK61_USB_CDC_RX_GUARD_SUPPORTED
+#if MK61_USB_CDC_RX_GUARD_SUPPORTED && MK61_ENABLE_DWT_PROFILER
     throttle_count
 #else
     0
@@ -59,7 +64,7 @@ Snapshot statistics(void) {
 }
 
 void reset_statistics(void) {
-#if MK61_USB_CDC_RX_GUARD_SUPPORTED
+#if MK61_USB_CDC_RX_GUARD_SUPPORTED && MK61_ENABLE_DWT_PROFILER
   throttle_count = 0;
 #endif
 }

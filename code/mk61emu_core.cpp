@@ -45,6 +45,7 @@
 #endif
 #if MK61_CORE_HOT_TABLES_IN_SRAM > 0
   #include "shared_memory.hpp"
+  #include "internal_statistics.hpp"
   #include "workspace_swap.hpp"
 #endif
 
@@ -2852,13 +2853,15 @@ static_assert(sizeof(CoreHotTables) <= shared_memory::WORKSPACE_SIZE,
 static shared_memory::Lease core_hot_tables_lease;
 static CoreHotTables* core_hot_tables_memory = nullptr;
 static bool core_hot_tables_cached = false;
+#if MK61_ENABLE_INTERNAL_STATISTICS
 static u32 core_hot_table_loads = 0;
 static u32 core_hot_table_evictions = 0;
 static u32 core_hot_table_flash_steps = 0;
-
-static inline void increment_hot_table_counter(u32& counter) {
-  if(counter != 0xFFFFFFFFUL) counter++;
-}
+#else
+static constexpr u32 core_hot_table_loads = 0;
+static constexpr u32 core_hot_table_evictions = 0;
+static constexpr u32 core_hot_table_flash_steps = 0;
+#endif
 
 // Keep the source tables in their canonical Flash objects. With whole-program
 // LTO a series of constant-sized memcpy calls may otherwise be specialized
@@ -3032,7 +3035,7 @@ static void select_core_hot_table_view(bool use_workspace) {
 
 static shared_memory::EvictionDecision prepare_core_hot_table_eviction(void) {
   select_core_hot_table_view(false);
-  increment_hot_table_counter(core_hot_table_evictions);
+  internal_statistics::increment(core_hot_table_evictions);
   return shared_memory::EvictionDecision::RELEASE;
 }
 
@@ -3075,7 +3078,7 @@ static bool ensure_core_hot_tables(void) {
     expand_core_hot_and_amk(tables->ik1303_and_amk, IK1303_AND_AMK);
     expand_core_hot_and_amk(tables->ik1306_and_amk, IK1306_AND_AMK);
 #endif
-    increment_hot_table_counter(core_hot_table_loads);
+    internal_statistics::increment(core_hot_table_loads);
   }
   select_core_hot_table_view(true);
   if(!core_hot_tables_lease.set_evictable(
@@ -3092,7 +3095,7 @@ static void init_core_hot_tables(void) {
 }
 
 static inline void prepare_core_hot_tables_for_step(void) {
-  if(!ensure_core_hot_tables()) increment_hot_table_counter(
+  if(!ensure_core_hot_tables()) internal_statistics::increment(
       core_hot_table_flash_steps);
 }
 static inline bool core_hot_tables_view_cached(void) {
@@ -4729,7 +4732,7 @@ HotTableCacheSnapshot hot_table_cache_statistics(void) {
 }
 
 void reset_hot_table_cache_statistics(void) {
-#if MK61_CORE_HOT_TABLES_IN_SRAM >= 1
+#if MK61_CORE_HOT_TABLES_IN_SRAM >= 1 && MK61_ENABLE_INTERNAL_STATISTICS
   core_hot_table_loads = 0;
   core_hot_table_evictions = 0;
   core_hot_table_flash_steps = 0;

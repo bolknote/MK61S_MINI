@@ -3,7 +3,8 @@
 namespace packed_text {
 namespace {
 #include "packed_text_data.inc"
-unsigned read9(const uint8_t* data,unsigned index) {
+unsigned read_token(const uint8_t* data,unsigned index) {
+  if constexpr(FIRST_PAIR == 128) return data[index];
   const unsigned bit=index*9,offset=bit/8;
   return ((unsigned(data[offset])|(unsigned(data[offset+1])<<8))>>(bit%8))&511;
 }
@@ -13,7 +14,7 @@ unsigned Reader::symbol() {
   for(unsigned length=1;length<=MAX_CODE_BITS;++length) {
     code=(code<<1)|((MESSAGE_BITS[bit_/8]>>(7-bit_%8))&1);++bit_;
     const unsigned count=CODE_COUNTS[length];
-    if(code-first<count)return read9(CODE_SYMBOLS,index+code-first);
+    if(code-first<count)return read_token(CODE_SYMBOLS,index+code-first);
     first=(first+count)<<1;index+=count;
   }
   return 0;
@@ -26,10 +27,10 @@ uint8_t Reader::next() {
     return value;
   }
   unsigned token=pending_?stack_[--pending_]:symbol();
-  while(token>=256) {
-    const unsigned index=(token-256)*2;
-    stack_[pending_++]=uint16_t(read9(PAIR_SYMBOLS,index+1));
-    token=read9(PAIR_SYMBOLS,index);
+  while(token>=FIRST_PAIR) {
+    const unsigned index=(token-FIRST_PAIR)*2;
+    stack_[pending_++]=Token(read_token(PAIR_SYMBOLS,index+1));
+    token=read_token(PAIR_SYMBOLS,index);
   }
   if(!token)ended_=true;
   return uint8_t(token);

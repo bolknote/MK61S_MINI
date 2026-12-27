@@ -1,0 +1,103 @@
+{
+  "date": "2026-12-27",
+  "baseline_head": "a72818f7ecf54f7cf9aefa9c84cb23927ffaa6ed",
+  "source_date_epoch": 1793448000,
+  "toolchain": "xPack GNU Arm 14.2.1-1.1",
+  "measurement": "CRC-sealed resident .bin files built in pairs with the same options. The native matrix covers all 27 GCC cases in dev/lib/release-contract.json.",
+  "flash_columns": [
+    "release_case",
+    "before_bytes",
+    "after_bytes",
+    "saved_bytes",
+    "free_after_bytes"
+  ],
+  "flash": [
+    ["f401-capability-a00-usb", 241608, 241408, 200, 20736],
+    ["f401-capability-ws-graphics", 237788, 237620, 168, 24524],
+    ["f401-capability-ws-usb", 247796, 247612, 184, 14532],
+    ["f401-capability-ws-usb-graphics", 250020, 249836, 184, 12308],
+    ["f401-product-a00", 220564, 219492, 1072, 42652],
+    ["f401-product-classic-v2", 254704, 253356, 1348, 8788],
+    ["f401-product-classic-v3", 254740, 253376, 1364, 8768],
+    ["f401-product-mini-v2-a00", 220616, 219528, 1088, 42616],
+    ["f401-product-ws0010", 228316, 227260, 1056, 34884],
+    ["f411-40th", 375124, 374396, 728, 149892],
+    ["f411-classic-v2", 375064, 374336, 728, 149952],
+    ["f411-classic-v3", 385468, 384756, 712, 139532],
+    ["f411-classic-v3-usb-screen", 388432, 387688, 744, 136600],
+    ["f411-lcd1602-a00", 329308, 328852, 456, 195436],
+    ["f411-lcd1602-a00-no-lto", 348692, 348252, 440, 176036],
+    ["f411-lcd1602-a00-usb-screen", 367520, 366776, 744, 157512],
+    ["f411-lcd1602-a02", 329168, 328712, 456, 195576],
+    ["f411-mini-v2-a00", 329344, 328872, 472, 195416],
+    ["f411-mini-v2-a02", 329204, 328732, 472, 195556],
+    ["f411-oled1602-ws0010", 365632, 365192, 440, 159096],
+    ["f411-oled1602-ws0010-graphics-wbmp", 353404, 352980, 424, 171308],
+    ["f411-oled1602-ws0010-graphics-wbmp-markdown", 365632, 365192, 440, 159096],
+    ["f411-oled1602-ws0010-no-graphics", 346284, 345828, 456, 178460],
+    ["f411-oled1602-ws0010-usb-screen", 386264, 385536, 728, 138752],
+    ["f411-oled1602-ws0010-usb-screen-no-graphics", 384404, 383676, 728, 140612],
+    ["f411-stop-classic-v3-uc1609", 385468, 384756, 712, 139532],
+    ["f411-stop-ws0010", 365632, 365192, 440, 159096]
+  ],
+  "classic_v3": {
+    "f401": {
+      "sha256_before": "98f6b78a662afc719326f89c7b6cc14671a956d8f4eb37e5296791dbb8b7641b",
+      "sha256_after": "764bc69559d5c8128b149d3cffae1552a7857f69c737e7c531b3705d04bad5df",
+      "static_ram_before_bytes": 29100,
+      "static_ram_after_bytes": 28788,
+      "ram_to_end_symbol_before_bytes": 29104,
+      "ram_to_end_symbol_after_bytes": 28800,
+      "largest_stack_frame_before_bytes": 1312,
+      "largest_stack_frame_after_bytes": 1312
+    },
+    "f411": {
+      "sha256_before": "e61e39e0da030498d793ff1197da923f7a3dae95e487a74e4e9fedbdbd59c474",
+      "sha256_after": "6b6a8e9971b1b09f5a153f2e395379431a1d8ba70f47454737b91cc53c5e1236",
+      "static_ram_before_bytes": 21580,
+      "static_ram_after_bytes": 21300,
+      "ram_to_end_symbol_before_bytes": 21592,
+      "ram_to_end_symbol_after_bytes": 21304,
+      "largest_stack_frame_before_bytes": 1928,
+      "largest_stack_frame_after_bytes": 1928
+    }
+  },
+  "ram_measurement": "Static RAM is data plus BSS less the 1536-byte linker minimum. RAM to _end includes alignment gaps. On f401-capability-ws-graphics the section sum increased by 8 bytes and the alignment gap shrank by 8 bytes. The _end address stayed unchanged.",
+  "arduino_build": "Arduino CLI 1.5.1 with the MK61 native boards, Classic V3 and UC1609. Sizes include the CRC footer and padding.",
+  "arduino_classic_v3": {
+    "f401": {
+      "flash_before_bytes": 255408,
+      "flash_after_bytes": 254076,
+      "flash_saved_bytes": 1332,
+      "flash_free_after_bytes": 8068,
+      "static_ram_before_bytes": 29124,
+      "static_ram_after_bytes": 28804
+    },
+    "f411": {
+      "flash_before_bytes": 386140,
+      "flash_after_bytes": 385412,
+      "flash_saved_bytes": 728,
+      "flash_free_after_bytes": 138876,
+      "static_ram_before_bytes": 21580,
+      "static_ram_after_bytes": 21284
+    }
+  },
+  "verification": {
+    "resources": "All 27 images passed CRC and resource checks. Maximum compiler-reported stack frame sizes stayed unchanged.",
+    "core": "Compared disassembly of cycle(), IK130X_Tick_All() and IK1302_1303_Tick_All() including clones, normalizing branch addresses and ignoring literal pools. Instruction sequences matched across all five F401 product profiles and F411 Classic V3.",
+    "step_instructions": {
+      "f401_product": [
+        51,
+        48
+      ],
+      "f411_classic_v3": [
+        71,
+        65
+      ]
+    },
+    "host": "14 native core configurations, 3 math configurations and focused tests covering CRC, memory, swap, terminal, text packing, display and USB passed.",
+    "arm": "Cortex-M4 emulation exercised startup, CRC, terminal defaults, CDC, OTG FS and the F411 STOP path. The six USB callbacks were direct on F401 product and wrapped on F411.",
+    "ws0010": "The additional symbol-only test check_ws0010_graphics_elf.sh failed on both revisions of all five graphics-enabled F411 images. GCC inline reports confirmed the three readback functions were inlined. Relinking with the reports produced identical binaries. The linked display command passed 8 patterns and 2 injected errors per image in a separate ARM model with simulated LCD input.",
+    "hardware_timing": "No physical F401 or F411 was connected. Instruction comparisons do not measure elapsed cycles."
+  }
+}

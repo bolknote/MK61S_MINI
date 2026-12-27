@@ -283,13 +283,23 @@ else()
 endif()
 target_link_options(resident PRIVATE
   "LINKER:-Map,${CMAKE_BINARY_DIR}/resident.map"
-  "LINKER:--wrap=USBD_CDC_ClearBuffer"
-  "LINKER:--wrap=USBD_LL_SetupStage"
-  "LINKER:--wrap=USBD_LL_Reset"
-  "LINKER:--wrap=USBD_LL_Suspend"
-  "LINKER:--wrap=USBD_LL_Resume"
-  "LINKER:--wrap=USBD_LL_DevConnected"
-  "LINKER:--wrap=USBD_LL_DevDisconnected")
+  "LINKER:--wrap=USBD_CDC_ClearBuffer")
+
+# One switch controls both the observer and its linker hooks. The F401
+# product has no USB power report or STOP controller. Keep the hooks for
+# qualification builds and explicit profiling or suspend overrides.
+if(MK61_F401_PRODUCT_BUILD AND NOT MK61_CASE_DEFINITIONS MATCHES
+    "MK61_ENABLE_(USB_POWER_OBSERVER|DWT_PROFILER|DEEP_IDLE|USB_SUSPEND)")
+  target_compile_definitions(resident PRIVATE MK61_ENABLE_USB_POWER_OBSERVER=0)
+elseif(NOT "MK61_ENABLE_USB_POWER_OBSERVER=0" IN_LIST MK61_CASE_DEFINITIONS)
+  target_link_options(resident PRIVATE
+    "LINKER:--wrap=USBD_LL_SetupStage"
+    "LINKER:--wrap=USBD_LL_Reset"
+    "LINKER:--wrap=USBD_LL_Suspend"
+    "LINKER:--wrap=USBD_LL_Resume"
+    "LINKER:--wrap=USBD_LL_DevConnected"
+    "LINKER:--wrap=USBD_LL_DevDisconnected")
+endif()
 
 if(MK61_ENABLE_LTO)
   # Group LTO-generated functions so the assembler can shorten nearby branches.
