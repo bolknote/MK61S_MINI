@@ -26,6 +26,7 @@ bool open(const mk61_service_audio_psg&,unsigned gain,const mk61_service_audio_p
 void close();
 void service();
 bool transport_active();
+bool raster_pressure();
 uint32_t duty(void*);
 void fill_duties(uint32_t*,unsigned);
 bool failed();
@@ -36,6 +37,7 @@ inline bool open(const mk61_service_audio_psg&,unsigned,const mk61_service_audio
 inline void close(){}
 inline void service(){}
 inline bool transport_active(){return false;}
+inline bool raster_pressure(){return false;}
 inline uint32_t duty(void*){return 0x00800080u;}
 inline void fill_duties(uint32_t* out,unsigned n){for(unsigned i=0;i<n;++i)out[i]=0x00800080u;}
 inline bool failed(){return false;}

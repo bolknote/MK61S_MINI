@@ -36,6 +36,21 @@ public:
             __builtin_memcpy(aligned + 2 * i, &pair, sizeof(pair));
         }
     }
+
+    // Keep the fixed-size Raster loop in SRAM. The variable-size scanline
+    // and IRQ paths still use expand_aligned directly.
+#if defined(PICO_ON_DEVICE) && defined(__arm__) && !defined(__clang__)
+    __attribute__((noinline, noclone, section(".scratch_y.lcd_expand")))
+#endif
+    void expand_raster(const uint8_t* src, uint16_t* __restrict dst, unsigned pairs) const {
+        if (pairs % 8) return expand_aligned(src, dst, pairs);
+        while (pairs) {
+            expand_aligned(src, dst, 8);
+            src += 8;
+            dst += 16;
+            pairs -= 8;
+        }
+    }
 #endif
 
 #if defined(PICO_ON_DEVICE) && defined(__GNUC__)

@@ -16,6 +16,7 @@ class Screen { public: static constexpr unsigned WIDTH=lcd::WIDTH,HEIGHT=lcd::HE
 #define private public
 #include "hardware.hpp"
 #undef private
+#include "picocalc_raster_pio_fixture.hpp"
 namespace picocalc {
 namespace {
 struct Config {
@@ -96,6 +97,13 @@ void Panel::abort_dma() { channels[0].busy=channels[1].busy=false;dma_irq_ready_
 int main() {
     using namespace picocalc;
     Panel panel;panel.dma_tx_=0;panel.dma_rx_=1;panel.dma_control_=2;
+    raster_pio.enabled=true;
+    assert(raster_pio.begin(24000000));
+    panel.configure_dma();
+    assert(channels[0].config.dreq==21 && channels[0].write==raster_pio.tx_fifo());
+    assert(channels[1].config.dreq==22 && channels[1].read==raster_pio.rx_fifo());
+    assert(channels[0].config.chain==2 && channels[0].config.quiet);
+    raster_pio.end();panel.dma_irq_ready_=false;
     // Arbitrary, unequal component bytes; fills do not rely on grayscale.
     for(u16 color:{0x1234,0xF81F,0x0000,0xFFFF}) {
         wire.clear();const unsigned before=starts;

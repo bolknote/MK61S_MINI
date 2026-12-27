@@ -104,6 +104,13 @@ public:
     bool set_raster16(bool enable);
     bool raster_wide_enabled() const { return raster_wide_enabled_; }
     bool set_raster_wide(bool enable);
+    bool set_raster_pio(u32 hz,bool adaptive=false);
+    bool raster_pio_adaptive() const;
+    u32 raster_pio_slow() const;
+    u32 raster_pio_limited() const;
+    u32 raster_pio_changes() const;
+    u32 raster_pio_hz() const;
+    u32 raster_pio_windows() const;
     u32 wide8_prefills() const { return wide8_prefills_.load(std::memory_order_relaxed); }
     u32 scrolls() const { return scrolls_.load(std::memory_order_relaxed); }
     u32 scrolled_rows() const { return scrolled_rows_.load(std::memory_order_relaxed); }

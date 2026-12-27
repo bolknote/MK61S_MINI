@@ -10,6 +10,38 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
 
+def check_raster_counts():
+    from raster_pio_metrics import check_adaptive, check_windows
+
+    sample = dict(auto=1, rate=31_250_000, LCD_RASTER_PIO_WINDOWS=12,
+                  LCD_RASTER_SLOW=3, LCD_RASTER_AUDIO=2, LCD_RASTER_CHANGES=7,
+                  LCD_WIDE8_PREFILLS=0, LCD_16C_PREFILLS=10)
+    check_adaptive(sample)
+    check_adaptive(dict(sample, auto=0, LCD_RASTER_SLOW=0, LCD_RASTER_AUDIO=0, LCD_RASTER_CHANGES=0))
+    for bad in (dict(auto=0), dict(rate=25_000_000), dict(LCD_RASTER_AUDIO=4), dict(LCD_RASTER_SLOW=12),
+                dict(LCD_RASTER_CHANGES=8), dict(LCD_RASTER_CHANGES=0),
+                dict(LCD_16C_PREFILLS=8), dict(LCD_16C_PREFILLS=12)):
+        try:
+            check_adaptive({**sample, **bad})
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted invalid adaptive counters {bad}")
+
+    for mode, size, total, pio in (("W", 194560, 39, 36), ("W", 25292800, 4941, 4938),
+                                  ("C", 98304, 12, 12)):
+        for rate in (0, 25_000_000, 31_250_000):
+            trial = dict(rate=rate, LCD_CHAIN_BYTES=size, LCD_COLOR_FRAMES=total,
+                         LCD_16C_WINDOWS=total if mode == "C" else 0,
+                         LCD_RASTER_PIO_WINDOWS=pio if rate else 0)
+            check_windows(mode, trial)
+            for key in ("LCD_CHAIN_BYTES", "LCD_COLOR_FRAMES", "LCD_16C_WINDOWS", "LCD_RASTER_PIO_WINDOWS"):
+                try:
+                    check_windows(mode, {**trial, key: trial[key] + 1})
+                except ValueError:
+                    continue
+                raise AssertionError(f"accepted unexpected {key} for {mode} at {rate}")
+
+
 def extract(source, first, after):
     if source.count(first) != 1 or source.count(after) != 1:
         raise ValueError(f"driver changed near {first}")
@@ -64,7 +96,10 @@ if __name__ == "__main__":
     parser.add_argument("--irq-refill", action="store_true", help="exercise DMA interrupt refill and stop tracing")
     parser.add_argument("--stock", action="store_true", help="run the shipping driver without diagnostic patches")
     args = parser.parse_args()
-    if args.stock and (args.patched or args.third_group or args.irq_refill):
-        parser.error("--stock uses the unpatched driver")
+    if args.stock:
+        if args.patched or args.third_group or args.irq_refill:
+            parser.error("Raster tests use their own driver")
+        check_raster_counts()
     with tempfile.TemporaryDirectory() as work:
-        run(Path(work), args.patched.resolve() if args.patched else None, args.third_group, args.irq_refill, args.stock)
+        run(Path(work), args.patched.resolve() if args.patched else None, args.third_group, args.irq_refill,
+            args.stock)

@@ -315,6 +315,11 @@ void report(unsigned math_failures) {
         (unsigned long)chain.prefills16);
     std::printf("LCD_WIDE8_FAST=%u LCD_WIDE8_PREFILLS=%lu\n",
         panel.raster_wide_enabled(),(unsigned long)panel.wide8_prefills());
+    std::printf("LCD_RASTER_PIO_HZ=%lu LCD_RASTER_PIO_WINDOWS=%lu\n",
+        (unsigned long)panel.raster_pio_hz(),(unsigned long)panel.raster_pio_windows());
+    std::printf("LCD_RASTER_AUTO=%u LCD_RASTER_SLOW=%lu LCD_RASTER_AUDIO=%lu LCD_RASTER_CHANGES=%lu\n",
+        panel.raster_pio_adaptive(),(unsigned long)panel.raster_pio_slow(),
+        (unsigned long)panel.raster_pio_limited(),(unsigned long)panel.raster_pio_changes());
     std::printf("LCD_EXTERNAL=%u LCD_CLOCK_FALLBACKS=%lu UI_PARTIAL=%lu LCD_RESPONSE_COUNT=%lu LCD_RESPONSE_US=%lu LCD_RESPONSE_MAX_US=%lu\n",
         panel.external_power(),(unsigned long)panel.clock_fallbacks(),(unsigned long)screen.partial_renders(),
         (unsigned long)panel.responses(),(unsigned long)panel.response_us(),(unsigned long)panel.response_max_us());
@@ -624,10 +629,15 @@ int main() {
             }
             if(id==CMD_DISPLAY) {
                 const bool wide8=!std::strcmp(args,"rasterwide0") || !std::strcmp(args,"rasterwide1");
-                if(wide8 || !std::strcmp(args,"raster16c0") || !std::strcmp(args,"raster16c1")) {
+                const bool adaptive=!std::strcmp(args,"rasterpioauto");
+                const bool pio=adaptive || !std::strcmp(args,"rasterpio0") || !std::strcmp(args,"rasterpio25") || !std::strcmp(args,"rasterpio31");
+                if(pio || wide8 || !std::strcmp(args,"raster16c0") || !std::strcmp(args,"raster16c1")) {
                     if(services.active() || m61_text::active() || picocalc::files::usb_active() ||
                        remote_screen.attached() || !calculator.idle() || core_61::is_RUN()) return false;
-                    if(wide8) {
+                    if(pio) {
+                        if(!panel.set_raster_pio(args[9]=='0'?0:args[9]=='2'?25000000:31250000,adaptive)) return false;
+                        std::printf("LCD_RASTER_PIO_HZ=%lu\n",(unsigned long)panel.raster_pio_hz());
+                    } else if(wide8) {
                         if(!panel.set_raster_wide(args[10]=='1')) return false;
                         std::printf("LCD_WIDE8_FAST=%u\n",panel.raster_wide_enabled());
                     } else {

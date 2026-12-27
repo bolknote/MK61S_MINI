@@ -186,6 +186,7 @@ target_link_libraries(mk61s-picocalc-pico-h PRIVATE
     hardware_flash hardware_dma hardware_pio pico_flash pico_rand tinyusb_device tinyusb_board pico_unique_id)
 pico_generate_pio_header(mk61s-picocalc-pico-h "${CMAKE_CURRENT_LIST_DIR}/psram_spi.pio")
 pico_generate_pio_header(mk61s-picocalc-pico-h "${CMAKE_CURRENT_LIST_DIR}/ai_tang.pio")
+pico_generate_pio_header(mk61s-picocalc-pico-h "${CMAKE_CURRENT_LIST_DIR}/lcd_raster.pio")
 if(MK61_PICOCALC_AI_PSRAM_LATE_READ)
     pico_generate_pio_header(mk61s-picocalc-pico-h "${CMAKE_CURRENT_LIST_DIR}/psram_qpi_late.pio")
 else()

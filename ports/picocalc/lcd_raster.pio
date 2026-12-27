@@ -1,0 +1,12 @@
+; Mode 3, write only. The first FIFO word contains (bit count - 1) in
+; bits 31..16. DMA writes replicated RGB565 halfwords, MSB first. A strip
+; is at most 4096 pixels, so even the full 16C strip fits the counter.
+.program lcd_raster
+.side_set 1
+    out x, 16       side 1
+bitloop:
+    out pins, 1     side 0
+    jmp x-- bitloop side 1
+    push block      side 1  ; RX DMA completion follows the last rising edge
+public park:
+    jmp park        side 1  ; no OUT while idle, TXSTALL means starvation

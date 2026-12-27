@@ -254,6 +254,10 @@ bool load(Context& c,const char* path,unsigned gain) {
 }
 }
 bool transport_active(){return context.load(std::memory_order_acquire)!=nullptr;}
+bool raster_pressure() {
+    const auto* c=context.load(std::memory_order_acquire);
+    return c && c->streaming && c->engine.raster_pressure(time_us_32());
+}
 void service() {
     auto* c=context.load(std::memory_order_acquire);if(!c)return;
     const uint32_t begin=time_us_32();

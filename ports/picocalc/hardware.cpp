@@ -1,5 +1,7 @@
 #include "hardware.hpp"
 #include "lcd_wide_dma.hpp"
+#include "lcd_raster_pio.hpp"
+#include "m3_audio.hpp"
 #include "lcd_shell_update.hpp"
 #include "diagnostics.hpp"
 #include "io_worker.hpp"
@@ -20,6 +22,8 @@ namespace {
 constexpr unsigned DC = MK61_PICOCALC_LCD_DC_PIN;
 constexpr unsigned RESET = MK61_PICOCALC_LCD_RESET_PIN;
 constexpr unsigned CS = PICO_DEFAULT_SPI_CSN_PIN;
+// Alongside wide_dma_state, below the linker's core 0 stack limit.
+lcd::RasterPio raster_pio __scratch_y("raster_pio_state"){};
 // The core 1 stack uses the upper 2 KiB of scratch X. Its otherwise unused
 // lower half holds both DMA rows, preserving the main heap for viewers/APPs.
 // NOLOAD scratch storage: every byte handed to DMA is filled by scanline().
@@ -203,6 +207,7 @@ void Keyboard::backlight(u8 lcd, u8 keys) {
 
 void Panel::init() {
     io_worker::drain();
+    raster_pio.release();
     static_assert(Screen::WIDTH==lcd::WIDTH && Screen::HEIGHT==lcd::HEIGHT && Screen::BYTES==lcd::BYTES);
     if(!dma()) {
         dma_tx_=dma_claim_unused_channel(false);
@@ -334,6 +339,16 @@ bool Panel::set_raster_wide(bool enable) {
     raster_wide_enabled_=enable;
     return true;
 }
+bool Panel::set_raster_pio(u32 hz,bool adaptive) {
+    if(color_active_ || color_scroll_.open || io_worker::frame_pending() || !chained_dma()) return false;
+    return raster_pio.select(hz,adaptive);
+}
+bool Panel::raster_pio_adaptive() const { return raster_pio.adaptive(); }
+u32 Panel::raster_pio_slow() const { return raster_pio.slow(); }
+u32 Panel::raster_pio_limited() const { return raster_pio.limited(); }
+u32 Panel::raster_pio_changes() const { return raster_pio.changes(); }
+u32 Panel::raster_pio_hz() const { return raster_pio.hz(); }
+u32 Panel::raster_pio_windows() const { return raster_pio.windows(); }
 u32 Panel::color_palette(const u16* colors) {
     if(!colors) return 0;
     if(io_worker::frame_pending()) return 2;
@@ -523,6 +538,7 @@ u32 Panel::color(u32 operation,const void* payload) {
     if(operation==MK61_COLOR_END) {
         if(color_active_) {
             io_worker::drain();
+            raster_pio.release();
             if(pages_active_) end_color_pages();
             if(color_inverted_) {command(0x21);color_inverted_=false;}
             // An aborted transaction has not published its target origin.
@@ -601,7 +617,7 @@ void Panel::configure_dma(bool chain) {
         dma_support::enable_irq((unsigned)dma_tx_);dma_support::enable_irq((unsigned)dma_rx_);
         auto tx=dma_channel_get_default_config((unsigned)dma_tx_);
         channel_config_set_transfer_data_size(&tx,DMA_SIZE_16);
-        channel_config_set_dreq(&tx,spi_get_dreq(spi1,true));
+        channel_config_set_dreq(&tx,raster_pio.active()?raster_pio.dreq(true):spi_get_dreq(spi1,true));
         channel_config_set_read_increment(&tx,true);
         channel_config_set_write_increment(&tx,false);
         if(use_chain) {
@@ -610,13 +626,15 @@ void Panel::configure_dma(bool chain) {
         }
         auto rx=dma_channel_get_default_config((unsigned)dma_rx_);
         channel_config_set_transfer_data_size(&rx,DMA_SIZE_16);
-        channel_config_set_dreq(&rx,spi_get_dreq(spi1,false));
+        channel_config_set_dreq(&rx,raster_pio.active()?raster_pio.dreq(false):spi_get_dreq(spi1,false));
         channel_config_set_read_increment(&rx,false);
         channel_config_set_write_increment(&rx,false);
         // SPI is full duplex. Drain every received word too, so RX cannot
         // retain data between DMA windows and ordinary controller commands.
-        dma_channel_configure((unsigned)dma_rx_,&rx,&discard_,&spi_get_hw(spi1)->dr,0,false);
-        dma_channel_configure((unsigned)dma_tx_,&tx,&spi_get_hw(spi1)->dr,nullptr,0,false);
+        const auto* source=raster_pio.active()?raster_pio.rx_fifo():&spi_get_hw(spi1)->dr;
+        auto* target=raster_pio.active()?raster_pio.tx_fifo():&spi_get_hw(spi1)->dr;
+        dma_channel_configure((unsigned)dma_rx_,&rx,&discard_,source,0,false);
+        dma_channel_configure((unsigned)dma_tx_,&tx,target,nullptr,0,false);
         dma_irq_ready_=true;
         dma_chain_configured_=use_chain;
     }
@@ -708,8 +726,8 @@ void Panel::prepare_raster_chain(const mk61_service_color_frame& f,lcd::Segment*
         auto* const last=reinterpret_cast<u16*>(local+packed);
         blocks[0]={head,(uintptr_t)first};
         blocks[1]={tail,(uintptr_t)last};
-        index4_pairs_.expand_aligned(f.pixels,first,head/2);
-        index4_pairs_.expand_aligned(f.pixels+head/2,last,tail/2);
+        index4_pairs_.expand_raster(f.pixels,first,head/2);
+        index4_pairs_.expand_raster(f.pixels+head/2,last,tail/2);
         return;
     }
     constexpr unsigned width=256,packed=width*16/2;
@@ -726,8 +744,11 @@ void Panel::prepare_raster_chain(const mk61_service_color_frame& f,lcd::Segment*
     for(unsigned i=0;i<4;++i) {
         const auto& segment=blocks[i];
         const unsigned pairs=segment.count/2;
-        index4_pairs_.expand_aligned(src,reinterpret_cast<u16*>(segment.source),pairs);
+        index4_pairs_.expand_raster(src,reinterpret_cast<u16*>(segment.source),pairs);
         src+=pairs;
+        // The current strip is fully owned. All four descriptors of
+        // the successor remain private until its expansion completes.
+        if(i==1 && raster_pio.active()) io_worker::service();
     }
 }
 void Panel::publish_raster_chain(const mk61_service_color_frame& f) {
@@ -749,11 +770,16 @@ u32 Panel::start_chain_dma(unsigned total,bool timed,const mk61_service_color_fr
     // uses quiet IRQs: its null trigger still wakes a producer after a stall.
     dma_channel_configure((unsigned)dma_control_,&control,
         &dma_hw->ch[dma_tx_].al3_transfer_count,stream_.segments,2,false);
-    dma_channel_set_trans_count((unsigned)dma_rx_,total,false);__dmb();
+    // PIO pushes one completion token per strip. SPI receives one word
+    // per pixel. In both cases RX retires only after the final wire edge.
+    if(raster_pio.active())
+        raster_pio.arm(total,prefilled_frame_!=nullptr,raster_pio.adaptive() && m3_audio::raster_pressure());
+    dma_channel_set_trans_count((unsigned)dma_rx_,raster_pio.active()?1:total,false);__dmb();
     if(wide) lcd::wide_refill.arm(dma_tx_,dma_control_,stream_,next_slot,*wide,index4_pairs_,
                                   chain_buffer(0),chain_buffer(1),chain_buffer(2));
     const u32 dma_started=timed?time_us_32():0;
     dma_start_channel_mask((1U<<dma_rx_) | (1U<<dma_control_));
+    if(raster_pio.active()) raster_pio.launch();
     return dma_started;
 }
 void Panel::start_queued_chain() {
@@ -802,7 +828,7 @@ bool Panel::transfer_raster_chain(const mk61_service_color_frame& f,u32& pauses)
         if(time_us_64()>=limit) { abort_dma();return false; }
         // A quiet null before the terminator is a real stop. Only resume
         // at a verified descriptor boundary after the SPI FIFO has drained.
-        if(!dma_channel_is_busy((unsigned)dma_control_) && !dma_channel_is_busy((unsigned)dma_tx_) &&
+        if(!raster_pio.active() && !dma_channel_is_busy((unsigned)dma_control_) && !dma_channel_is_busy((unsigned)dma_tx_) &&
            !spi_is_busy(spi1) && !spi_is_readable(spi1)) {
             __dmb();
             const unsigned left=dma_hw->ch[dma_rx_].transfer_count;
@@ -829,7 +855,9 @@ bool Panel::transfer_raster_chain(const mk61_service_color_frame& f,u32& pauses)
         }
         io_worker::wait_for_progress();
     }
-    while(spi_is_busy(spi1)) tight_loop_contents();
+    if(raster_pio.active()) {
+        if(!raster_pio.finish()) ++pauses;
+    } else while(spi_is_busy(spi1)) tight_loop_contents();
     return true;
 }
 bool Panel::transfer_chain(const lcd::Rect& rect,u32& pauses,const mk61_service_color_frame* frame) {
@@ -1137,7 +1165,8 @@ bool Panel::transfer_color_window(const mk61_service_color_frame& frame,const lc
     if(mode3 && !continuing) {
         // RAMWR uses mode 0. Change the idle level of SCK with CS high.
         command(0x2C);
-        spi_set_format(spi1,16,SPI_CPOL_1,SPI_CPHA_1,SPI_MSB_FIRST);
+        if(fast && raster_pio.begin(spi_hz_)) dma_irq_ready_=false;
+        else spi_set_format(spi1,16,SPI_CPOL_1,SPI_CPHA_1,SPI_MSB_FIRST);
         gpio_put(DC,1);gpio_put(CS,0);busy_wait_us(1);
     } else if(!mode3) {
         gpio_put(DC,0);gpio_put(CS,0);busy_wait_us(1);
@@ -1210,7 +1239,8 @@ bool Panel::transfer_color_window(const mk61_service_color_frame& frame,const lc
                       following_color_strip(frame);
     if(!window_continues_) {
         busy_wait_us(1);gpio_put(CS,1);busy_wait_us(1);
-        spi_set_format(spi1,8,SPI_CPOL_0,SPI_CPHA_0,SPI_MSB_FIRST);
+        if(raster_pio.active()) { raster_pio.end();dma_irq_ready_=false; }
+        else spi_set_format(spi1,8,SPI_CPOL_0,SPI_CPHA_0,SPI_MSB_FIRST);
     }
     return ok;
 }

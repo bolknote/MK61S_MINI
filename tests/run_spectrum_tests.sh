@@ -11,6 +11,9 @@ python3 "$root/tests/spectrum_rom_storage_self_test.py"
 python3 "$root/tests/spectrum_m3_observer_self_test.py"
 python3 "$root/tests/spectrum_wide_probe/self_test.py"
 python3 "$root/tests/spectrum_wide_probe/lcd_windows/handoff_self_test.py" --stock
+if [[ -n "${PIOASM:-}" ]] || command -v pioasm >/dev/null 2>&1; then
+    python3 "$root/tests/picocalc_raster_pio_self_test.py"
+fi
 python3 "$root/tests/spectrum_wide_probe/fallback_test.py"
 clang -std=c11 -O2 -Wall -Wextra -Werror "${flags[@]}" \
     -I"$root/sdk/portable/include" -I"$root/code" \

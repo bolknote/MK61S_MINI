@@ -36,6 +36,7 @@ public:
 #define private public
 #include "hardware.hpp"
 #undef private
+#include "picocalc_raster_pio_fixture.hpp"
 #ifdef MK61_TEST_RASTER16
 #include "lcd_wide_dma.hpp"
 namespace picocalc::lcd { WideRefill wide_refill{}; }
@@ -618,7 +619,9 @@ void queued_raster16_windows() {
         require(controller.colors[y*320+x]==(y>=64 && y<256 && x>=32 && x<288?
             frame.palette[index(y,x-32)]:0xa55a),"centered Raster 16C keeps all four margins intact");
     require(panel.color(MK61_COLOR_SCROLL_END)==1,"commit centered screen");controller.run();
+    const unsigned releases=raster_pio.releases;
     panel.color(MK61_COLOR_END);
+    require(raster_pio.releases==releases+1,"COLOR_END releases the Raster PIO session");
     require(panel.set_raster16(false),"driver change allowed when idle");
 }
 #endif

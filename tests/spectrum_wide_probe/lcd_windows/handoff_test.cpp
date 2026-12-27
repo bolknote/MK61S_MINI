@@ -19,6 +19,7 @@ struct Screen { static constexpr unsigned WIDTH=lcd::WIDTH, HEIGHT=lcd::HEIGHT, 
 #define private public
 #include "hardware.hpp"
 #undef private
+#include "../../picocalc_raster_pio_fixture.hpp"
 #ifdef TEST_STOCK
 #include "lcd_wide_dma.hpp"
 namespace picocalc::lcd { WideRefill wide_refill{}; }
@@ -40,6 +41,7 @@ struct Config { unsigned size=0,ring=0; bool read=false,write=false,write_ring=f
 struct Mock {
     const u16* pixels=nullptr;
     unsigned starts=0, resumes=0, aborts=0, configures=0, services=0, windows=0;
+    unsigned preparing=0, prepare_services=0;
     bool selected=false;
     bool drain_before_trigger=false;
     unsigned skip_irq=0;
@@ -76,11 +78,17 @@ struct Mock {
     void progress(unsigned words) {
         while(words && registers.ch[tx].transfer_count) {
             unsigned n=std::min(words,registers.ch[tx].transfer_count);
-            assert(registers.ch[rx].transfer_count>=n);
+            if(raster_pio.active()) {
+                assert(registers.ch[rx].transfer_count==1 && n<=raster_pio.left);
+                raster_pio.left-=n;
+                if(!raster_pio.left) registers.ch[rx].transfer_count=0;
+            } else {
+                assert(registers.ch[rx].transfer_count>=n);
+                registers.ch[rx].transfer_count-=n;
+            }
             wire.insert(wire.end(),pixels,pixels+n);
             pixels+=n; words-=n;
             registers.ch[tx].transfer_count-=n;
-            registers.ch[rx].transfer_count-=n;
             if(!registers.ch[tx].transfer_count) fetch();
         }
     }
@@ -176,10 +184,18 @@ u32 crc32(const u8* data,unsigned bytes,void (*service)()) {
 }
 }
 namespace io_worker {
-FrameDeadlineScope::FrameDeadlineScope(WorkerDeadlineTrace::Step s):site_(s) {}
-FrameDeadlineScope::~FrameDeadlineScope() {}
+FrameDeadlineScope::FrameDeadlineScope(WorkerDeadlineTrace::Step s):site_(s) {
+    if(site_==WorkerDeadlineTrace::LCD_PREPARE) ++mock.preparing;
+}
+FrameDeadlineScope::~FrameDeadlineScope() {
+    if(site_==WorkerDeadlineTrace::LCD_PREPARE) --mock.preparing;
+}
 FrameTransfer following_frame(const void*) { return following; }
-void service(bool) { ++mock.services; mock.progress(15); }
+void service(bool) {
+    if(mock.preparing) ++mock.prepare_services;
+    ++mock.services;
+    mock.progress(15);
+}
 void wait_for_progress() {
     if(mock.stall) { mock.usec+=1000001; return; }
     ++mock.services; mock.usec+=40; mock.progress(60);
@@ -361,6 +377,28 @@ static void queued(unsigned mode,bool change_palette,bool delayed) {
 }
 
 #ifdef TEST_STOCK
+static void check_expansion() {
+    lcd::Index4Pairs table{};
+    alignas(4) u16 palette[16], out[2*2048+4];
+    u8 src[2048+4];
+    for(unsigned n=0;n<16;++n) {
+        for(unsigned k=0;k<16;++k) palette[k]=(k*217u+985u*n)^(n*5432u);
+        table.refresh(palette);
+        for(unsigned i=0;i<sizeof(src);++i) src[i]=i*197u+n*69u;
+        for(unsigned first=0;first<4;++first) {
+            for(unsigned count=0;count<=2048;count+=count<48?1:count<256?13:17) {
+                std::fill_n(out,2*count+4,0xdead);
+                table.expand_raster(src+first,out+2,count);
+                for(unsigned i=0;i<count;++i) {
+                    assert(out[2+2*i]==palette[src[first+i]>>4]);
+                    assert(out[3+2*i]==palette[src[first+i]&15]);
+                }
+                assert(out[0]==0xdead && out[1]==0xdead);
+                assert(out[2*count+2]==0xdead && out[2*count+3]==0xdead);
+            }
+        }
+    }
+}
 static void raster16(bool fast,unsigned null_at,unsigned dispatch) {
     registers={}; mock={}; following=nullptr;
     mock.null_at=null_at;
@@ -369,6 +407,7 @@ static void raster16(bool fast,unsigned null_at,unsigned dispatch) {
     Panel panel;
     panel.dma_tx_=tx; panel.dma_rx_=rx; panel.dma_control_=ctrl;
     panel.raster16_enabled_=fast;
+    panel.spi_hz_=24000000;
     panel.color_scroll_.open=true;
     panel.scroll_.region={0,Screen::HEIGHT};
     std::vector<u16> expected;
@@ -403,24 +442,34 @@ static void raster16(bool fast,unsigned null_at,unsigned dispatch) {
         if(panel.chain_prestarted_) mock.progress(dispatch);
     }
     assert(mock.wire==expected && mock.starts==12 && !mock.aborts && !mock.selected);
-    assert(mock.resumes==(null_at?1u:0u) && panel.raster16_stalls_==mock.resumes);
-    assert(panel.color_chain_pauses_==mock.resumes && panel.color_chain_bytes_==12*8192);
+    const unsigned pauses=mock.resumes+(raster_pio.starve?12:0);
+    assert(mock.resumes==(null_at?1u:0u) && panel.raster16_stalls_==pauses);
+    assert(panel.color_chain_pauses_==pauses && panel.color_chain_bytes_==12*8192);
     assert(panel.raster16_windows_==12 && bool(panel.raster16_prefills_)==fast);
-    assert(mock.windows==(fast?2u:12u) && mock.mode0==(fast?0u:12u) && mock.mode3==(fast?2u:0u));
+    if(fast) assert(!mock.preparing && mock.prepare_services==(raster_pio.enabled?12u:0u));
+    assert(mock.windows==(fast?2u:12u) && mock.mode0==(fast?0u:12u) && mock.mode3+raster_pio.connections==(fast?2u:0u));
 }
 
-static void raster_wide(bool fast,unsigned null_at,unsigned dispatch,bool mixed) {
+enum class WideFrame { Full, Mixed, First };
+
+static void raster_wide(bool fast,unsigned null_at,unsigned dispatch,WideFrame frame=WideFrame::Full) {
     registers={}; mock={}; following=nullptr;
     mock.null_at=null_at;
     mock.usec=0xfffffff0u;
     Panel panel;
     panel.dma_tx_=tx; panel.dma_rx_=rx; panel.dma_control_=ctrl;
     panel.raster_wide_enabled_=fast;
+    panel.spi_hz_=24000000;
     panel.color_scroll_.open=true;
     panel.scroll_.region={0,Screen::HEIGHT};
-    // Include the first clear and both directions across a ring/slot boundary.
-    const std::vector<unsigned> heights=mixed?std::vector<unsigned>{6,6,4,8,8,16,8,8,32,8}:
-        std::vector<unsigned>(38,8);
+    std::vector<unsigned> heights;
+    if(frame==WideFrame::Mixed) heights={6,6,4,8,8,16,8,8,32,8};
+    else {
+        // PENRASTR clears the margins on the first strip. Its three SPI
+        // windows carry as many pixels as two ordinary eight-row windows.
+        if(frame==WideFrame::First) heights={6,6,4};
+        heights.insert(heights.end(),frame==WideFrame::First?36:38,8);
+    }
     std::vector<u16> expected;
     std::vector<unsigned> checks(heights.size());
     unsigned top=8;
@@ -459,8 +508,12 @@ static void raster_wide(bool fast,unsigned null_at,unsigned dispatch,bool mixed)
     assert(mock.resumes==(null_at?1u:0u) && panel.color_chain_pauses_==mock.resumes);
     assert(panel.color_chain_bytes_==expected.size()*sizeof(u16) && !panel.raster16_windows_);
     assert(!lcd::wide_refill.mask.load() && !panel.raster16_prefills_);
-    if(!mixed) {
-        assert(mock.windows==2 && mock.mode3==2 && !mock.mode0);
+    if(frame==WideFrame::First) {
+        assert(mock.wire.size()==320*304 && mock.starts==39);
+        assert(raster_pio.completed==36 && panel.color_chain_bytes_==194560);
+    }
+    if(frame==WideFrame::Full) {
+        assert(mock.windows==2 && mock.mode3+raster_pio.connections==2 && !mock.mode0);
         assert(bool(mock.refills)==!fast);
         assert(bool(panel.wide8_prefills())==fast);
     }
@@ -501,6 +554,21 @@ static void raster16_boundaries() {
     mock.wire.clear();
     assert(panel.transfer_raster_chain(frame,pauses));
     assert(mock.wire.size()==4096 && !pauses && !panel.prefilled_frame_);
+
+    // A PIO RX count of one is a completion token, never a pixel cursor.
+    // Lose the second descriptor. The failed window must release both pins,
+    // invalidate DMA configuration and let the next SPI job run normally.
+    mock={};following=nullptr;
+    mock.centered16=true;mock.null_at=2;
+    panel.spi_hz_=24000000;panel.dma_irq_ready_=true;
+    raster_pio.enabled=true;
+    u32 strips=0;
+    assert(!panel.transfer_color_window(frame,rect,rect.y,false,strips,pauses));
+    assert(mock.aborts==3 && !mock.resumes && !mock.selected && !raster_pio.active());
+    assert(!panel.dma_irq_ready_ && !panel.window_continues_ && !raster_pio.completed);
+    raster_pio={};mock.wire.clear();
+    assert(panel.transfer_color_window(frame,rect,rect.y,false,strips,pauses));
+    assert(mock.wire.size()==4096 && mock.mode3==1 && !pauses);
 }
 
 static void recovery() {
@@ -534,6 +602,8 @@ static void recovery() {
 }
 int main(int argc,char** argv) {
 #ifdef TEST_STOCK
+    picocalc::check_expansion();
+    std::puts("PASS: Raster aligned expansion, tail, unaligned input and sentinels");
     picocalc::recovery();
     picocalc::raster16_boundaries();
     for(unsigned dispatch:{0u,767u,768u,1536u,2559u,2560u,4095u,4096u,8192u})
@@ -542,11 +612,28 @@ int main(int argc,char** argv) {
     picocalc::raster16(false,2,0);
     std::puts("PASS: 47 centred 16C sequences, A/B modes, injected DMA stops, RGB565 and CRCs");
     for(unsigned dispatch:{0u,639u,640u,641u,1919u,1920u,2559u,2560u,8192u}) {
-        for(unsigned stop=0;stop<=2;++stop) picocalc::raster_wide(true,stop,dispatch,false);
-        picocalc::raster_wide(true,0,dispatch,true);
-        picocalc::raster_wide(false,0,dispatch,false);
+        for(unsigned stop=0;stop<=2;++stop) picocalc::raster_wide(true,stop,dispatch);
+        picocalc::raster_wide(true,0,dispatch,picocalc::WideFrame::Mixed);
+        picocalc::raster_wide(false,0,dispatch);
     }
     std::puts("PASS: 45 Raster Wide sequences, IRQ fallback, independent slots, mixed heights and forced stops");
+    for(unsigned dispatch:{0u,640u,2559u,2560u,4096u,8192u}) {
+        auto& endpoint=picocalc::raster_pio;
+        endpoint={};endpoint.enabled=true;endpoint.automatic=dispatch!=0;endpoint.starve=dispatch==640;
+        picocalc::raster16(true,0,dispatch);
+        assert(!endpoint.active() && endpoint.completed==12 && endpoint.preloads && endpoint.preloads<12);
+        endpoint={};endpoint.enabled=true;
+        picocalc::raster_wide(true,0,dispatch);
+        assert(!endpoint.active() && endpoint.completed==38 && endpoint.preloads && endpoint.preloads<38);
+        endpoint={};endpoint.enabled=true;
+        picocalc::raster_wide(true,0,dispatch,picocalc::WideFrame::First);
+        assert(!endpoint.active() && endpoint.completed==36);
+        endpoint={};endpoint.enabled=true;
+        picocalc::raster_wide(true,0,dispatch,picocalc::WideFrame::Mixed);
+        assert(!endpoint.active() && endpoint.completed==5);
+        endpoint={};
+    }
+    std::puts("PASS: 24 Raster PIO sequences, first Wide clear, single RX token, starvation accounting and SPI handoff");
     const unsigned first_mode=11,last_mode=11;
 #else
     const unsigned first_mode=8;

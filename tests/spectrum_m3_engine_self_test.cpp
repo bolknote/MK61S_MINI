@@ -142,6 +142,22 @@ static RequestBoundary replay_request_boundary(unsigned layout) {
 }
 
 int main() {
+    {
+        AudioEngine engine{};
+        engine.options.layout=1;
+        engine.read=UINT32_MAX-31;engine.write=236;
+        assert(engine.queued()==268 && engine.raster_pressure(0));
+        engine.write=237;
+        assert(!engine.raster_pressure(0));
+        engine.count=AudioEngine::STEREO_BLOCK;
+        engine.stage=AudioEngine::RESULT;engine.render_started=UINT32_MAX-100;
+        assert(!engine.raster_pressure(engine.render_started+3439u));
+        assert(engine.raster_pressure(engine.render_started+3440u));
+        engine.stage=AudioEngine::IDLE;engine.options.layout=0;
+        assert(engine.raster_pressure(0));
+        engine.write=241;
+        assert(!engine.raster_pressure(0));
+    }
     for(unsigned layout:{0u,1u,2u}) {
         const unsigned full=layout?AudioEngine::STEREO_BLOCK:AudioEngine::BLOCK;
         const auto r=replay_request_boundary(layout);

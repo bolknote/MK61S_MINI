@@ -35,6 +35,13 @@ struct AudioEngine {
     uint32_t first_late_compute_us=0,first_late_gap_us=0;
     bool primed=false,cache_valid=false,prime_waiting=false,inline_input=false;
     unsigned queued() const { return write.load(std::memory_order_acquire)-read.load(std::memory_order_acquire); }
+    // Called on the producer core at LCD strip boundaries. Reserve two
+    // blocks plus one 32-sample PWM refill. Also protect a pending job
+    // in the last 1.28 ms of its budget, even with a full audio ring.
+    bool raster_pressure(uint32_t now) const {
+        const unsigned block=options.layout?STEREO_BLOCK:BLOCK;
+        return queued()<=2*block+32 || (stage!=IDLE && (now-render_started)+1280u>=count*40u);
+    }
     void fail(int reason) {error.store(reason?reason:-20,std::memory_order_release);stopped.store(true,std::memory_order_release);}
     bool begin(unsigned command,const uint8_t* data,unsigned n,uint32_t now,bool prefix=false,unsigned at=0) {
         if(command==S3_STATUS || command==S3_READ)++ready_polls;
