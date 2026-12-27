@@ -1,0 +1,68 @@
+{
+  "variant": "kv-flow-block-attfast",
+  "mode": "small13",
+  "seed": 13,
+  "before": "route-map-kv-flow-block-attfast-c16-13",
+  "after": "route-map-kv-flow-block-attfast-c16-13-fullfix",
+  "original_sha256": "d381cdec71220827964d3684e0566be4afce91b2645eb88bf8b792d3f3f3afd8",
+  "final_sha256": "6f4198d3d3d83ade57cfc9f21e739dd1065390d196688d0f155024a2fb9fd951",
+  "edits": {
+    "model.group_offset_DFFRE_Q_11_D_LUT4_F_I3[2]": {
+      "delay_ps": {},
+      "remove": [
+        "X16Y21/C3/X01",
+        "X16Y21/X01/W222",
+        "X18Y21/W220/W272",
+        "X20Y21/W270/N272"
+      ],
+      "add": [
+        "X20Y23/W820/F7",
+        "X16Y23/N240/W824",
+        "X16Y21/C3/N242"
+      ]
+    },
+    "model.group_offset_DFFRE_Q_1_D_LUT4_F_I3_LUT3_F_I2_LUT4_I3_F[3]": {
+      "delay_ps": {},
+      "remove": [
+        "X11Y15/D0/N201",
+        "X11Y16/N200/N202",
+        "X11Y18/N200/N101",
+        "X11Y19/N100/F3"
+      ],
+      "add": [
+        "X11Y19/N230/F3",
+        "X11Y17/N230/N232",
+        "X11Y15/X06/N232",
+        "X11Y15/D0/X06"
+      ]
+    },
+    "model.retiring_address_DFFE_Q_3_D_LUT2_I1_F_LUT3_F_I2_LUT4_I2_F_LUT3_F_I2_LUT3_I2_F_LUT3_I2_F_LUT4_F_I3_LUT3_I2_F_LUT4_F_1_I3_LUT3_I2_F_LUT4_I3_F[3]": {
+      "delay_ps": {},
+      "remove": [
+        "X18Y17/D1/N221",
+        "X18Y18/N220/N272",
+        "X18Y20/N270/F7"
+      ],
+      "add": [
+        "X18Y20/N100/F7",
+        "X18Y19/N200/N101",
+        "X18Y17/D1/N202"
+      ]
+    },
+    "model.descriptor[3][0]": {
+      "delay_ps": {},
+      "remove": [
+        "X20Y25/C5/W261",
+        "X21Y25/W260/N838"
+      ],
+      "add": [
+        "X16Y49/E800/Q3",
+        "X20Y49/N800/E804",
+        "X20Y41/N800/N808",
+        "X20Y33/N800/N808",
+        "X20Y25/N100/N808",
+        "X20Y25/C5/N100"
+      ]
+    }
+  }
+}

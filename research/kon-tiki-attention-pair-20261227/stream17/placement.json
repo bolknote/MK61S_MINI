@@ -1,0 +1,232 @@
+{
+  "variant": "kv-flow-block-attbus",
+  "mode": "stream",
+  "seed": 13,
+  "before": "route-map-kv-flow-block-attbus-c16-13",
+  "after": "route-map-kv-flow-block-attbus-c16-13-trim",
+  "original_sha256": "0bcd23d6066185b938c6b33807536ea298e35ce4040e5ff9358b16daecd18b36",
+  "final_sha256": "ea12f36efda497585dd07dffa4094ec4471aedb527661705ecbba73ccc28e802",
+  "edits": {
+    "model.attention.mul_registered_b[18]": {
+      "delay_ps": {
+        "X25Y18/A0": [
+          1148,
+          1830
+        ],
+        "X25Y18/C5": [
+          1006,
+          1688
+        ]
+      },
+      "remove": [
+        "X33Y19/W800/W202",
+        "X35Y19/W200/N804"
+      ],
+      "add": [
+        "X31Y19/E200/N202",
+        "X31Y21/N200/W202",
+        "X33Y19/W800/E202",
+        "X33Y21/W200/N202",
+        "X33Y23/N200/W202",
+        "X35Y23/W200/Q0"
+      ]
+    },
+    "model.attention.mul_registered_b[19]": {
+      "delay_ps": {
+        "X25Y18/B0": [
+          1173,
+          1664
+        ],
+        "X25Y18/D5": [
+          1245,
+          1664
+        ]
+      },
+      "remove": [
+        "X25Y18/B0/W211",
+        "X25Y18/D5/X04",
+        "X25Y18/X04/W272",
+        "X26Y18/W210/W212",
+        "X27Y18/W270/W131",
+        "X28Y18/W130/W818",
+        "X28Y18/W210/W818",
+        "X36Y18/W810/N814"
+      ],
+      "add": [
+        "X25Y11/S830/W834",
+        "X25Y18/B0/N131",
+        "X25Y18/D5/N131",
+        "X25Y19/N130/S838",
+        "X29Y11/W830/W838",
+        "X37Y11/W830/N834",
+        "X37Y15/N830/N838",
+        "X37Y22/S130/Q2",
+        "X37Y23/N830/S131"
+      ]
+    },
+    "model.attention.mul_registered_b[20]": {
+      "delay_ps": {
+        "X25Y18/A6": [
+          1272,
+          1705
+        ],
+        "X25Y18/C0": [
+          1414,
+          1705
+        ]
+      },
+      "remove": [
+        "X25Y18/C0/X02",
+        "X25Y18/X02/N211",
+        "X35Y19/E220/N814",
+        "X37Y19/W810/E222"
+      ],
+      "add": [
+        "X25Y18/C0/N261",
+        "X25Y19/N260/W838",
+        "X33Y19/W830/W828",
+        "X33Y23/E810/W212",
+        "X35Y19/E820/N824",
+        "X35Y23/N820/S100",
+        "X35Y23/S100/Q1",
+        "X35Y23/W210/S100",
+        "X37Y19/W810/N814",
+        "X37Y23/N810/E814",
+        "X41Y19/W820/W242",
+        "X43Y19/W240/E828"
+      ]
+    },
+    "model.attention.mul_registered_b[21]": {
+      "delay_ps": {
+        "X25Y18/B6": [
+          1177,
+          1651
+        ],
+        "X25Y18/D0": [
+          1177,
+          1651
+        ]
+      },
+      "remove": [
+        "X29Y19/W800/W808",
+        "X37Y19/W800/N804"
+      ],
+      "add": [
+        "X29Y19/W800/W232",
+        "X31Y19/W230/W232",
+        "X33Y19/W230/N804",
+        "X33Y23/N800/W804",
+        "X37Y23/W800/Q0"
+      ]
+    },
+    "model.attention.mul_registered_b[22]": {
+      "delay_ps": {
+        "X25Y18/A1": [
+          1272,
+          1804
+        ],
+        "X25Y18/C6": [
+          1414,
+          1946
+        ]
+      },
+      "remove": [
+        "X25Y19/N270/N272",
+        "X25Y21/N270/W824",
+        "X29Y21/W820/W818",
+        "X37Y21/W810/N814"
+      ],
+      "add": [
+        "X25Y11/S820/N272",
+        "X25Y13/N270/W824",
+        "X25Y19/N270/S828",
+        "X29Y13/W820/W828",
+        "X37Y13/W820/N824"
+      ]
+    },
+    "model.in_q4_DFF_Q_D_LUT2_F_I0_LUT4_I3_F[2]": {
+      "delay_ps": {},
+      "remove": [
+        "X23Y25/S260/S838",
+        "X23Y26/C2/S261"
+      ],
+      "add": [
+        "X23Y25/S100/S838",
+        "X23Y26/C2/S101"
+      ]
+    },
+    "model.external_address_DFFE_Q_12_D_LUT4_F_I0_LUT3_F_I1_ALU_SUM_COUT_ALU_CIN_COUT_ALU_CIN_COUT_ALU_CIN_COUT_ALU_CIN_SUM_LUT3_I1_F_LUT4_F_I0[3]": {
+      "delay_ps": {},
+      "remove": [
+        "X21Y26/D5/N260"
+      ],
+      "add": [
+        "X21Y26/X07/F6",
+        "X21Y26/D5/X07"
+      ]
+    },
+    "model.external_address_DFFE_Q_12_D_LUT4_F_I0[3]": {
+      "delay_ps": {},
+      "remove": [
+        "X17Y29/C5/W261"
+      ],
+      "add": [
+        "X20Y29/W100/F6",
+        "X19Y29/W240/W101",
+        "X17Y29/C5/W242"
+      ]
+    },
+    "model.tile_index[1]": {
+      "delay_ps": {},
+      "remove": [
+        "X18Y14/E230/N231",
+        "X18Y15/N230/W804",
+        "X19Y14/B6/E231",
+        "X22Y15/W800/Q3"
+      ],
+      "add": [
+        "X22Y15/N100/Q3",
+        "X22Y14/W200/N101",
+        "X20Y14/W210/W202",
+        "X19Y14/B6/W211"
+      ]
+    },
+    "model.pair_address_DFFE_Q_3_D_LUT3_F_I2_LUT4_I3_F_LUT3_F_I2[3]": {
+      "delay_ps": {},
+      "remove": [
+        "X12Y10/N260/N262",
+        "X12Y12/N260/F6",
+        "X12Y7/D6/N261",
+        "X12Y8/N260/N262"
+      ],
+      "add": [
+        "X12Y12/N100/F6",
+        "X12Y11/N240/N101",
+        "X12Y9/N240/N242",
+        "X12Y7/D6/N242"
+      ]
+    },
+    "model.retiring_address_DFFE_Q_3_D_LUT2_I1_F_LUT3_F_I2_LUT3_I1_F_LUT3_F_I2_LUT3_F_I2_LUT3_I2_F_LUT4_I2_F_LUT4_I3_1_F[3]": {
+      "delay_ps": {},
+      "remove": [
+        "X14Y6/D0/S260",
+        "X14Y6/S260/F6"
+      ],
+      "add": [
+        "X14Y6/X03/F6",
+        "X14Y6/D0/X03"
+      ]
+    },
+    "model.state_DFFR_Q_36_D_LUT4_F_I3_LUT4_F_I3_LUT2_I1_F[2]": {
+      "delay_ps": {},
+      "remove": [
+        "X22Y17/C1/N220",
+        "X22Y17/N220/F2"
+      ],
+      "add": [
+        "X22Y17/X01/F2",
+        "X22Y17/C1/X01"
+      ]
+    }
+  }
+}
