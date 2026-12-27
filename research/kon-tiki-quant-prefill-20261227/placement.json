@@ -1,0 +1,400 @@
+{
+  "variant": "kv-flow-block-qbyte23",
+  "compact": true,
+  "seed": 13,
+  "before": "route-map-kv-flow-block-qbyte23-c16-13",
+  "after": "route-map-kv-flow-block-qbyte23-c16-13-wired",
+  "original_sha256": "c1b9b2329326a1ff9b1e03cfa03608fb2215a503523121e08544513e0330e5fa",
+  "final_sha256": "4167c7ec0fd15e18c48e6e79e8ea05e8fc0f3e69eaf84a15d03ec3999d4f8380",
+  "edits": {
+    "model.reuse_input_LUT4_I0_F_LUT4_F_I3_LUT3_F_I2[2]": {
+      "delay_ps": {},
+      "remove": [
+        "X8Y31/C6/X06",
+        "X8Y31/X06/N272",
+        "X8Y33/N270/N828",
+        "X8Y41/N820/E121"
+      ],
+      "add": [
+        "X7Y41/E100/F1",
+        "X8Y41/N800/E101",
+        "X8Y33/N200/N808",
+        "X8Y31/C6/N202"
+      ]
+    },
+    "model.state_DFFR_Q_25_D_LUT3_F_I1_LUT4_I2_F[3]": {
+      "delay_ps": {},
+      "remove": [
+        "X13Y16/E830/N834",
+        "X13Y20/N830/N252",
+        "X13Y22/N250/F5",
+        "X17Y16/S260/E834",
+        "X17Y17/D7/S261"
+      ],
+      "add": [
+        "X13Y22/N830/F5",
+        "X13Y18/E830/N834",
+        "X17Y18/N260/E834",
+        "X17Y17/D7/N261"
+      ]
+    },
+    "separate_dsp.dot.dot.captured_products[3][2]": {
+      "delay_ps": {},
+      "remove": [
+        "X13Y14/S250/N838",
+        "X13Y22/N830/W834",
+        "X17Y22/W830/Q5"
+      ],
+      "add": [
+        "X13Y14/S250/W834",
+        "X17Y14/W830/N838",
+        "X17Y22/N830/Q5"
+      ]
+    },
+    "separate_dsp.dot.dot.products[3][1]": {
+      "delay_ps": {},
+      "remove": [
+        "X13Y18/E830/Q5",
+        "X17Y18/S250/E834",
+        "X17Y20/S250/S252",
+        "X17Y21/D5/X04",
+        "X17Y21/X04/S251"
+      ],
+      "add": [
+        "X13Y18/S130/Q5",
+        "X13Y19/E830/S131",
+        "X17Y19/S260/E834",
+        "X17Y21/D5/S262"
+      ]
+    },
+    "separate_dsp.dot.dot.captured_products[3][10]": {
+      "delay_ps": {},
+      "remove": [
+        "X15Y14/S260/W262",
+        "X15Y16/X01/S262",
+        "X17Y14/W260/N838",
+        "X17Y22/N830/N131",
+        "X17Y23/N130/Q5"
+      ],
+      "add": [
+        "X15Y16/X01/W202",
+        "X17Y15/S100/N838",
+        "X17Y16/W200/S101",
+        "X17Y23/N830/Q5"
+      ]
+    },
+    "separate_dsp.dot.dot.products[0][8]": {
+      "delay_ps": {},
+      "remove": [
+        "X17Y14/W830/N834",
+        "X8Y11/D1/X08",
+        "X8Y11/X08/W251",
+        "X9Y11/W250/N251",
+        "X9Y12/N250/N252",
+        "X9Y14/N250/W838"
+      ],
+      "add": [
+        "X17Y10/S100/N838",
+        "X17Y11/W800/S101",
+        "X8Y11/D1/W201",
+        "X9Y11/W200/W808"
+      ]
+    },
+    "separate_dsp.dot.dot.products[0][9]": {
+      "delay_ps": {},
+      "remove": [
+        "X14Y7/D4/X04",
+        "X14Y7/X04/N251",
+        "X14Y8/N250/W251",
+        "X15Y8/W250/W252",
+        "X17Y16/N830/N262",
+        "X17Y18/N260/Q6",
+        "X17Y8/W250/N838"
+      ],
+      "add": [
+        "X14Y7/D4/W201",
+        "X15Y7/W200/N202",
+        "X15Y9/N200/W202",
+        "X17Y17/N800/N101",
+        "X17Y18/N100/Q6",
+        "X17Y9/W200/N808"
+      ]
+    },
+    "separate_dsp.dot.one_trit_dot.fetched_group[51]": {
+      "delay_ps": {},
+      "remove": [
+        "X12Y7/D5/W201",
+        "X13Y7/W200/W202",
+        "X15Y7/W200/W252",
+        "X17Y7/W250/Q5"
+      ],
+      "add": [
+        "X11Y7/E100/W818",
+        "X12Y7/D5/E101",
+        "X17Y7/E210/S100",
+        "X17Y7/S100/Q5",
+        "X19Y7/W810/E212"
+      ]
+    },
+    "separate_dsp.dot.active_first_weights[14]": {
+      "delay_ps": {},
+      "remove": [
+        "X17Y11/W800/Q3",
+        "X9Y11/N230/W808"
+      ],
+      "add": [
+        "X9Y11/N230/S808",
+        "X9Y3/S800/W100",
+        "X9Y3/W100/W828"
+      ]
+    },
+    "separate_dsp.dot.host_ready_LUT2_I0_F[3]": {
+      "delay_ps": {},
+      "remove": [
+        "X8Y31/X07/N202",
+        "X8Y33/N200/W202"
+      ],
+      "add": [
+        "X8Y31/X07/N201",
+        "X8Y32/N200/N202",
+        "X8Y34/N200/W202"
+      ]
+    },
+    "model.state_DFFR_Q_23_D_LUT3_F_I2_LUT4_F_I3_LUT3_I2_F[3]": {
+      "delay_ps": {},
+      "remove": [
+        "X17Y19/E260/N834",
+        "X17Y23/N830/F6"
+      ],
+      "add": [
+        "X17Y19/E260/N838",
+        "X17Y23/S260/F6",
+        "X17Y25/S260/S262",
+        "X17Y27/N830/S262"
+      ]
+    },
+    "model.state_DFFR_Q_51_D_LUT4_F_I3[3]": {
+      "delay_ps": {},
+      "remove": [
+        "X17Y17/S230/W131",
+        "X17Y19/S260/S232",
+        "X17Y20/D4/S261",
+        "X18Y17/W130/F1"
+      ],
+      "add": [
+        "X17Y18/S210/W212",
+        "X17Y20/D4/X04",
+        "X17Y20/X04/S212",
+        "X18Y17/E210/F1",
+        "X19Y17/S210/E211",
+        "X19Y18/W210/S211"
+      ]
+    },
+    "model.state_DFFR_Q_20_D_LUT3_F_I2[2]": {
+      "delay_ps": {},
+      "remove": [
+        "X17Y20/C0/X04",
+        "X17Y20/X04/W272",
+        "X19Y20/W270/F7"
+      ],
+      "add": [
+        "X17Y20/C0/W242",
+        "X19Y20/N130/F7",
+        "X19Y20/W240/N130"
+      ]
+    },
+    "model.allowed_index[4]": {
+      "delay_ps": {},
+      "remove": [
+        "X7Y41/E100/Q0",
+        "X8Y41/E240/E101",
+        "X9Y40/D6/N241",
+        "X9Y41/N240/E241"
+      ],
+      "add": [
+        "X7Y40/E230/N131",
+        "X7Y41/N130/Q0",
+        "X9Y40/D6/X02",
+        "X9Y40/X02/E232"
+      ]
+    },
+    "transport.final_payload_index[5]": {
+      "delay_ps": {},
+      "remove": [
+        "X8Y16/E270/N131",
+        "X8Y17/E210/N818",
+        "X8Y17/N130/N828",
+        "X8Y25/N810/N818",
+        "X8Y25/N820/N818",
+        "X8Y33/N810/N808",
+        "X8Y41/N800/Q0",
+        "X9Y17/B4/E211"
+      ],
+      "add": [
+        "X10Y16/E270/E272",
+        "X11Y16/S270/E271",
+        "X11Y17/W270/S271",
+        "X2Y12/E240/N828",
+        "X2Y20/N820/N818",
+        "X2Y28/N810/N808",
+        "X2Y36/N800/N202",
+        "X2Y38/N200/N202",
+        "X2Y40/N200/W804",
+        "X4Y12/E820/E242",
+        "X6Y40/W800/W202",
+        "X8Y12/S820/E824",
+        "X8Y16/E270/S824",
+        "X8Y40/W200/N201",
+        "X8Y41/N200/Q0",
+        "X9Y17/B4/X08",
+        "X9Y17/X08/W272"
+      ]
+    },
+    "model.matrix_activation_index[1]": {
+      "delay_ps": {},
+      "remove": [
+        "X13Y13/N230/W804",
+        "X17Y13/W200/N804",
+        "X17Y13/W800/N804",
+        "X17Y17/N800/Q0"
+      ],
+      "add": [
+        "X13Y13/N230/E804",
+        "X17Y13/W200/E808",
+        "X17Y17/W800/Q0",
+        "X9Y13/E800/N804",
+        "X9Y17/N800/W808"
+      ]
+    },
+    "separate_dsp.dot.dot.pairs[3][9]": {
+      "delay_ps": {},
+      "remove": [
+        "X13Y16/B4/X01",
+        "X13Y16/X01/N201",
+        "X13Y17/N200/W804",
+        "X17Y17/W800/N804",
+        "X17Y21/N800/N101"
+      ],
+      "add": [
+        "X13Y13/S130/N808",
+        "X13Y14/S270/S131",
+        "X13Y16/B4/S272",
+        "X13Y21/N800/W804",
+        "X17Y21/W800/N101"
+      ]
+    },
+    "model.row_fetch": {
+      "delay_ps": {},
+      "remove": [
+        "X16Y25/B7/W231",
+        "X17Y15/S100/Q2",
+        "X17Y16/S800/S101",
+        "X17Y24/S130/S808",
+        "X17Y25/W230/S131"
+      ],
+      "add": [
+        "X16Y25/B7/W211",
+        "X17Y15/S810/Q2",
+        "X17Y23/S210/S818",
+        "X17Y25/W210/S212"
+      ]
+    },
+    "model.attention.odd_head.adder.normalized[5]": {
+      "delay_ps": {},
+      "remove": [
+        "X17Y15/S810/S818",
+        "X17Y23/E210/S818",
+        "X19Y23/B3/E212"
+      ],
+      "add": [
+        "X17Y15/S820/S818",
+        "X17Y23/E270/S828",
+        "X19Y23/B3/X04",
+        "X19Y23/X04/E272"
+      ]
+    },
+    "model.state_DFFR_Q_36_D_LUT3_F_I2[2]": {
+      "delay_ps": {},
+      "remove": [
+        "X17Y15/S820/F4",
+        "X17Y23/N240/S828"
+      ],
+      "add": [
+        "X15Y15/S820/N242",
+        "X15Y17/N240/W242",
+        "X15Y23/E240/S828",
+        "X17Y15/S240/F4",
+        "X17Y17/W240/S242",
+        "X17Y23/N240/E242"
+      ]
+    },
+    "model.fp.adder_a[16]": {
+      "delay_ps": {},
+      "remove": [
+        "X13Y12/E800/N101",
+        "X13Y13/N100/N808",
+        "X13Y21/N800/W808",
+        "X21Y12/E230/E808",
+        "X21Y12/W230/E808",
+        "X21Y21/W800/W838"
+      ],
+      "add": [
+        "X17Y25/E820/W272",
+        "X19Y25/W270/W262",
+        "X21Y10/S130/N808",
+        "X21Y11/S230/S131",
+        "X21Y12/E230/S231",
+        "X21Y12/W230/S231",
+        "X21Y17/S100/N828",
+        "X21Y18/N800/S101",
+        "X21Y21/S830/W838",
+        "X21Y25/N820/E824",
+        "X21Y25/W260/S834"
+      ]
+    },
+    "model.context_fits_LUT3_I2_F_LUT3_I0_I1_LUT4_F_I3[0]": {
+      "delay_ps": {},
+      "remove": [
+        "X19Y19/S830/N131",
+        "X19Y20/N130/Q2",
+        "X19Y27/S800/S838"
+      ],
+      "add": [
+        "X19Y19/S800/N101",
+        "X19Y20/N100/Q2",
+        "X19Y27/S800/S808"
+      ]
+    },
+    "model.matrix_dots_done_LUT4_I3_F_LUT4_F_1_I3[0]": {
+      "delay_ps": {},
+      "remove": [
+        "X13Y19/E830/N834",
+        "X17Y15/E830/N834",
+        "X17Y19/N830/E834",
+        "X18Y17/A6/X06",
+        "X18Y17/X06/N251",
+        "X18Y18/N250/W251",
+        "X19Y15/E250/N252",
+        "X19Y17/N250/N252",
+        "X19Y18/W250/N251",
+        "X19Y19/A2/W252",
+        "X19Y19/N250/W252",
+        "X20Y15/A7/E251",
+        "X21Y19/W250/E838",
+        "X24Y15/A6/W251",
+        "X25Y15/W250/E838"
+      ],
+      "add": [
+        "X18Y17/A6/W200",
+        "X18Y17/W200/W202",
+        "X19Y19/A2/W271",
+        "X20Y15/A7/X03",
+        "X20Y15/X03/W242",
+        "X20Y17/E800/W101",
+        "X22Y15/W240/N241",
+        "X24Y15/A6/N232",
+        "X24Y17/N230/E804"
+      ]
+    }
+  }
+}
