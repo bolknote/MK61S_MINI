@@ -493,6 +493,7 @@ void Screen::calculator(const Snapshot& snapshot, const Ui& ui) {
     const auto& input=ui.calculator_input();
     if(input.number()[0]) {
         model.segmented=false;
+        model.plot.pixels=nullptr;
         char* out=model.face_indicator;
         const char* number=input.number();
         unsigned slots=0;
@@ -527,12 +528,12 @@ void Screen::calculator(const Snapshot& snapshot, const Ui& ui) {
     std::snprintf(status, sizeof(status), "%-5.5s %-3.3s %-6.6s", mode, angle, last_key);
     for(const char* p = status; *p; ++p) face_grid.writeCodepoint(mk8::codepoint((u8)*p));
     face_grid.setCursor(0, 1);
-    for(const char* p = model.face_indicator; *p; ++p) {
+    for(const char* p = model.face_indicator; !model.plot.pixels && *p; ++p) {
         const u8 token = (u8)*p;
         face_grid.writeCodepoint(token == ',' ? '.' : token);
     }
     calculator_face::setFont((calculator_face::Font)ui.settings().calculator_font);
-    calculator_face::setSegmentFrame(model.segmented ? model.segments : nullptr);
+    calculator_face::setSegmentFrame(model.segmented && !model.plot.pixels ? model.segments : nullptr);
     calculator_face::renderFrame(face_grid, face_);
     calculator_face::setSegmentFrame(nullptr);
     // Twelve 26-pixel slots fit the original 16x35 strike with no resampling.
@@ -558,7 +559,19 @@ void Screen::calculator(const Snapshot& snapshot, const Ui& ui) {
             for(unsigned x=0;x<16;++x) if(bits&(0x8000U>>x)) set_pixel(left+x,top+y);
         }
     };
-    if(model.segmented) for(unsigned slot=0;slot<12;++slot)
+    if(model.plot.pixels) {
+        // Project lit pixels onto the USB face as well, so single points
+        // survive reduction from the twelve native 26x35 cells.
+        constexpr unsigned left=(WIDTH-mk61_plot::PICO.width)/2;
+        const auto size=model.plot.size;
+        for(unsigned y=0;y<size.height;++y) for(unsigned x=0;x<size.width;++x) {
+            if(!model.plot.pixel(x,y)) continue;
+            set_pixel(left+x,INDICATOR_TOP+y);
+            const unsigned col=(x*191+(size.width-1)/2)/(size.width-1);
+            const unsigned row=calculator_face::PLOT_TOP+(y*31+(size.height-1)/2)/(size.height-1);
+            face_[(row/8)*192+col]|=(u8)(1U<<(row%8));
+        }
+    } else if(model.segmented) for(unsigned slot=0;slot<12;++slot)
         digit(slot,model.segments[slot],calculator_face::sourceToken(model.segments[slot]&127));
     else {
         unsigned slot=0;
@@ -868,6 +881,7 @@ Screen::RenderKey Screen::key(const Snapshot& m,bool keyboard,const Ui& ui,const
         out.text(m.indicator);out.text(m.face_indicator);out.text(m.last_key);
         for(const auto& value:m.stack_values) out.text(value);
         out.data(m.segments,sizeof(m.segments));out.number(m.segmented);out.number(m.angle);out.number(m.ip);
+        out.number(m.plot_revision);
         out.number(m.running);out.number(m.programming);out.number(core_61::program_steps());
         if(ui.view()==View::STACK) { char text[INDICATOR_STRING_LENGTH];read_stack_register(X,text,nullptr);out.text(text);read_stack_register(X1,text,nullptr);out.text(text); }
         if(ui.view()==View::REGISTERS) for(unsigned n=0;n<Ui::VISIBLE_REGISTERS && ui.offset()+n<Ui::REGISTER_COUNT;++n) {

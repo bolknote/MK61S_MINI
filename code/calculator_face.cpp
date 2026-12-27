@@ -6,6 +6,7 @@
 #include "builtin_font.hpp"
 #include "display_symbols.hpp"
 #include "fmk_font.hpp"
+#include "mk61_plot.hpp"
 
 #include <string.h>
 
@@ -13,6 +14,7 @@ namespace calculator_face {
 namespace {
 
 const u8* segment_frame = nullptr;
+const u8* plot_frame = nullptr;
 Font selected_font = Font::MK61;
 
 class PageCanvas {
@@ -361,12 +363,24 @@ void setSegmentFrame(const u8* masks) {
   segment_frame = masks;
 }
 
+void setPlotFrame(const u8* pixels) { plot_frame = pixels; }
+
 void renderPage(const text_screen::Grid& grid, u8 page, u8 out[WIDTH]) {
   if(out == NULL || page >= PAGE_COUNT) return;
   memset(out, 0, WIDTH);
   PageCanvas canvas(page, out);
   if(page < 2) drawService(canvas, grid);
-  if(page >= FIRST_DIGIT_PAGE && page <= LAST_DIGIT_PAGE) {
+  if(plot_frame) {
+    static_assert(mk61_plot::CLASSIC.width == WIDTH && PLOT_TOP % 8 == 4 &&
+                  mk61_plot::CLASSIC.height == 32, "indicator page alignment");
+    const int row = page - PLOT_TOP / 8;
+    if(row >= 0 && row <= 4) {
+      for(unsigned x = 0; x < WIDTH; ++x) {
+        if(row) out[x] = plot_frame[(row - 1) * WIDTH + x] >> 4;
+        if(row < 4) out[x] |= plot_frame[row * WIDTH + x] << 4;
+      }
+    }
+  } else if(page >= FIRST_DIGIT_PAGE && page <= LAST_DIGIT_PAGE) {
     drawIndicatorPage(out, page, grid);
   }
 }

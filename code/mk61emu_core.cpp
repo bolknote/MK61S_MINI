@@ -31,6 +31,7 @@
 #endif
 #include "rust_types.h"
 #include "little_endian.hpp"
+#include "mk61_ref.hpp"
 #if defined(STM32F401xC) || defined(STM32F401xE) || \
     (!defined(ARDUINO) && !defined(__arm__) && !defined(__thumb__) && defined(MK61_TEST_WORD_CONTEXT))
 #include <type_traits>
@@ -1682,6 +1683,8 @@ static bool execute_far_prefix(u16 absolute) {
   return true;
 }
 
+#include "mk61_plot_core.inc"
+
 static bool execute_display_prefix(u16 absolute) {
   const u16 next = (u16) (absolute + 2U);
   u8 opcode = 0;
@@ -1694,7 +1697,9 @@ static bool execute_display_prefix(u16 absolute) {
      (!ensure_extended_bank(extended_program.active_bank) ||
       !ensure_extended_bank(next / core_61::MAX_PROGRAM_STEP))) return false;
 
-  if(opcode <= 0x0BU) {
+  if((opcode & 0xF8U) == 0x10U) {
+    if(!plot.execute(opcode)) return false;
+  } else if(opcode <= 0x0BU) {
     extended_program.cursor = opcode;
   } else if((opcode & 0xE0U) == 0x60U) {
     if(!format_segment_register((u8) (opcode & 0x0FU), (opcode & 0x10U) != 0))
@@ -1747,11 +1752,13 @@ static bool execute_display_prefix(u16 absolute) {
         if(!compose_segment_layers()) return false;
         break;
       case 0x2A: // numeric -> segment representation.
+        plot.reset();
         extended_program.segment_display = true;
         extended_program.numeric_strobe_pending = false;
         extended_program.display_revision++;
         break;
       case 0x30: // segment -> numeric representation.
+        plot.reset();
         extended_program.segment_display = false;
         extended_program.display_revision++;
         break;
@@ -2025,7 +2032,7 @@ static inline bool __attribute__((always_inline)) handle_mk61_command_prefetch_s
           u8 display_opcode = 0;
           if(core_61::read_absolute_program((u16) (absolute + 1U), display_opcode) &&
              (display_opcode == 0x0E || display_opcode == 0x54 || display_opcode == 0x55 ||
-              display_opcode == 0x56)) {
+              display_opcode == 0x56 || (display_opcode & 0xF8U) == 0x10U)) {
             // X still contains a transient ROM value at prefetch: sqrt(81)
             // can expose 81, INT can expose the original fraction. Reuse the
             // prefix's NOP just as far predicates do, in either display view.
@@ -4442,6 +4449,7 @@ void MK61Emu_SetKeyPress(const int key1, const int key2) {
       m_IK1302.key_y = 0;
       return;
     }
+    if(key1 && key2 && !core_61::is_RUN() && plot.flags) plot.reset();
     m_IK1302.key_x = (uint32_t) key1;
     m_IK1302.key_y = (uint32_t) key2;
 }
@@ -4560,7 +4568,26 @@ bool expanded_program_is_on(void) {
 }
 
 void set_expanded_program_mode(bool enable) {
+  if(!enable) plot.reset();
   expanded_program_mode = enable;
+}
+
+mk61_plot::Frame plot_frame(void) {
+  return {expanded_program_mode && !edit_program && (plot.flags & PlotState::VISIBLE)
+          ? plot.published : nullptr, plot_size};
+}
+
+bool set_plot_size(mk61_plot::Size size) {
+  using namespace mk61_plot;
+  if(size == plot_size) return true;
+  if(size.bytes() > plot_bytes ||
+     !(size == CLASSIC || size == PICO || size == OLED || size == CGRAM)) return false;
+  plot.reset();
+  // A suspended calculator may still have the old flags in a context.
+  // The pen and page stride belong to the previous surface.
+  plot.right = plot.left;
+  plot_size = size;
+  return true;
 }
 
 usize program_steps(void) {
@@ -4572,6 +4599,7 @@ u8 active_program_bank(void) {
 }
 
 void clear_extended_program_banks(void) {
+  plot.reset();
   if(extended_program.active_bank != 0) {
     u8 bank_zero[CODE_PAGE_BUFFER_SIZE] = {};
     if(extended_bank(0) != nullptr)
@@ -4698,6 +4726,8 @@ void step(void) {
     m_IK1303.key_y = 1;
     m_IK1303.key_x = m_emu.m_angle_unit;
     ::cycle();
+    if((plot.flags & PlotState::DIRTY) && !is_RUN() && !extended_program.error)
+      plot.show();
     if(m_IK1302.displayed) publish_x_to_extended_display();
     {
       MK61_PROFILE_SCOPE(dwt_profiler::Point::CORE_STEP_FINISH);
@@ -5117,7 +5147,9 @@ static bool valid_context_snapshot(const CoreContextSnapshot& snapshot) {
          snapshot.extended_active_bank < EXTENDED_BANK_COUNT &&
          snapshot.extended_return_depth <= EXTENDED_RETURN_DEPTH &&
          snapshot.extended_cursor < core_61::EXTENDED_DISPLAY_CELLS &&
-         (snapshot.extended_flags & ~0x0FU) == 0 &&
+         (snapshot.extended_flags & ~0x7FU) == 0 &&
+         (!(snapshot.extended_flags & (PlotState::DIRTY | PlotState::VISIBLE)) ||
+          (snapshot.extended_flags & PlotState::ACTIVE)) &&
          (snapshot.extended_pending_prefix == 0 ||
           ((snapshot.extended_pending_prefix & 0xC000U) != 0xC000U &&
            (snapshot.extended_pending_prefix & 0x3FFFU) != 0 &&
@@ -5284,7 +5316,7 @@ bool save_context(ContextBuffer& out) {
       (extended_program.auto_display ? 0x01U : 0U) |
       (extended_program.segment_display ? 0x02U : 0U) |
       (extended_program.error ? 0x04U : 0U) |
-      (extended_program.numeric_strobe_pending ? 0x08U : 0U);
+      (extended_program.numeric_strobe_pending ? 0x08U : 0U) | plot.flags;
   snapshot.extended_pending_prefix = extended_program.pending_prefix;
 #if MK61_CORE_WORD_CONTEXT
   memcpy(out.bytes, &snapshot, sizeof(snapshot));
@@ -5357,6 +5389,7 @@ bool restore_context(const ContextBuffer& saved) {
   extended_program.numeric_strobe_pending =
       (snapshot.extended_flags & 0x08U) != 0;
   extended_program.pending_prefix = snapshot.extended_pending_prefix;
+  plot.flags = plot.left < plot.right ? (snapshot.extended_flags & 0x70U) : 0;
   return true;
 }
 
@@ -5417,6 +5450,7 @@ bool random_seed_enabled(void) {
 }
 
 void enable(void) {
+    plot.flags = 0;
     if(extended_program.active_bank != 0) {
       if(u8* page = ensure_extended_bank(extended_program.active_bank))
         core_61::get_code_page(page);
@@ -5488,10 +5522,11 @@ u8 extended_display_cursor(void) {
 }
 
 bool restore_standard_display(void) {
-  const bool changed = !extended_program.auto_display ||
+  const bool changed = plot.flags || !extended_program.auto_display ||
       extended_program.segment_display ||
       extended_program.numeric_strobe_pending ||
       extended_program.cursor != 0;
+  plot.flags = 0;
   extended_program.cursor = 0;
   extended_program.auto_display = true;
   extended_program.segment_display = false;

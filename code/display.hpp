@@ -464,6 +464,9 @@ class MK61Display : public MK61DisplayOutput {
 
 #if MK61_ENABLE_USB_SCREEN
     bool enterUsbScreen(void);
+#if !MK61_FIXED_CALCULATOR_FACE
+    void setUsbCalculatorPlot(const u8* pixels) { usb_surface.setCalculatorPlot(pixels); }
+#endif
     void leaveUsbScreen(void);
     bool usbScreenActive(void) const { return usb_screen_active; }
     u32 displayModeRevision(void) const { return display_mode_revision; }

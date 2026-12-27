@@ -2288,6 +2288,104 @@ static void set_stack_integer(stack reg, u32 value) {
   (void)write_stack_register(reg,' ',digits,(isize)length-1);
 }
 
+static void test_indicator_plot() {
+  using namespace mk61_plot;
+  core_61::set_expanded_program_mode(true);
+  const Size original = core_61::plot_frame().size;
+  auto start = [](Size size) {
+    core_61::enable();
+    core_61::clear_extended_program_banks();
+    check_true("plot geometry", core_61::set_plot_size(size));
+  };
+  auto execute = [](std::initializer_list<u8> program) {
+    run_program(program.begin(), program.size());
+    for(unsigned i=0; i<12000 && core_61::is_RUN(); ++i) core_61::step();
+    return !core_61::is_RUN() && !core_61::extended_program_error();
+  };
+  for(auto size : {CLASSIC, OLED, CGRAM}) {
+    start(size);
+    check_true("GW, GH report indicator samples",
+        execute({0x2F,0x14,0x44,0x2F,0x15,0x50}) &&
+        read_register_decimal(4)==size.width && read_live_x()==size.height &&
+        !core_61::plot_frame().pixels);
+    start(size);
+    // Same 27 calculator steps as programs/examples/Parabola.m61. FL0
+    // counts down but GARG traverses the actual screen from left to right.
+    set_register_integer(15, 425);
+    bool ok=execute({0x2F,0x11,2,0x0B,0x0E,2,0x0E,0,0x0E,4,0x2F,0x13,
+                     0x2F,0x14,0x40,0x60,0x2F,0x16,0x0E,0x22,0x2F,0x17,
+                     0x5D,0x15,0x2F,0x12,0x50});
+    const Frame frame=core_61::plot_frame();
+    ok &= frame.pixels && read_live_reg(Y)==2 && read_live_x()==4 &&
+          read_register_decimal(0)==1 && read_register_decimal(15)==425;
+    for(unsigned i=0; ok && i<size.width; ++i) {
+      const double arg=-2.+4.*i/(size.width-1);
+      unsigned row=(unsigned)std::round((1.-arg*arg/4.)*(size.height-1));
+      ok=frame.pixel(i,row);
+    }
+    check_true("parabola covers every column and preserves X/Y and RF",ok);
+    if(size.width==40 && frame.pixels) {
+      bool match=true;
+      for(unsigned cell=0;cell<8;++cell) {
+        u8 rows[8];
+        frame.glyph(cell,rows);
+        for(unsigned y=0;y<8;++y) for(unsigned x=0;x<5;++x)
+          match &= bool(rows[y]&(16U>>x))==frame.pixel(cell*5+x,y);
+      }
+      check_true("eight CGRAM glyphs preserve all 320 pixels",match);
+    }
+    MK61Emu_SetKeyPress(3,1);
+    check_true("next calculator key dismisses plot",!core_61::plot_frame().pixels);
+  }
+  start(CLASSIC);
+  check_true("unsupported geometry rejected", !core_61::set_plot_size({80,1}) &&
+      !core_61::set_plot_size({40,16}) && core_61::plot_frame().size==CLASSIC);
+  check_true("GARG alone keeps the numeric indicator",
+      execute({1,0x2F,0x16,0x50}) && read_live_x()==191 && !core_61::plot_frame().pixels);
+  start(CLASSIC);
+  check_true("stop publishes without GSHOW after square",
+      execute({5,0x0E,0x22,0x2F,0x10,0x50}) && core_61::plot_frame().pixels &&
+      core_61::plot_frame().pixel(5,25) && read_live_reg(Y)==5 && read_live_x()==25);
+  core_61::ContextBuffer saved;
+  check_true("changing the surface discards the old stride across restore",
+      core_61::save_context(saved) && core_61::set_plot_size(CGRAM) &&
+      core_61::restore_context(saved) && !core_61::plot_frame().pixels);
+  start(CLASSIC);
+  check_true("fractional Y and X rounded once",
+      execute({2,0x0A,5,0x0E,7,0x0A,4,0x2F,0x10,0x50}) &&
+      core_61::plot_frame().pixels && core_61::plot_frame().pixel(3,7));
+  start(CLASSIC);
+  check_true("polyline break on out-of-window point",
+      execute({0x2F,0x11,0,0x0E,0,0x2F,0x10,0x0E,1,0x0B,0x2F,0x17,
+               0x0E,1,0,0x0E,1,0,0x2F,0x17,0x50}) &&
+      core_61::plot_frame().pixels && core_61::plot_frame().pixel(0,0) &&
+      core_61::plot_frame().pixel(10,10) && !core_61::plot_frame().pixel(5,5));
+  start(CLASSIC);
+  check_true("GSHOW stays atomic on later error",
+      !execute({1,0x0E,2,0x2F,0x10,0x2F,0x12,0x2F,0x11,0x2F,0x0C,0x50}) &&
+      core_61::plot_frame().pixels && core_61::plot_frame().pixel(1,2));
+  check_true("standard display restores numeric view",
+      core_61::restore_standard_display() && !core_61::plot_frame().pixels);
+  start(CLASSIC);
+  check_true("invalid window fails",!execute({0,0x0E,0,0x0E,0,0x0E,1,0x2F,0x13,0x50}));
+  start(CLASSIC);
+  check_true("zero counter fails",!execute({0,0x2F,0x16,0x50}));
+  start(CLASSIC);
+  check_true("oversized counter fails",!execute({1,9,3,0x2F,0x16,0x50}));
+  start(CLASSIC);
+  check_true("nonintegral counter fails",!execute({1,0x0A,5,0x2F,0x16,0x50}));
+  start(CLASSIC);
+  u8 page[112]={0x1F,0x51,0x01,0x11};
+  page[111]=0x2F;
+  core_61::write_absolute_program(112,0x10);
+  core_61::write_absolute_program(113,0x50);
+  set_stack_integer(Y,191); set_stack_integer(X,31);
+  check_true("plot across bank seam and context restore",
+      run_program(page,sizeof(page),true) && core_61::plot_frame().pixels &&
+      core_61::plot_frame().pixel(191,31));
+  start(original);
+}
+
 static void test_program_data_and_segment_points(void) {
   std::printf("program data tables, immediate registers and segment points:\n");
   bool reads_ok=true, immediates_ok=true, points_ok=true, invalid_ok=true;
@@ -3177,6 +3275,7 @@ int main(void) {
   test_far_condition_writeback();
   test_far_loop_x2();
   test_display_strobe_writeback();
+  test_indicator_plot();
   test_extended_opcode_matrix();
   test_packed_segment_frames();
   test_segment_sprite_load();

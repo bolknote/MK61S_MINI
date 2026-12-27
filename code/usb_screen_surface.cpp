@@ -105,6 +105,8 @@ void Surface::begin(TextProfile profile, bool preserve_text, u8 cols) {
   fullscreen_bitmap_active_ = false;
 #if MK61_FIXED_CALCULATOR_FACE
   calculator_face_active_ = false;
+#else
+  calculator_plot_ = nullptr;
 #endif
   cursor_underline_ = false;
   cursor_blink_ = false;
@@ -166,6 +168,8 @@ void Surface::clear(void) {
 #if MK61_FIXED_CALCULATOR_FACE
   calculator_face_active_ = false;
   fullscreen_bitmap_active_ &= (u8) ~2U;
+#else
+  calculator_plot_ = nullptr;
 #endif
   grid_.reset(profile_.rows, grid_.cols());
   grid_.markAll();
@@ -859,6 +863,9 @@ void Surface::render(void) {
   }
   const u8 left_margin = wide_text ? 2U : 0U;
   for(u8 row = 0; row < grid_.rows(); row++) {
+#if !MK61_FIXED_CALCULATOR_FACE
+    if(calculator_plot_ && row != 0) break;
+#endif
     if(!full) {
       if(!grid_.dirtyMask(row))continue;
       fillRect(0,rowTop(row),WIDTH,rowPitch(row),false);
@@ -878,6 +885,9 @@ void Surface::render(void) {
     }
     if(storage_io_process) storage_io_process();
   }
+#if !MK61_FIXED_CALCULATOR_FACE
+  if(calculator_plot_) memcpy(framebuffer_ + 4 * WIDTH, calculator_plot_, 4 * WIDTH);
+#endif
   drawOverlay();
 }
 

@@ -31,6 +31,8 @@ struct Snapshot {
     char stack_values[3][INDICATOR_STRING_LENGTH] = {};
     u8 segments[12] = {};
     bool segmented = false;
+    mk61_plot::Frame plot{};
+    u32 plot_revision = 0;
     const char* last_key = "READY";
     AngleUnit angle = DEGREE;
     u8 ip = 0;

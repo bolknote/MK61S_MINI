@@ -26,6 +26,7 @@
 
 #include <stdint.h>
 #include "rust_types.h"
+#include "mk61_plot.hpp"
 #include <stdbool.h>
 #include "firmware_optimization.hpp"
 
@@ -443,6 +444,10 @@ namespace core_61 {
   extern void publish_x_to_extended_display(void);
   extern bool extended_program_error(void);
   extern void clear_extended_program_error(void);
+  // Published storage belongs to the core and remains valid until reset or
+  // the next publication. The working frame is never visible to the UI.
+  extern mk61_plot::Frame plot_frame(void);
+  extern bool set_plot_size(mk61_plot::Size size);
 }
 
 /*

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check 1F execution and all 2F segment planes on the real USB Screen.
+"""Check 1F execution, the 2F segment planes and plotting on the real USB Screen.
 
 This test replaces the volatile calculator program and X. It does not write C6
 or firmware. The target is pinned by public and build IDs, and the program is
@@ -32,8 +32,9 @@ def command(port: ScreenPort, text: str) -> str:
     return report
 
 
-def expect_x(port: ScreenPort, value: int, ip: int | None = None) -> None:
-    deadline = time.monotonic() + 5
+def expect_x(port: ScreenPort, value: int, ip: int | None = None,
+             timeout: float = 5) -> None:
+    deadline = time.monotonic() + timeout
     last = ""
     while time.monotonic() < deadline:
         last = command(port, "stk")
@@ -101,6 +102,42 @@ def run_display_sequence(port: ScreenPort, code: str, value: int,
             any(cell(frame, index)) for index in range(CELL_COUNT)
             if index != position):
         raise AssertionError(f"wrong final USB Screen frame for {code}")
+    return frame
+
+
+def run_plot_point(port: ScreenPort) -> bytes:
+    # 2.5 ENTER 7.4 PLOT GH STOP. Stop publishes the point without GSHOW.
+    frame = run_final_frame(port, "020A050E070A042F102F1550", 32)
+    lit = [(x, y) for y in range(28, 60) for x in range(FRAME_WIDTH)
+           if frame[y // 8 * FRAME_WIDTH + x] & (1 << (y % 8))]
+    if lit != [(3, 35)]:
+        raise AssertionError(f"expected only (3, 35) after PLOT, got {lit[:10]}")
+    return frame
+
+
+def run_parabola(port: ScreenPort) -> bytes:
+    example = Path(__file__).resolve().parents[1] / "programs/examples/Parabola.m61"
+    lines = example.read_text(encoding="ascii").splitlines()
+    if (lines[0] != "reinit" or lines[-1] != "run" or
+            not all(re.fullmatch(r"hin \d{4} (?:[0-9A-F]{2})+", line)
+                    for line in lines[1:-1])):
+        raise AssertionError("unexpected loader in Parabola.m61")
+    start = len(port.frames)
+    for line in lines:
+        command(port, line)
+    expect_x(port, 4, ip=27, timeout=120)
+    port.pump(1.0)
+    if len(port.frames) <= start:
+        raise AssertionError("no USB Screen frame for Parabola.m61")
+    frame = port.frames[-1]
+    for col in range(FRAME_WIDTH):
+        x = -2 + 4 * col / (FRAME_WIDTH - 1)
+        row = 28 + round((1 - x * x / 4) * 31)
+        # The slope is below one pixel per column on Classic.
+        lit = [y for y in range(28, 60)
+               if frame[y // 8 * FRAME_WIDTH + col] & (1 << (y % 8))]
+        if lit != [row]:
+            raise AssertionError(f"parabola column {col}: expected {row}, got {lit}")
     return frame
 
 
@@ -199,6 +236,10 @@ def main() -> int:
                 port, "2F0B2F2A2F50072F520850", 8, 11, planes[3])
             png(resumed, args.output_dir / "resumed-eight-pos11.png")
             print("2F resume republishes later X changes: OK", flush=True)
+
+            png(run_plot_point(port), args.output_dir / "point.png")
+            png(run_parabola(port), args.output_dir / "parabola.png")
+            print("Parabola.m61 covers all 192 indicator columns: OK", flush=True)
 
             health = command(port, "df")
             if (f"expected=0x{identity.build}" not in health or

@@ -124,6 +124,8 @@ Snapshot Calculator::snapshot() const {
     std::strncpy(result.indicator, MK61Emu_GetIndicatorStr(nullptr),
                  sizeof(result.indicator) - 1);
     core_61::update_indicator(result.face_indicator, symbols);
+    result.plot = core_61::plot_frame();
+    if(result.plot.pixels) result.plot_revision = core_61::extended_display_revision();
     if(const u8* masks = core_61::segment_display_frame()) {
         std::memcpy(result.segments, masks, sizeof(result.segments));
         result.segmented = true;

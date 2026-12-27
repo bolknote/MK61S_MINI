@@ -321,7 +321,8 @@ void lcd_std_display_redraw(void) { // Принудительная отрисо
     main_lcd().cursorOff();
 #if defined(MK61_LCD1602_A00) || defined(MK61_LCD1602_A02) || \
     defined(MK61_OLED1602_WS0010)
-    if(core_61::extended_display_segmented() && !core_61::edit_program) {
+    if(core_61::extended_display_segmented() && !core_61::edit_program &&
+       !core_61::plot_frame().pixels) {
       // Keep normal calculator labels out of the segment view. Character
       // panels borrow CGRAM; a qualified WS0010 uses GDRAM instead.
       main_lcd().clear();
@@ -341,9 +342,76 @@ void lcd_std_display_redraw(void) { // Принудительная отрисо
     mk61_display_refresh();
 }
 
+#if defined(MK61_DISPLAY_LCD1602)
+// Eight slots are just enough for a continuous 40x8 logical strip. Use
+// ROM letters for the angle while CGRAM contains the graph instead of Cyrillic.
+static void draw_calculator_plot(mk61_plot::Frame frame) {
+  auto& lcd = main_lcd();
+  const u32 revision = core_61::extended_display_revision();
+  const bool running = core_61::is_RUN();
+  static bool was_running;
+  const bool changed = was_running != running;
+  was_running = running;
+#if MK61_ENABLE_USB_SCREEN
+  if(lcd.usbScreenActive()) {
+    if(!segment_lcd_active || segment_lcd_revision != revision)
+      lcd.setUsbCalculatorPlot(frame.pixels);
+    segment_lcd_revision = revision;
+    segment_lcd_active = true;
+    return;
+  }
+#endif
+#if defined(MK61_OLED1602_WS0010) && MK61_WS0010_GRAPHICS_100X16
+  if(lcd.ws0010GraphicsOwner() != ws0010::GraphicsOwner::NONE &&
+     !segment_ws_graphics_active) return;
+  if(segment_ws_graphics_active && !changed && segment_ws_revision == revision &&
+     lcd.ws0010GraphicsOwner() == ws0010::GraphicsOwner::API) return;
+  if(changed) release_segment_ws_graphics();
+#else
+  if(segment_lcd_active && !changed && segment_lcd_revision == revision) return;
+#endif
+  lcd.setCursor(0, 0);
+  lcd.print(running ? "RUN  " : "     ");
+  const auto angle = MK61Emu_GetAngleUnit();
+  lcd.setCursor(6, 0);
+  lcd.print(angle == RADIAN ? "RAD" : angle == DEGREE ? "DEG" : "GRD");
+#if defined(MK61_OLED1602_WS0010) && MK61_WS0010_GRAPHICS_100X16
+  u8 bitmap[segment_ws0010::FRAME_BYTES] = {};
+  if(!lcd.copyTextBitmap(bitmap, sizeof(bitmap), 0, 1)) return;
+  memcpy(bitmap + segment_ws0010::WIDTH, frame.pixels, segment_ws0010::WIDTH);
+  if(lcd.showWs0010GraphicsFrame(bitmap, sizeof(bitmap))) {
+    segment_ws_graphics_active = true;
+    segment_ws_revision = revision;
+  } else if(lcd.ws0010GraphicsOwner() == ws0010::GraphicsOwner::API) {
+    (void)lcd.endWs0010Graphics();
+    segment_ws_graphics_active = false;
+  }
+#else
+  for(u8 slot = 0; slot < 8; ++slot) {
+    u8 rows[8];
+    frame.glyph(slot, rows);
+    lcd.createChar(slot, rows);
+  }
+  lcd.setCursor(0, 1);
+  lcd.print("    ");
+  for(u8 slot = 0; slot < 8; ++slot) lcd.write(slot);
+  lcd.print("    ");
+  segment_lcd_active = true;
+  segment_lcd_revision = revision;
+#endif
+}
+#endif
+
 void mk61_display_refresh(void) {
   MK61_PROFILE_SCOPE(dwt_profiler::Point::DISPLAY_UPDATE);
   MK61DisplayUpdate update(main_lcd());
+#if defined(MK61_DISPLAY_LCD1602)
+  const auto graph = core_61::plot_frame();
+  if(graph.pixels) {
+    draw_calculator_plot(graph);
+    return;
+  }
+#endif
 #if defined(MK61_LCD1602_A00) || defined(MK61_LCD1602_A02) || \
     defined(MK61_OLED1602_WS0010)
   if(core_61::extended_display_segmented() && !core_61::edit_program) {
@@ -429,6 +497,7 @@ void mk61_display_refresh(void) {
   // model as a twelve-position calculator face with its own font choice,
   // independent of the UI font and external FMK files.
   main_lcd().beginCalculatorFace();
+  calculator_face::setPlotFrame(core_61::plot_frame().pixels);
   calculator_face::setSegmentFrame(core_61::segment_display_frame());
   static u32 last_rendered_extended_display_revision = ~0UL;
   const u32 revision = core_61::extended_display_revision();
@@ -1245,6 +1314,10 @@ void  loop() {
   const u32 next_display_mode_revision = main_lcd().displayModeRevision();
   if(next_display_mode_revision != top_level_display_mode_revision) {
     top_level_display_mode_revision = next_display_mode_revision;
+#if defined(MK61_DISPLAY_LCD1602) && MK61_ENABLE_USB_SCREEN
+    core_61::set_plot_size(main_lcd().usbScreenActive() ? mk61_plot::CLASSIC :
+        (MK61_WS0010_GRAPHICS_100X16 ? mk61_plot::OLED : mk61_plot::CGRAM));
+#endif
     // Главное меню работает неблокирующим hook-обработчиком и потому не
     // проходит через class_menu::wait_key(), где модальные меню замечают смену
     // поверхности. Без явной перерисовки USB Screen сначала показывает

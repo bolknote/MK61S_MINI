@@ -873,11 +873,34 @@ void test_fixed_calculator_face() {
   display.invalidateCalculatorFace();
   expectFrame(expected);
 
+  // The graph replaces all digits, including decimal points, but leaves
+  // every pixel outside the indicator identical to the calculator face.
+  u8 plot[192*4] = {};
+  plot[0]=1; plot[192+73]=0x81; plot[192*4-1]=0x80;
+  Frame graphed = expected;
+  for(unsigned y=28; y<60; ++y) for(unsigned x=0; x<192; ++x) {
+    auto& column = graphed[y/8*192+x];
+    const unsigned bit=1U<<(y%8);
+    if(plot[(y-28)/8*192+x] & (1U<<((y-28)%8))) column |= bit;
+    else column &= ~bit;
+  }
+  calculator_face::setPlotFrame(plot);
+  display.invalidateCalculatorFace();
+  expectFrame(graphed);
+  calculator_face::setPlotFrame(nullptr);
+  display.invalidateCalculatorFace();
+  expectFrame(expected);
+
 #if MK61_ENABLE_USB_SCREEN
   assert(display.enterUsbScreen());
   assert(display.usbScreenActive() && display.calculatorFaceActive());
   assert(std::memcmp(display.usbScreenFramebuffer(), expected.data(),
                      expected.size()) == 0);
+  calculator_face::setPlotFrame(plot);
+  display.invalidateCalculatorFace();
+  display.flush();
+  assert(std::memcmp(display.usbScreenFramebuffer(), graphed.data(),graphed.size())==0);
+  calculator_face::setPlotFrame(nullptr);
   calculator_face::setSegmentFrame(raw_masks);
   display.invalidateCalculatorFace();
   display.flush();

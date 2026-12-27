@@ -95,6 +95,13 @@ class Surface {
     bool calculatorFaceSelected(void) const {
       return calculator_face_active_ || (fullscreen_bitmap_active_ & 2U) != 0;
     }
+#else
+    // On character boards USB has its own graphics indicator. Keep the
+    // status row in the normal font, even while the plot replaces X.
+    void setCalculatorPlot(const u8* pixels) {
+      calculator_plot_ = pixels;
+      markDirty();
+    }
 #endif
 
     // Восстанавливает только что запущенную USB-поверхность из логического
@@ -171,6 +178,8 @@ class Surface {
     u8 fullscreen_bitmap_active_;
 #if MK61_FIXED_CALCULATOR_FACE
     bool calculator_face_active_;
+#else
+    const u8* calculator_plot_ = nullptr;
 #endif
     usize update_depth_;
     bool cursor_underline_;

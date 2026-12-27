@@ -146,6 +146,52 @@ void picocalc_m61_test() {
   until(calc, [] { return !m61_text::active(); });
   assert(reg(4) == 17);
 
+  // Load the shipped calculator program from FAT. Both screens retain the
+  // calculator status area and use the indicator for the graph.
+  reset(calc, services);
+  asset("programs/examples/Parabola.m61", "/M61 Tests/Parabola.m61");
+  assert(script::start("/M61 Tests/Parabola.m61"));
+  until(calc, [] { return !m61_text::active(); });
+  {
+    auto model = calc.snapshot();
+    assert(!m61_text::display_owned() && !services.active());
+    assert(model.plot.pixels && model.plot.size.width == 312 && model.plot.size.height == 35);
+    for (unsigned col = 0; col < 312; ++col) {
+      const double arg = -2.0 + 4.0 * col / 311;
+      const unsigned row = (unsigned)((1.0 - arg * arg / 4.0) * 34 + 0.5);
+      assert(model.plot.pixel(col, row));
+    }
+    Ui ui;
+    ui.init(Settings{});
+    Screen screen;
+    screen.render(model, true, &ui, &services);
+    u8 usb[1536];
+    screen.logical_frame(ui, services, usb);
+    assert((usb[3*192] & 16) && (usb[3*192+191] & 16) && (usb[7*192+95] & 8));
+    std::vector<u8> before(screen.data(),screen.data()+Screen::BYTES);
+    for(unsigned row=0; row<35; ++row) for(unsigned col=0; col<312; ++col)
+      assert(screen.pixel(col+4,row+78)==model.plot.pixel(col,row));
+    model.plot = {};
+    model.plot_revision = 0;
+    assert(screen.render(model,true,&ui,&services));
+    for(unsigned row=0; row<320; ++row) if(row<78 || row>=113)
+      assert(!std::memcmp(before.data()+row*Screen::STRIDE,
+                          screen.data()+row*Screen::STRIDE, Screen::STRIDE));
+
+    // PLOT(0.6, 0.48) lands on (1, 1). Rounding in logical coordinates
+    // before scaling would yield (2, 0). USB must keep this isolated point.
+    reset(calc, services);
+    source("/M61 Tests/point.m61", "reinit\nhin 0000 000A060E000A04082F1050\nrun\n");
+    assert(script::start("/M61 Tests/point.m61"));
+    until(calc, [] { return !m61_text::active(); });
+    model = calc.snapshot();
+    assert(model.plot.pixels && model.plot.pixel(1,1) && !model.plot.pixel(2,0));
+    assert(screen.render(model, true, &ui, &services));
+    assert(screen.pixel(5,79) && !screen.pixel(6,78));
+    screen.logical_frame(ui, services, usb);
+    assert(usb[3*192+1] & (1 << 5));
+  }
+
   for (const char *program : {"2F0C", "011F2F"}) {
     reset(calc, services);
     const auto text = std::string("hin 0000 ") + program + "\nrun\nR4= 17\nret\n";

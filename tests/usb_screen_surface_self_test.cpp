@@ -534,6 +534,24 @@ static void test_cooperative_capture_keeps_surface_binding() {
 }
 
 int main(void) {
+#if !MK61_FIXED_CALCULATOR_FACE
+  {
+    u8 bitmap[usb_screen::FRAME_BYTES]={}, plot[192*4]={};
+    TEST_SURFACE(surface,bitmap);
+    surface.begin(usb_screen::profile5x8());
+    surface.writeByte('R');
+    surface.flush(0);
+    u8 status[192];
+    memcpy(status,bitmap,sizeof(status));
+    plot[0]=1; plot[sizeof(plot)-1]=128;
+    surface.setCalculatorPlot(plot);
+    surface.flush(1);
+    assert(!memcmp(bitmap,status,sizeof(status)) && !memcmp(bitmap+192*4,plot,sizeof(plot)));
+    surface.clear();
+    surface.flush(2);
+    assert(!pixel(surface,0,32) && !pixel(surface,191,63));
+  }
+#endif
   test_cooperative_capture_keeps_surface_binding();
 #if MK61_SHARED_SCREEN_GRID
   test_shared_grid_identity_and_alias_seed();
