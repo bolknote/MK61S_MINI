@@ -20,6 +20,7 @@
 | FOCAL (новая VM-версия) | [Markdown](src/MK61s-mini-FOCAL.md) | [PDF](MK61s-mini-FOCAL.pdf) |
 | TinyBASIC | [Markdown](src/MK61s-mini-TinyBASIC.md) | [PDF](MK61s-mini-TinyBASIC.pdf) |
 | Сценарии M61 | [Markdown](src/MK61s-mini-M61.md) | [PDF](MK61s-mini-M61.pdf) |
+| Расширенные команды МК-61, банки памяти и индикатор | [Markdown](src/MK61s-mini-Extended-Opcodes.md) | [PDF](MK61s-mini-Extended-Opcodes.pdf) |
 | Команда trap M61 | [Markdown](src/MK61s-mini-M61-Trap.md) | [PDF](MK61s-mini-M61-Trap.pdf) |
 | Консоль CHIP-8 | [Markdown](src/MK61s-mini-CHIP8.md) | [PDF](MK61s-mini-CHIP8.pdf) |
 | Изображения WBMP | [Markdown](src/MK61s-mini-WBMP.md) | [PDF](MK61s-mini-WBMP.pdf) |

@@ -93,6 +93,7 @@ static constexpr u8 RETURN_STACK_DEPTH = SCRIPT_STACK_DEPTH + 1;
 enum class RunnerState : u8 {
   IDLE,
   EXECUTING,
+  STARTING_RUN,
   WAIT_RUN_STOP,
   WAIT_TIME,
   WATCH_EVENTS
@@ -231,6 +232,7 @@ static u16 script_id = program_store::INVALID_ID;
 static u16 script_len = 0;
 static u16 script_pos = 0;
 static u16 script_line = 1;
+static u16 run_line = 0;
 #if MK61_STM32_SRAM_BIT_BAND_AVAILABLE
 static volatile u8 active_traps[TRAP_BITMAP_SIZE] = {};
 #else
@@ -1548,22 +1550,43 @@ static bool open_store_script(u16 id) {
 
 // Запуск загруженной программы прямо на ядре, ожидание останова — асинхронно
 // из service(). Клавиши через буфер клавиатуры терялись бы при выходе из меню.
-static bool start_current_program(u8 start_address) {
-  if(trap_context_valid()) return false;
+static bool start_current_program(i32 start_address, u16 line_number) {
   const usize steps = core_61::program_steps();
-  if(start_address >= steps) return false;
-  for(u8 address = 0; address < TRAP_ADDRESS_COUNT; address++) {
-    if(trap_is_active(address) && address >= steps) return false;
-  }
-  runner_state = RunnerState::WAIT_RUN_STOP;
-  // Взводим исполнитель до последнего скрытого шага С/П: один шаг ядра может
-  // дойти до первого кода программы, особенно в режиме MAXIMUM.
-  hidden_start_loaded_program(start_address);
-  if(!core_61::is_RUN()) {
-    runner_state = RunnerState::EXECUTING;
+  if(start_address < 0 || (usize) start_address >= steps) {
+    line_error_message = PT("run address is outside current program memory");
     return false;
   }
-  mk61_program_started();
+  if(trap_context_valid()) {
+    line_error_message = PT("cannot run calculator from a trap handler");
+    return false;
+  }
+  for(usize address = steps; address < TRAP_ADDRESS_COUNT; address++) {
+    if(trap_is_active((u8) address)) {
+      line_error_message = PT("active trap address is outside current program memory");
+      return false;
+    }
+  }
+  // Скрытое нажатие С/П может успеть выполнить и первый код, и останов.
+  // Граница первой команды отличает такой останов от неудачного запуска.
+  runner_state = RunnerState::STARTING_RUN;
+  core_61::clear_extended_program_error();
+  hidden_start_loaded_program((u8) start_address);
+  if(core_61::is_RUN()) {
+    run_line = line_number;
+    runner_state = RunnerState::WAIT_RUN_STOP;
+    mk61_program_started();
+    return true;
+  }
+  if(core_61::extended_program_error()) {
+    line_error_message = PT("MK-61 extension error");
+    return false;
+  }
+  if(runner_state == RunnerState::STARTING_RUN) {
+    line_error_message = PT("calculator did not start");
+    return false;
+  }
+  core_61::clear_displayed();
+  runner_state = RunnerState::EXECUTING;
   return true;
 }
 
@@ -1666,6 +1689,8 @@ static bool enter_pending_bind(void) {
 
 static bool program_boundary_hook(
     const core_61::Mk61ProgramBoundaryContext& context, void* user_data) {
+  if(runner_state == RunnerState::STARTING_RUN)
+    runner_state = RunnerState::WAIT_RUN_STOP;
   if(core_61::is_RUN() && timer_bind_due()) {
     timer_boundary_ready = true;
     return true;
@@ -2019,10 +2044,10 @@ bool clear_bindings_and_traps(void) {
 // и скриптового режимов). Сценарию терминал возвращает только действия,
 // влияющие на поток выполнения: run, open, load, переходы по меткам и reinit.
 static bool execute_script_result(const terminal_protocol::Result& result,
-                                  PreparedLine* prepared);
+                                  PreparedLine* prepared, u16 line_number);
 
 static bool execute_script_line(const char* raw_line,
-                               PreparedLine* prepared = nullptr) {
+                               PreparedLine* prepared, u16 line_number) {
 #if !defined(M61_TEXT_HOST_TEST) && !defined(MK61_CORE_STANDALONE)
   MK61_RUNTIME_PROFILE_SCOPE(dwt_profiler::Point::M61_COMMAND);
 #endif
@@ -2107,11 +2132,11 @@ static bool execute_script_line(const char* raw_line,
 
   const terminal_protocol::Result result =
       terminal_script::execute(line, trap_context_valid());
-  return execute_script_result(result, prepared);
+  return execute_script_result(result, prepared, line_number);
 }
 
 static bool execute_script_result(const terminal_protocol::Result& result,
-                                  PreparedLine* prepared) {
+                                  PreparedLine* prepared, u16 line_number) {
   switch(result.kind) {
     case terminal_protocol::ResultKind::OK:
       return true;
@@ -2121,16 +2146,7 @@ static bool execute_script_result(const terminal_protocol::Result& result,
         return false;
       }
       // Older callers use action(RUN_PROGRAM, ""), whose key is -1.
-      const i32 address = result.key == -1 ? 0 : result.key;
-      if(address < 0 || (usize) address >= core_61::program_steps()) {
-        line_error_message = PT("run address is outside current program memory");
-        return false;
-      }
-      if(start_current_program((u8) address)) return true;
-      line_error_message = trap_context_valid()
-          ? PT("cannot run calculator from a trap handler")
-          : PT("active trap address is outside current program memory");
-      return false;
+      return start_current_program(result.key == -1 ? 0 : result.key, line_number);
     }
     case terminal_protocol::ResultKind::OPEN_FILE:
       switch(open_referenced_file(result.args, prepared)) {
@@ -2214,7 +2230,7 @@ static bool execute_script_result(const terminal_protocol::Result& result,
 }
 
 #if MK61_M61_PREPARED_CACHE
-static bool execute_prepared_line(PreparedLine* cached, char* line) {
+static bool execute_prepared_line(PreparedLine* cached, char* line, u16 line_number) {
 #if !defined(M61_TEXT_HOST_TEST) && !defined(MK61_CORE_STANDALONE)
   MK61_RUNTIME_PROFILE_SCOPE(dwt_profiler::Point::M61_COMMAND);
 #endif
@@ -2229,16 +2245,16 @@ static bool execute_prepared_line(PreparedLine* cached, char* line) {
     switch(terminal_script::evaluate_if(entry.condition, trap_context_valid())) {
       case terminal_script::IfResult::FALSE: return true;
       case terminal_script::IfResult::ERROR:
-        return execute_script_result(terminal_protocol::Result::error(), cached);
+        return execute_script_result(terminal_protocol::Result::error(), cached, line_number);
       case terminal_script::IfResult::TRUE: offset = entry.tail_offset; break;
       case terminal_script::IfResult::FALLBACK:
         copy_prepared_line(entry, 0, line);
-        return execute_script_line(line, cached);
+        return execute_script_line(line, cached, line_number);
     }
   }
   copy_prepared_line(entry, offset, line);
   return execute_script_result(terminal_script::execute(
-      skip_spaces(line), trap_context_valid()), cached);
+      skip_spaces(line), trap_context_valid()), cached, line_number);
 }
 #endif
 
@@ -2246,6 +2262,11 @@ void service(void) {
 #if !defined(M61_TEXT_HOST_TEST) && !defined(MK61_CORE_STANDALONE)
   MK61_RUNTIME_PROFILE_SCOPE(dwt_profiler::Point::M61_RUNNER);
 #endif
+  if(runner_state == RunnerState::WAIT_RUN_STOP && core_61::is_CALC() &&
+     core_61::extended_program_error()) {
+    fail_script(PT("MK-61 extension error"), run_line);
+    return;
+  }
   const bool dispatch_timer = timer_bind_due() &&
       (!core_61::is_RUN() || timer_boundary_ready);
   if(runner_state == RunnerState::WAIT_TIME) {
@@ -2341,7 +2362,7 @@ void service(void) {
       cached = find_prepared_line();
     }
     if(cached) {
-      executed = execute_prepared_line(cached, line);
+      executed = execute_prepared_line(cached, line, line_number);
     } else {
       const u16 start = script_pos;
 #endif
@@ -2353,7 +2374,7 @@ void service(void) {
 #if MK61_M61_PREPARED_CACHE
       prepared = remember_prepared_line(line, start, script_line != line_number);
 #endif
-      executed = execute_script_line(line, prepared);
+      executed = execute_script_line(line, prepared, line_number);
 #if MK61_M61_PREPARED_CACHE
     }
 #endif

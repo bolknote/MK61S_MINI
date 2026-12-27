@@ -5511,6 +5511,10 @@ bool extended_program_error(void) {
   return extended_program.error;
 }
 
+void clear_extended_program_error(void) {
+  extended_program.error = false;
+}
+
 void  set_code_page(const uint8_t* page) {
   if(page == NULL) return;
   const usize active_ring_size = core_61::ring_size();

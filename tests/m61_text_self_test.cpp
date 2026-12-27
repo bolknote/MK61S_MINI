@@ -49,6 +49,9 @@ static AngleUnit host_angle_unit = DEGREE;
 static AngleUnit saved_context_angle = DEGREE;
 static u32 fake_millis = 0;
 static int program_start_count = 0;
+enum class StartResult { RUNNING, STOPPED, EXTENSION_ERROR, NOT_STARTED };
+static StartResult start_result = StartResult::RUNNING;
+static bool extension_error = false;
 static std::vector<u8> program_start_addresses;
 static u32 program_started_at = 0;
 static std::vector<std::string> executed_lines;
@@ -171,6 +174,8 @@ bool write_absolute_program(u16 address, u8 value) {
 }
 
 usize program_steps(void) { return active_program_steps; }
+bool extended_program_error(void) { return extension_error; }
+void clear_extended_program_error(void) { extension_error = false; }
 
 void get_code_page(uint8_t* page) {
   std::memset(page, 0, CODE_PAGE_BUFFER_SIZE);
@@ -263,7 +268,14 @@ AngleUnit MK61Emu_GetAngleUnit(void) {
 void hidden_start_loaded_program(u8 address) {
   program_start_addresses.push_back(address);
   core_61::set_IP(address);
+  if(start_result == StartResult::NOT_STARTED) return;
   m_IK1302.comma = core_61::COMMA_RUN_POSITION;
+  if(start_result == StartResult::RUNNING) return;
+  const u8 opcode = start_result == StartResult::STOPPED ? 0x50 : 0x2F;
+  assert(boundary_hook);
+  if(boundary_hook({address, opcode}, boundary_user_data)) return;
+  if(start_result == StartResult::EXTENSION_ERROR) extension_error = true;
+  m_IK1302.comma = 0;
 }
 
 void mk61_program_started(void) {
@@ -504,6 +516,8 @@ static void reset_host(void) {
   saved_context_angle = DEGREE;
   fake_millis = 0;
   program_start_count = 0;
+  start_result = StartResult::RUNNING;
+  extension_error = false;
   program_start_addresses.clear();
   program_started_at = 0;
   executed_lines.clear();
@@ -1135,6 +1149,57 @@ static void test_run_waits_and_reports_later_failure(void) {
   assert(error.line == 2);
 }
 
+static void test_run_stop_and_extension_errors(void) {
+  reset_host();
+  start_result = StartResult::STOPPED;
+  extension_error = true; // Left by a previous program.
+  add_script("SHORT", "run\nok\nret\n");
+  assert(m61_text::load_program("SHORT"));
+  assert(!m61_text::active() && !extension_error);
+  assert(program_start_count == 0 && executed_commands == 3);
+
+  reset_host();
+  start_result = StartResult::NOT_STARTED;
+  add_script("FAIL", "run\n");
+  assert(!m61_text::load_program("FAIL"));
+  assert(std::strcmp(require_error().message, "calculator did not start") == 0);
+
+  for(auto result : {StartResult::RUNNING, StartResult::EXTENSION_ERROR}) {
+    for(const char* tail : {"\nok\nret\n", ""}) {
+      reset_host();
+      start_result = result;
+      add_script("INVALID", std::string("ok\nrun") + tail);
+      if(result == StartResult::RUNNING) {
+        assert(m61_text::load_program("INVALID"));
+        extension_error = true;
+        m_IK1302.comma = 0;
+        m61_text::service();
+      } else {
+        assert(!m61_text::load_program("INVALID"));
+      }
+      const auto error = require_error();
+      assert(std::strcmp(error.script, "INVALID") == 0 && error.line == 2);
+      assert(std::strcmp(error.message, "MK-61 extension error") == 0);
+      assert(!m61_text::active() && extension_error && executed_commands == 2);
+    }
+  }
+
+  // A trap on the first instruction runs before that instruction can fail.
+  reset_host();
+  start_result = StartResult::EXTENSION_ERROR;
+  add_script("FIRST", "trap 0 run :handler\nrun\nret\n:handler\nok\nret\n");
+  assert(m61_text::load_program("FIRST"));
+  assert(m61_text::calculator_suspended() && !extension_error);
+  m61_text::service();
+  assert(context_saves == 1 && context_restores == 1);
+  assert(!fire_program_boundary(0, 0x2F));
+  extension_error = true;
+  m_IK1302.comma = 0;
+  m61_text::service();
+  const auto error = require_error();
+  assert(error.line == 2 && std::strcmp(error.message, "MK-61 extension error") == 0);
+}
+
 static void test_run_address_waits_and_preserves_default_start(void) {
   reset_host();
   add_script("ENTRY", "run 08\nok\nrun\nret\n");
@@ -1507,7 +1572,8 @@ static void test_invalid_traps_fail_before_or_at_run(void) {
   assert(!m61_text::load_program("CLASSIC"));
   error = require_error();
   assert(error.line == 2);
-  assert(std::strstr(error.message, "outside current program memory") != nullptr);
+  assert(std::strcmp(error.message, "active trap address is outside current program memory") == 0);
+  assert(program_start_addresses.empty());
 
   reset_host();
   active_program_steps = core_61::MAX_PROGRAM_STEP;
@@ -2424,6 +2490,7 @@ int main(void) {
   test_prepared_open_keeps_complex_relative_paths_uncached();
   test_label_reference_rejects_trailing_tokens();
   test_run_waits_and_reports_later_failure();
+  test_run_stop_and_extension_errors();
   test_run_address_waits_and_preserves_default_start();
   test_run_address_limits_and_named_file();
   test_m61_run_uses_common_program_start_hook();

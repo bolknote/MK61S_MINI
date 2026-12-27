@@ -442,6 +442,7 @@ namespace core_61 {
   extern bool restore_standard_display(void);
   extern void publish_x_to_extended_display(void);
   extern bool extended_program_error(void);
+  extern void clear_extended_program_error(void);
 }
 
 /*

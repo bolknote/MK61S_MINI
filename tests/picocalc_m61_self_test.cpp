@@ -139,6 +139,26 @@ void picocalc_m61_test() {
   until(calc, [] { return !m61_text::active(); });
   assert(x() == 3 && reg(4) == 17);
 
+  // The hidden RUN key can execute the first instruction before returning.
+  reset(calc, services);
+  source("/M61 Tests/stop.m61", "hin 0000 50\nrun\nR4= 17\nret\n");
+  assert(script::start("/M61 Tests/stop.m61"));
+  until(calc, [] { return !m61_text::active(); });
+  assert(reg(4) == 17);
+
+  for (const char *program : {"2F0C", "011F2F"}) {
+    reset(calc, services);
+    const auto text = std::string("hin 0000 ") + program + "\nrun\nR4= 17\nret\n";
+    source("/M61 Tests/invalid.m61", text.c_str());
+    script::start("/M61 Tests/invalid.m61");
+    for (unsigned i = 0; i < 1000 && m61_text::active(); ++i)
+      tick(calc);
+    m61_text::Error error{};
+    assert(!m61_text::active() && m61_text::last_error(error));
+    assert(error.line == 2 && std::strcmp(error.message, "MK-61 extension error") == 0);
+    assert(core_61::extended_program_error() && reg(4) == 0);
+  }
+
   reset(calc, services);
   source(
       "/M61 Tests/trap.m61",
