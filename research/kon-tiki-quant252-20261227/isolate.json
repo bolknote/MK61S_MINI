@@ -1,0 +1,63 @@
+{
+  "base_nets": [
+    "separate_dsp.dot.active_LUT2_I1_F[0]",
+    "separate_dsp.dot.issue_single_LUT4_I2_F[1]",
+    "separate_dsp.dot.issue_lane_DFFE_Q_CE",
+    "separate_dsp.dot.command[69]",
+    "separate_dsp.dot.dot.left[1]",
+    "model.cursor_DFFE_Q_7_D_LUT2_F_I1_LUT4_F_1_I3[3]",
+    "model.cursor_DFFE_Q_7_D_LUT2_F_I1_LUT4_F_1_I3_LUT3_I2_F[1]",
+    "independent_memory.memory.command_DFFNS_Q_2_D_LUT4_F_I2[1]",
+    "separate_dsp.dot.command[67]",
+    "separate_dsp.dot.dot.left[3]",
+    "model.row_buffer.0.0_CEB_LUT4_F_I3[3]",
+    "transport.final_payload_index[6]",
+    "transport.seek_shape_DFFE_Q_D_LUT4_F_I0_LUT3_F_1_I2_LUT4_I2_F_LUT4_F_2_I3_LUT4_F_2_I3[1]",
+    "model.compact_fetch",
+    "model.compact_blocks.reader.lower.0.0_DI_11",
+    "link_addr_DFFE_Q_14_D_LUT4_F_I3[2]",
+    "model.address[9]",
+    "pico_uart.tx_shift[3]",
+    "pico_uart.tx_shift[2]",
+    "model.last_quant_group_LUT4_I0_F_LUT4_F_1_I3[3]",
+    "model.cycles[21]",
+    "model.matrix_nonfinite",
+    "data_out[5]",
+    "data_out[9]",
+    "model.hash_valid_DFFR_Q_1_D_LUT2_I1_F",
+    "model.cursor_DFFE_Q_7_D_LUT2_F_I1_LUT4_F_1_I3[1]",
+    "model.cursor_DFFE_Q_7_D_LUT2_F_I1_LUT4_F_1_I3_LUT3_F_I2[1]",
+    "model.streamed_lane[1]",
+    "model.last_lane[0]",
+    "model.compact_blocks.reader.higher.0.0_DO[1]",
+    "model.context_fits_DFFE_Q_D_LUT4_F_I2[0]"
+  ],
+  "branch": {
+    "model.fp.exponential.resetn_LUT2_I0_I1_LUT4_F_I3[3]": {
+      "delay_ps": {
+        "X46Y15/D6": [
+          2595,
+          1705
+        ]
+      },
+      "remove": [
+        "X45Y13/S220/W221",
+        "X45Y15/E220/S222",
+        "X46Y13/W220/S814",
+        "X46Y9/S810/S222"
+      ],
+      "add": [
+        "X45Y15/E220/W818",
+        "X52Y0/N810/N111",
+        "X52Y7/E810/S818",
+        "X53Y15/W810/W212",
+        "X55Y15/W210/S818",
+        "X55Y7/S810/W814"
+      ]
+    }
+  },
+  "original_route": "975a417b2bd3edd0817e9e4b5c0862d0622d5b0f40c07773e0c93f01d4cdb2f4",
+  "branch_design": "3eeb4ee609ad9efb80e51cf4ca3e569ae0b82168b7c04419eb9829f837694063",
+  "raw": "a2da75ea4a52a457ee1133bc8f745f70b9b63ef66e3fa3fa0b30271f5d786058",
+  "isolated": "84ac0a3794ced9453dbe90d7d0ad8b96471e8c1afee2f9da19ad19707c3fd5cd"
+}
