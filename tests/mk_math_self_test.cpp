@@ -3250,7 +3250,23 @@ static void test_packed_amk(void) {
 }
 #endif
 
+#if defined(MK61_CORE_EXTERNAL_BANKS) && MK61_CORE_EXTERNAL_BANKS
+static u8 bank_external_memory[8192];
+static bool bank_external_ready() { return true; }
+static bool bank_external_read(u32 at, void* out, usize size) {
+  if(at > sizeof(bank_external_memory) || size > sizeof(bank_external_memory) - at) return false;
+  memcpy(out, bank_external_memory + at, size); return true;
+}
+static bool bank_external_write(u32 at, const void* in, usize size) {
+  if(at > sizeof(bank_external_memory) || size > sizeof(bank_external_memory) - at) return false;
+  memcpy(bank_external_memory + at, in, size); return true;
+}
+#endif
 int main(void) {
+#if defined(MK61_CORE_EXTERNAL_BANKS) && MK61_CORE_EXTERNAL_BANKS
+  if(!shared_memory::configure_buffer_backend({sizeof(bank_external_memory),
+      bank_external_ready, bank_external_read, bank_external_write, bank_external_ready})) return 1;
+#endif
 #if MK61_CORE_HOT_TABLES_IN_SRAM > 0
   test_hot_table_cache_eviction();
 #endif

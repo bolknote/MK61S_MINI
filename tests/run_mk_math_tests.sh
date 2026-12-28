@@ -2,6 +2,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+bash "$root/tests/run_core_bank_pages_tests.sh"
 sanitizer_flags=()
 body_profile="${MK61_CORE_BODY_PROFILE:-0}"
 # Exercise the F411 path in ordinary CI. The differential test compiled into
@@ -24,6 +25,7 @@ build_and_run() {
     -Wno-cpp \
     "${sanitizer_flags[@]}" \
     -DMK61_MATH_BACKEND=1 \
+    -DMK61_CORE_EXTERNAL_BANKS="${4:-0}" \
     -DMK61_ENABLE_INTERNAL_STATISTICS="${3:-1}" \
     -DMK61_CORE_HOT_TABLES_IN_SRAM="$hot_tables" \
     -DMK61_CORE_BODY_PROFILE="$body_profile" \
@@ -38,6 +40,7 @@ build_and_run() {
     "$root/code/mk61emu_core.cpp" \
     "$root/code/language_workspace.cpp" \
     "$root/code/shared_memory.cpp" \
+    "$root/code/shared_memory_buffer.cpp" \
     "$root/code/workspace_swap.cpp" \
     "$root/code/zx0.cpp" \
     "$root/code/zx0_encode.cpp" \
@@ -46,6 +49,13 @@ build_and_run() {
   "$out"
 }
 
+if [[ "${1:-}" == --external-banks ]]; then
+  build_and_run external-banks 0 1 1
+  exit
+fi
+
 build_and_run flash 0
 build_and_run evictable-sram 2
 build_and_run evictable-sram-compact 2 0
+
+build_and_run external-banks 0 1 1

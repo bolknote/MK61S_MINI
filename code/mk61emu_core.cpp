@@ -32,6 +32,10 @@
 #include "rust_types.h"
 #include "little_endian.hpp"
 #include "mk61_ref.hpp"
+#if defined(MK61_CORE_EXTERNAL_BANKS) && MK61_CORE_EXTERNAL_BANKS
+#include "shared_memory.hpp"
+#include "core_bank_pages.hpp"
+#endif
 #if defined(STM32F401xC) || defined(STM32F401xE) || \
     (!defined(ARDUINO) && !defined(__arm__) && !defined(__thumb__) && defined(MK61_TEST_WORD_CONTEXT))
 #include <type_traits>
@@ -1161,8 +1165,22 @@ struct ExtendedProgramState {
 static ExtendedProgramState extended_program = {};
 // newlib's heap cannot grow while the C6 staging overlay is leased. Program
 // banks are calculator state, so they must not depend on that transient heap.
+#if defined(MK61_CORE_EXTERNAL_BANKS) && MK61_CORE_EXTERNAL_BANKS
+struct ExternalBankBackend {
+  shared_memory::Buffer memory;
+  bool reserve(usize size) {
+    return memory.ok() || memory.acquire(shared_memory::Owner::CORE_TABLES,
+        size, shared_memory::BufferAccess::EXTERNAL_ONLY);
+  }
+  bool read(usize offset, void* bytes, usize size) { return memory.read(offset, bytes, size); }
+  bool write(usize offset, const void* bytes, usize size) { return memory.write(offset, bytes, size); }
+};
+static core_61::BankPages<ExternalBankBackend, EXTENDED_BANK_SLOT_COUNT,
+    core_61::CODE_PAGE_BUFFER_SIZE> extended_bank_slots;
+#else
 static u8 extended_bank_slots[EXTENDED_BANK_SLOT_COUNT]
                              [core_61::CODE_PAGE_BUFFER_SIZE];
+#endif
 static_assert(EXTENDED_BANK_SLOT_COUNT < 256, "bank slot indices fit one byte");
 
 static u8* extended_bank(u8 bank) {
@@ -1172,10 +1190,12 @@ static u8* extended_bank(u8 bank) {
 
 static u8* ensure_extended_bank(u8 bank) {
   if(bank >= EXTENDED_BANK_COUNT) return nullptr;
-  if(u8* existing = extended_bank(bank)) return existing;
+  if(extended_program.bank_slots[bank] != 0) return extended_bank(bank);
   if(extended_program.bank_slots_used >= EXTENDED_BANK_SLOT_COUNT)
     return nullptr;
-  u8* page = extended_bank_slots[extended_program.bank_slots_used++];
+  u8* page = extended_bank_slots[extended_program.bank_slots_used];
+  if(page == nullptr) return nullptr;
+  ++extended_program.bank_slots_used;
   // Banks are also used as register snapshots and lookup tables. Their
   // unwritten bytes have the same zero value as ordinary cleared memory.
   memset(page, 0, core_61::CODE_PAGE_BUFFER_SIZE);
@@ -1611,16 +1631,19 @@ static bool execute_far_ms_exchange(u16 absolute) {
     }
     if(extended_program.bank_slots_used + missing > EXTENDED_BANK_SLOT_COUNT)
       return false;
-    for(u8 needed_bank : needed) (void) ensure_extended_bank(needed_bank);
+    for(u8 needed_bank : needed)
+      if(!ensure_extended_bank(needed_bank)) return false;
   }
 
+  u8* bank_page = bank == active ? nullptr : extended_bank(bank);
+  if(bank != active && bank_page == nullptr) return false;
   for(usize offset = 0; offset < MK61_EXPANDED_MS_PROGRAM_STEPS; ++offset) {
     const int program_address = (int) core_61::get_ring_address(offset);
     const u8 incoming = bank == active ? core_61::get_code(program_address) :
-        extended_bank(bank)[offset];
+        bank_page[offset];
     const u8 saved = core_61::get_code(program_address - 1);
     if(bank == active) MK61Emu_SetCode(program_address, saved);
-    else extended_bank(bank)[offset] = saved;
+    else bank_page[offset] = saved;
     MK61Emu_SetCode(program_address - 1, incoming);
   }
   return set_extended_next_pc(next);
@@ -4632,6 +4655,7 @@ bool read_absolute_program(u16 address, u8& opcode) {
     opcode = get_code(get_ring_address(offset));
   } else {
     const u8* page = extended_bank(bank);
+    if(page == nullptr && extended_program.bank_slots[bank] != 0) return false;
     opcode = page == nullptr ? 0x00U : page[offset];
   }
   return true;

@@ -128,6 +128,7 @@ target_include_directories(mk61s-picocalc-pico-h PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}" "${MK61_ROOT}/code" "${MK61_ROOT}/third_party/fatfs" "${MK61_ROOT}/sdk/coproc")
 target_compile_definitions(mk61s-picocalc-pico-h PRIVATE
     MK61_CORE_STANDALONE=1
+    MK61_CORE_EXTERNAL_BANKS=1
     MK61_PICOCALC_SAMPLE_PROFILE=$<BOOL:${MK61_PICOCALC_SAMPLE_PROFILE}>
     MK61_PICOCALC_PSRAM_QPI=$<BOOL:${MK61_PICOCALC_PSRAM_QPI}>
     # Allocation failures are handled by the resident/APP ABI. The SDK's
