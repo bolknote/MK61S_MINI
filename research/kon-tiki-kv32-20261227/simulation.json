@@ -1,0 +1,122 @@
+{
+  "kv-flow-block-qgate23": {
+    "square_sin": {
+      "prefill": {
+        "positions": 512,
+        "cycles": 563427013,
+        "matrix": 202688320,
+        "attention": 254472686,
+        "softmax": 67854860,
+        "memory_wait": 26479695,
+        "trit_groups": 5898240
+      },
+      "decode": {
+        "positions": 12,
+        "cycles": 35891256,
+        "matrix": 14481745,
+        "attention": 18813060,
+        "softmax": 3892120,
+        "memory_wait": 5829692,
+        "trit_groups": 6451200
+      },
+      "bus": {
+        "reads": 13344020,
+        "chained": 10855467,
+        "writes": 655360,
+        "act": 729629,
+        "pre": 729629,
+        "refresh": 431516,
+        "max_gap": 776
+      }
+    },
+    "square_sum": {
+      "prefill": {
+        "positions": 512,
+        "cycles": 563425837,
+        "matrix": 202685910,
+        "attention": 254474460,
+        "softmax": 67854860,
+        "memory_wait": 26481038,
+        "trit_groups": 5898240
+      },
+      "decode": {
+        "positions": 12,
+        "cycles": 35890608,
+        "matrix": 14481882,
+        "attention": 18812374,
+        "softmax": 3892120,
+        "memory_wait": 5828788,
+        "trit_groups": 6451200
+      },
+      "bus": {
+        "reads": 13344013,
+        "chained": 10855386,
+        "writes": 655360,
+        "act": 729765,
+        "pre": 729765,
+        "refresh": 431514,
+        "max_gap": 776
+      }
+    }
+  },
+  "kv-flow-block-write32h": {
+    "square_sin": {
+      "prefill": {
+        "positions": 512,
+        "cycles": 551683623,
+        "matrix": 202688763,
+        "attention": 254473610,
+        "softmax": 67854860,
+        "memory_wait": 14736963,
+        "trit_groups": 5898240
+      },
+      "decode": {
+        "positions": 12,
+        "cycles": 35615321,
+        "matrix": 14481071,
+        "attention": 18813154,
+        "softmax": 3892120,
+        "memory_wait": 5554542,
+        "trit_groups": 6451200
+      },
+      "bus": {
+        "reads": 13344020,
+        "chained": 10855384,
+        "writes": 655360,
+        "act": 716536,
+        "pre": 716537,
+        "refresh": 422513,
+        "max_gap": 800
+      }
+    },
+    "square_sum": {
+      "prefill": {
+        "positions": 512,
+        "cycles": 551678151,
+        "matrix": 202683006,
+        "attention": 254473377,
+        "softmax": 67854860,
+        "memory_wait": 14735784,
+        "trit_groups": 5898240
+      },
+      "decode": {
+        "positions": 12,
+        "cycles": 35615802,
+        "matrix": 14481919,
+        "attention": 18812730,
+        "softmax": 3892120,
+        "memory_wait": 5554637,
+        "trit_groups": 6451200
+      },
+      "bus": {
+        "reads": 13344013,
+        "chained": 10855510,
+        "writes": 655360,
+        "act": 716362,
+        "pre": 716362,
+        "refresh": 422511,
+        "max_gap": 800
+      }
+    }
+  }
+}
