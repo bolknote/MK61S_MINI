@@ -1,0 +1,272 @@
+{
+  "mixed_and_edges": {
+    "mixed-dram-7-252/square_sin": {
+      "previous": [
+        {
+          "positions": 19,
+          "cycles": 14077509,
+          "matrix": 10088127,
+          "attention": 460495,
+          "softmax": 107520,
+          "memory_wait": 767562,
+          "trit_groups": 322560
+        }
+      ],
+      "current": [
+        {
+          "positions": 19,
+          "cycles": 13873626,
+          "matrix": 9884070,
+          "attention": 460402,
+          "softmax": 107520,
+          "memory_wait": 1169219,
+          "trit_groups": 322560
+        }
+      ],
+      "bus": [
+        {
+          "reads": 163858,
+          "writes": 24320
+        }
+      ]
+    },
+    "mixed-dram-7-252/square_sum": {
+      "previous": [
+        {
+          "positions": 19,
+          "cycles": 14076933,
+          "matrix": 10087497,
+          "attention": 460551,
+          "softmax": 107520,
+          "memory_wait": 767685,
+          "trit_groups": 322560
+        }
+      ],
+      "current": [
+        {
+          "positions": 19,
+          "cycles": 13873113,
+          "matrix": 9883605,
+          "attention": 460454,
+          "softmax": 107520,
+          "memory_wait": 1169449,
+          "trit_groups": 322560
+        }
+      ],
+      "bus": [
+        {
+          "reads": 163860,
+          "writes": 24320
+        }
+      ]
+    },
+    "integration-dram-9-252/square_sin": {
+      "previous": [
+        {
+          "positions": 4,
+          "cycles": 2389570,
+          "matrix": 1583840,
+          "attention": 67112,
+          "softmax": 16800,
+          "memory_wait": 103949,
+          "trit_groups": 46080
+        },
+        {
+          "positions": 512,
+          "cycles": 6087197,
+          "matrix": 1583413,
+          "attention": 3765526,
+          "softmax": 910880,
+          "memory_wait": 115494,
+          "trit_groups": 92160
+        },
+        {
+          "positions": 12,
+          "cycles": 35104926,
+          "matrix": 14481361,
+          "attention": 18302338,
+          "softmax": 3381120,
+          "memory_wait": 5554457,
+          "trit_groups": 645120
+        }
+      ],
+      "current": [
+        {
+          "positions": 4,
+          "cycles": 2318586,
+          "matrix": 1512792,
+          "attention": 67106,
+          "softmax": 16800,
+          "memory_wait": 173016,
+          "trit_groups": 46080
+        },
+        {
+          "positions": 512,
+          "cycles": 6015914,
+          "matrix": 1512218,
+          "attention": 3765479,
+          "softmax": 910880,
+          "memory_wait": 184351,
+          "trit_groups": 92160
+        },
+        {
+          "positions": 12,
+          "cycles": 35105029,
+          "matrix": 14481620,
+          "attention": 18302332,
+          "softmax": 3381120,
+          "memory_wait": 5996161,
+          "trit_groups": 645120
+        }
+      ],
+      "bus": [
+        {
+          "reads": 22970,
+          "writes": 5120
+        },
+        {
+          "reads": 208501,
+          "writes": 10240
+        },
+        {
+          "reads": 1465889,
+          "writes": 25600
+        }
+      ]
+    },
+    "integration-dram-9-252/square_sum": {
+      "previous": [
+        {
+          "positions": 4,
+          "cycles": 2389570,
+          "matrix": 1583840,
+          "attention": 67112,
+          "softmax": 16800,
+          "memory_wait": 103949,
+          "trit_groups": 46080
+        },
+        {
+          "positions": 512,
+          "cycles": 6086748,
+          "matrix": 1583049,
+          "attention": 3765403,
+          "softmax": 910880,
+          "memory_wait": 115156,
+          "trit_groups": 92160
+        },
+        {
+          "positions": 12,
+          "cycles": 35106296,
+          "matrix": 14482485,
+          "attention": 18302766,
+          "softmax": 3381120,
+          "memory_wait": 5555457,
+          "trit_groups": 645120
+        }
+      ],
+      "current": [
+        {
+          "positions": 4,
+          "cycles": 2318586,
+          "matrix": 1512792,
+          "attention": 67106,
+          "softmax": 16800,
+          "memory_wait": 173016,
+          "trit_groups": 46080
+        },
+        {
+          "positions": 512,
+          "cycles": 6015914,
+          "matrix": 1512206,
+          "attention": 3765486,
+          "softmax": 910880,
+          "memory_wait": 184371,
+          "trit_groups": 92160
+        },
+        {
+          "positions": 12,
+          "cycles": 35105854,
+          "matrix": 14482501,
+          "attention": 18302306,
+          "softmax": 3381120,
+          "memory_wait": 5996629,
+          "trit_groups": 645120
+        }
+      ],
+      "bus": [
+        {
+          "reads": 22970,
+          "writes": 5120
+        },
+        {
+          "reads": 208501,
+          "writes": 10240
+        },
+        {
+          "reads": 1465889,
+          "writes": 25600
+        }
+      ]
+    }
+  },
+  "full": {
+    "square_sin": {
+      "prefill": {
+        "positions": 512,
+        "cycles": 534092720,
+        "matrix": 193585067,
+        "attention": 245987508,
+        "softmax": 59371520,
+        "memory_wait": 23571396,
+        "trit_groups": 5898240
+      },
+      "decode": {
+        "positions": 12,
+        "cycles": 35104897,
+        "matrix": 14481554,
+        "attention": 18302302,
+        "softmax": 3381120,
+        "memory_wait": 5996083,
+        "trit_groups": 6451200
+      },
+      "bus": {
+        "reads": 13344020,
+        "chained": 10855427,
+        "writes": 655360,
+        "act": 710480,
+        "pre": 710480,
+        "refresh": 408058,
+        "max_gap": 800
+      }
+    },
+    "square_sum": {
+      "prefill": {
+        "positions": 512,
+        "cycles": 534086972,
+        "matrix": 193581010,
+        "attention": 245986086,
+        "softmax": 59371520,
+        "memory_wait": 23568671,
+        "trit_groups": 5898240
+      },
+      "decode": {
+        "positions": 12,
+        "cycles": 35105854,
+        "matrix": 14482501,
+        "attention": 18302306,
+        "softmax": 3381120,
+        "memory_wait": 5996629,
+        "trit_groups": 6451200
+      },
+      "bus": {
+        "reads": 13344013,
+        "chained": 10855612,
+        "writes": 655360,
+        "act": 710151,
+        "pre": 710151,
+        "refresh": 408056,
+        "max_gap": 800
+      }
+    }
+  }
+}
