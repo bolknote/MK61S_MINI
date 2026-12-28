@@ -88,9 +88,14 @@ int main(){
     nest_terminal=nested;deep_needed=requested;busy=sounding;alarm=alarm_ready;
     idle_main_process();assert(idle_main_depth==initial_depth);
     const unsigned epochs=nested?2U:1U;
-    const char* services[]={"compute-clock","power","rtc","msc","usb","usb-power","event",
+    const char* services[]={"compute-clock","power","rtc","msc","usb",
+#if MK61_USB_POWER_OBSERVER_SUPPORTED
+      "usb-power",
+#endif
+      "event",
       "terminal","sound-busy","sound","led","disk","flush","signal","watchdog"};
     for(const char* service:services)assert(calls[service]==epochs);
+    assert(calls["usb-power"]==(MK61_USB_POWER_OBSERVER_SUPPORTED?epochs:0U));
     assert(calls["alarm"]==(sounding?0U:epochs));
     assert(calls["beep"]==(!sounding && alarm_ready?epochs:0U));
     const unsigned attempts=MK61_IDLE_WFI_SUPPORTED && top && initial_depth==0?1U:0U;
@@ -116,11 +121,14 @@ with tempfile.TemporaryDirectory(prefix="mk61-idle-epoch-") as temp:
     cpp.write_text(PREAMBLE + epoch + MAIN)
     sanitizers = (["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
                   if os.environ.get("MK61_TEST_SANITIZERS") == "1" else [])
-    for wfi, deep in ((0, 0), (1, 0), (1, 1)):
-        output = work / f"epoch-{wfi}-{deep}"
+    for wfi, deep, observer in ((wfi, deep, observer)
+                                for wfi, deep in ((0, 0), (1, 0), (1, 1))
+                                for observer in (0, 1)):
+        output = work / f"epoch-{wfi}-{deep}-{observer}"
         subprocess.run(["clang++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
                         *sanitizers,
                         f"-DMK61_IDLE_WFI_SUPPORTED={wfi}",
+                        f"-DMK61_USB_POWER_OBSERVER_SUPPORTED={observer}",
                         f"-DMK61_DEEP_IDLE_SUPPORTED={deep}", "-I"+str(ROOT/"code"),
                         str(cpp), "-o", str(output)], check=True)
         subprocess.run([str(output)], check=True)

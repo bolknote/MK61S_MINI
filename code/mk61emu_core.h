@@ -366,7 +366,7 @@ namespace core_61 {
   // Холодный снимок хранит 4-битные регистры по два в байте, а внутренние
   // указатели — как проверяемые 16-битные смещения. Поэтому его размер одинаков
   // на MCU и host и не заставляет постоянно держать разложенный hot-state.
-  static constexpr usize CONTEXT_BUFFER_SIZE = 896;
+  static constexpr usize CONTEXT_BUFFER_SIZE = 840;
   struct alignas(8) ContextBuffer {
     u8 bytes[CONTEXT_BUFFER_SIZE];
   };

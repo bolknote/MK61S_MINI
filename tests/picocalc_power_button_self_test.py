@@ -115,6 +115,8 @@ struct {
     struct {u8 lcd_backlight=240,key_backlight=40;}lights;
     picocalc::Page page(){return picocalc::Page::CALCULATOR;}
     bool input(u8,decltype(calculator)&){assert(false);return false;}
+    bool manual_input(u8,decltype(calculator)&){assert(false);return false;}
+    bool finish_input(decltype(calculator)&){assert(false);return false;}
     const auto& settings(){return lights;}
 }ui;
 struct {

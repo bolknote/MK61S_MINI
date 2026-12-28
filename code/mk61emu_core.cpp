@@ -253,7 +253,15 @@ static std::array<uint8_t, 256> __attribute__ ((aligned (16))) mod42_table = [](
 }();
 */
 static  constexpr usize MOD42_TABLE_SIZE = 42 + 41;
+#if defined(STM32F401xC) || defined(STM32F401xE)
+// Immutable residues need no resident RAM on the 64-KiB part.
+static constexpr u8 __attribute__((aligned(16))) mod42_table[] = {
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40
+};
+static_assert(sizeof(mod42_table) == MOD42_TABLE_SIZE, "modulo table size changed");
+#else
 static  u8  __attribute__((aligned (16))) mod42_table[MOD42_TABLE_SIZE];
+#endif
 
 #define DIV3(v)         (((v)*171)>>9)  //(div3_table[v]) 
 //#define DIV3(v)       (((v)*171)>>9)
@@ -4430,7 +4438,9 @@ inline  void  __attribute__((always_inline))  IK1306_Clear(void) {
 }
 
 inline  void  __attribute__((always_inline))  mod42_table_init(void) {
+#if !defined(STM32F401xC) && !defined(STM32F401xE)
   for(usize i=0; i < MOD42_TABLE_SIZE; i++) mod42_table[i] = i%42;
+#endif
 }
 
 void MK61Emu_Cleanup() {

@@ -34,6 +34,12 @@ using namespace kbd;
 
 #include "mk61emu_core.h"
 
+#if defined(MK61_DISPLAY_LCD1602)
+// An explicit declaration prevents Arduino from placing an auto-prototype
+// before the plot namespace is available.
+static void draw_calculator_plot(mk61_plot::Frame frame);
+#endif
+
 #include "cross_hal.h"
 #include "disasm.hpp"
 #include "tools.hpp"

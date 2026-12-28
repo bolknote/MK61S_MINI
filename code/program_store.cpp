@@ -271,6 +271,7 @@ static u32 g_import_plan_erased;
 #endif
 static u16 g_reverse_window = NONE;
 static u16 g_reverse_entries[32][3];
+
 static bool c9_map_size(u16 id, const Inode& inode, u16& size);
 static u32 g_catalog_generation;
 static u32 g_wal_sequence;
@@ -279,8 +280,21 @@ static bool g_wal_sealed;
 static CatalogMeta g_meta;
 // Структура из массивов сохраняет естественное выравнивание Inode без двух
 // байтов хвостового заполнения на каждый слот таблицы {u16, Inode}.
+#if defined(ARDUINO_BLACKPILL_F401CC)
+// Every overlay entry is already durable in the current WAL. Four bits select
+// its record and four its update: retain all 32 entries without duplicating
+// their ids/inodes in scarce resident RAM. Checkpoint/replay keep the same
+// publication order; no extra erase/program operations are introduced.
+static_assert(CATALOG_WAL_RECORDS <= 16 && WAL_MAX_UPDATES <= 16,
+              "compact overlay reference exceeds one byte");
+static u8 g_overlay_refs[OVERLAY_CAPACITY];
+static u8 g_overlay_hashes[OVERLAY_CAPACITY];
+static Inode g_overlay_cached_inode[1];
+static u16 g_overlay_cached_id[1] = {NONE};
+#else
 static u16 g_overlay_ids[OVERLAY_CAPACITY];
 static Inode g_overlay_inodes[OVERLAY_CAPACITY];
+#endif
 static u8 g_overlay_count;
 #if defined(ARDUINO_BLACKPILL_F401CC)
 static constexpr usize TABLE_CACHE_BYTES = 512;
@@ -855,33 +869,104 @@ static u32 wal_record_address(u8 index) {
       : sector_address(g_catalog_wal) + (u32) (index - 7) * WAL_RECORD_SIZE;
 }
 
-static int overlay_search(u16 id, bool& found) {
+#if defined(ARDUINO_BLACKPILL_F401CC)
+static u32 overlay_address(u8 position) {
+  const u8 ref = g_overlay_refs[position];
+  return wal_record_address(ref >> 4) + 44U +
+      (ref & 15U) * (2U + storage_geometry::INODE_BYTES);
+}
+#endif
+
+static bool overlay_id(u8 position, u16& id) {
+#if defined(ARDUINO_BLACKPILL_F401CC)
+  u8 bytes[2];
+  if(!read_bytes(overlay_address(position), bytes, sizeof(bytes))) return false;
+  id = get_le16(bytes, 0);
+#else
+  id = g_overlay_ids[position];
+#endif
+  return true;
+}
+
+static bool overlay_inode(u8 position, Inode& inode) {
+#if defined(ARDUINO_BLACKPILL_F401CC)
+  u8 bytes[storage_geometry::INODE_BYTES];
+  if(!read_bytes(overlay_address(position) + 2U, bytes, sizeof(bytes))) return false;
+  inode = deserialize_inode(bytes);
+#else
+  inode = g_overlay_inodes[position];
+#endif
+  return true;
+}
+
+// A negative result propagates a NOR read failure, never an absent entry.
+[[maybe_unused]] static u8 overlay_hash(u16 id) { return (u8)(id ^ (id >> 8)); }
+static int overlay_search(u16 id, bool& found, Inode* inode = nullptr) {
+#if defined(ARDUINO_BLACKPILL_F401CC)
+  found = false;
+  for(u8 i = 0; i < g_overlay_count; ++i) {
+    if(g_overlay_hashes[i] != overlay_hash(id)) continue;
+    u8 bytes[2U + storage_geometry::INODE_BYTES];
+    if(!read_bytes(overlay_address(i), bytes, 2U)) return -1;
+    if(get_le16(bytes, 0) == id) {
+      found = true;
+      if(inode) {
+        if(!read_bytes(overlay_address(i) + 2U, bytes + 2, storage_geometry::INODE_BYTES)) return -1;
+        *inode = deserialize_inode(bytes + 2);
+      }
+      return i;
+    }
+  }
+  return g_overlay_count;
+#else
+  (void)inode;
   int low = 0;
   int high = g_overlay_count;
   while(low < high) {
     const int middle = low + (high - low) / 2;
-    if(g_overlay_ids[middle] < id) low = middle + 1;
+    u16 candidate;
+    if(!overlay_id((u8)middle, candidate)) return -1;
+    if(candidate < id) low = middle + 1;
     else high = middle;
   }
-  found = low < g_overlay_count && g_overlay_ids[low] == id;
+  found = false;
+  if(low < g_overlay_count) {
+    u16 candidate;
+    if(!overlay_id((u8)low, candidate)) return -1;
+    found = candidate == id;
+  }
   return low;
+#endif
 }
 
-static bool overlay_set(u16 id, const Inode& inode) {
+static bool overlay_set(u16 id, const Inode& inode, u8 record, u8 update) {
+#if defined(ARDUINO_BLACKPILL_F401CC)
+  g_overlay_cached_id[0] = NONE;
+#endif
   bool found = false;
   const int position = overlay_search(id, found);
-  if(found) {
-    g_overlay_inodes[position] = inode;
-    return true;
+  if(position < 0) return false;
+  if(!found) {
+    if(g_overlay_count >= OVERLAY_CAPACITY) return false;
+    for(int i = g_overlay_count; i > position; i--) {
+#if defined(ARDUINO_BLACKPILL_F401CC)
+      g_overlay_refs[i] = g_overlay_refs[i - 1];
+#else
+      g_overlay_ids[i] = g_overlay_ids[i - 1];
+      g_overlay_inodes[i] = g_overlay_inodes[i - 1];
+#endif
+    }
+    ++g_overlay_count;
   }
-  if(g_overlay_count >= OVERLAY_CAPACITY) return false;
-  for(int i = g_overlay_count; i > position; i--) {
-    g_overlay_ids[i] = g_overlay_ids[i - 1];
-    g_overlay_inodes[i] = g_overlay_inodes[i - 1];
-  }
+#if defined(ARDUINO_BLACKPILL_F401CC)
+  (void)inode;
+  g_overlay_refs[position] = (u8)((record << 4) | update);
+  g_overlay_hashes[position] = overlay_hash(id);
+#else
+  (void)record; (void)update;
   g_overlay_ids[position] = id;
   g_overlay_inodes[position] = inode;
-  g_overlay_count++;
+#endif
   return true;
 }
 
@@ -969,12 +1054,27 @@ static bool read_table_bytes(u32 offset, u8* out, u16 len) {
 }
 #endif
 
+#if defined(ARDUINO_BLACKPILL_F401CC)
+static void cache_inode(u16 id, const Inode& inode) {
+  g_overlay_cached_inode[0] = inode;
+  g_overlay_cached_id[0] = id;
+}
+#endif
+
 static bool get_inode(u16 id, Inode& out) {
   if(id >= g_geometry.max_nodes) return false;
+#if defined(ARDUINO_BLACKPILL_F401CC)
+  if(g_overlay_cached_id[0] == id) { out = g_overlay_cached_inode[0]; return true; }
+#endif
   bool found = false;
-  const int position = overlay_search(id, found);
+  const int position = overlay_search(id, found, &out);
+  if(position < 0) return false;
   if(found) {
-    out = g_overlay_inodes[position];
+#if !defined(ARDUINO_BLACKPILL_F401CC)
+    if(!overlay_inode((u8)position, out)) return false;
+#else
+    cache_inode(id, out);
+#endif
     return true;
   }
   u8 disk[storage_geometry::INODE_BYTES];
@@ -1085,11 +1185,11 @@ static bool generation_newer(u32 left, u32 right) {
   return (i32) (left - right) > 0;
 }
 
-static u8 new_overlay_slots(const Transaction& transaction) {
+static int new_overlay_slots(const Transaction& transaction) {
   u8 added = 0;
   for(u8 i = 0; i < transaction.count; i++) {
     bool found = false;
-    (void) overlay_search(transaction.updates[i].id, found);
+    if(overlay_search(transaction.updates[i].id, found) < 0) return -1;
     if(!found) added++;
   }
   return added;
@@ -1127,11 +1227,13 @@ static bool allocate_catalog_sector(u32& output, bool reserve_only = false) {
   return false;
 }
 
-static bool catalog_page_dirty(u8 page) {
+static int catalog_page_dirty(u8 page) {
   const u32 begin = (u32) page * storage_geometry::PHYSICAL_SECTOR_SIZE;
   const u32 end = begin + storage_geometry::PHYSICAL_SECTOR_SIZE;
   for(u8 i = 0; i < g_overlay_count; ++i) {
-    const u32 offset = (u32) g_overlay_ids[i] * storage_geometry::INODE_BYTES;
+    u16 id;
+    if(!overlay_id(i, id)) return -1;
+    const u32 offset = (u32) id * storage_geometry::INODE_BYTES;
     if(offset < end && offset + storage_geometry::INODE_BYTES > begin) return true;
   }
   return false;
@@ -1149,10 +1251,14 @@ static bool write_catalog_page_buffer(u8 page, u32 sector, CatalogPages& target,
     const u32 end = begin + 512U;
     if(!read_table_bytes(begin, buffer, 512U)) return false;
     for(u8 i = 0; i < g_overlay_count; ++i) {
-      const u32 inode_begin = (u32) g_overlay_ids[i] * storage_geometry::INODE_BYTES;
+      u16 id;
+      if(!overlay_id(i, id)) return false;
+      const u32 inode_begin = (u32) id * storage_geometry::INODE_BYTES;
       const u32 inode_end = inode_begin + storage_geometry::INODE_BYTES;
       if(inode_begin >= end || inode_end <= begin) continue;
-      serialize_inode(g_overlay_inodes[i], disk_inode);
+      Inode inode;
+      if(!overlay_inode(i, inode)) return false;
+      serialize_inode(inode, disk_inode);
       const u32 low = inode_begin > begin ? inode_begin : begin;
       const u32 high = inode_end < end ? inode_end : end;
       memcpy(buffer + (low - begin), disk_inode + (low - inode_begin), high - low);
@@ -1249,7 +1355,9 @@ static bool checkpoint_buffer(bool empty_table, bool reserve_only, CatalogPages*
     const bool borrowed = reserve_only &&
         g_catalog_pages.sector(page) != EMPTY_ADDRESS &&
         g_catalog_pages.sector(page) >= g_geometry.data_first_sector;
-    if((catalog_page_dirty(page) || borrowed) &&
+    const int dirty = catalog_page_dirty(page);
+    if(dirty < 0) return false;
+    if((dirty || borrowed) &&
        !write_catalog_page(page, *g_catalog_pending, reserve_only)) return false;
   }
   if(!allocate_catalog_sector(g_catalog_pending_root, reserve_only) ||
@@ -1263,6 +1371,9 @@ static bool checkpoint_buffer(bool empty_table, bool reserve_only, CatalogPages*
   g_catalog_generation = generation;
   clear_pending_catalog();
   g_overlay_count = 0;
+#if defined(ARDUINO_BLACKPILL_F401CC)
+  g_overlay_cached_id[0] = NONE;
+#endif
   g_wal_records = 0;
   g_wal_sealed = false;
   invalidate_table_cache();
@@ -1335,7 +1446,10 @@ static bool append_transaction_buffer(const Transaction& transaction, u8* record
   if(transaction.count != 0) g_live_sector_bitmap_valid = false;
 #endif
   for(u8 i = 0; i < transaction.count; ++i) {
-    if(!overlay_set(transaction.updates[i].id, transaction.updates[i].inode)) return false;
+    if(!overlay_set(transaction.updates[i].id, transaction.updates[i].inode, g_wal_records, i)) {
+      g_ready = false;
+      return false;
+    }
   }
 #if MK61_C9_ALLOCATION_CACHE
   g_cluster_bitmap_valid = cluster_bitmap_updated;
@@ -1363,8 +1477,10 @@ static bool append_transaction_record(const Transaction& transaction) {
 
 static bool append_transaction(const Transaction& transaction) {
   if(transaction.count > WAL_MAX_UPDATES) return false;
+  const int added = new_overlay_slots(transaction);
+  if(added < 0) return false;
   if(g_wal_sealed || g_wal_records >= CATALOG_WAL_RECORDS ||
-     g_overlay_count + new_overlay_slots(transaction) > OVERLAY_CAPACITY) {
+     g_overlay_count + added > OVERLAY_CAPACITY) {
     if(!checkpoint()) {
       if(!load_catalog()) g_ready = false;
       return false;
@@ -1392,7 +1508,7 @@ static bool replay_wal_buffer(u8* record) {
     for(u8 i = 0; i < record[8]; ++i) {
       const u16 id = get_le16(record, offset);
       if(id >= g_geometry.max_nodes ||
-         !overlay_set(id, deserialize_inode(record + offset + 2))) return false;
+         !overlay_set(id, deserialize_inode(record + offset + 2), index, i)) return false;
       offset = (u16) (offset + 2 + storage_geometry::INODE_BYTES);
     }
     g_meta = decode_meta(record, IMAGE1_WAL_COUNT_OFFSET);
@@ -1436,6 +1552,9 @@ static bool load_catalog(void) {
   memset(&g_catalog_pages, 0xFF, sizeof(g_catalog_pages));
   g_catalog_root = g_catalog_wal = EMPTY_ADDRESS;
   g_overlay_count = 0;
+#if defined(ARDUINO_BLACKPILL_F401CC)
+  g_overlay_cached_id[0] = NONE;
+#endif
   invalidate_table_cache();
   if(g_geometry.catalog_table_sectors > MAX_CATALOG_PAGES) return false;
   u8 header[CATALOG_HEADER_SIZE];
@@ -2480,10 +2599,11 @@ static bool append_zx0_record(ProgramType type, u16 id, u16 parent_id,
 }
 
 __attribute__((noinline))
-static bool read_record_header(const Inode& inode, u16 expected_id, u8* header) {
+static bool read_record_header(const Inode& inode, u16 expected_id, u8* header,
+                               bool include_crc = true) {
   if(!visible_inode(inode) || inode.address >= EXTENT_ADDRESS || inode.record_len < RECORD_HEADER_SIZE ||
      !inode_flags_valid(inode) ||
-     !read_bytes(inode.address, header, RECORD_HEADER_SIZE)) return false;
+     !read_bytes(inode.address, header, include_crc ? RECORD_HEADER_SIZE : 12U)) return false;
   const u16 stored_len = get_le16(header, 8);
   const bool length_valid = large_file_inode(inode)
       ? stored_len <= LARGE_DESCRIPTOR_SIZE
@@ -2503,7 +2623,9 @@ static bool read_record_header(const Inode& inode, u16 expected_id, u8* header) 
 __attribute__((noinline))
 static bool read_inode_name(u16 id, const Inode& inode, char* out) {
   u8 header[RECORD_HEADER_SIZE];
-  if(out == NULL || !read_record_header(inode, id, header)) return false;
+  // Name lookup checks header shape and the name hash; payload verification
+  // reads the trailing CRC separately. Do not fetch those unused four bytes.
+  if(out == NULL || !read_record_header(inode, id, header, false)) return false;
   if(!read_bytes(inode.address + RECORD_HEADER_SIZE, (u8*) out, header[10])) return false;
   out[header[10]] = 0;
   return hash_name(out) == inode.name_hash;
@@ -3116,6 +3238,9 @@ static bool format_internal(bool erase_settings) {
   g_wal_records = 0;
   g_wal_sealed = false;
   g_overlay_count = 0;
+#if defined(ARDUINO_BLACKPILL_F401CC)
+  g_overlay_cached_id[0] = NONE;
+#endif
   g_free_hint = 0;
   g_locator_valid_mask = 0;
   g_large_write_sector_count = 0;
