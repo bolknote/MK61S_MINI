@@ -2,10 +2,8 @@
 // No display driver or interpreter runs inside the ROM prefetch hook.
 #if defined(MK61_CORE_STANDALONE)
 static constexpr auto native_plot = mk61_plot::PICO;
-#elif defined(MK61_OLED1602_WS0010) && MK61_WS0010_GRAPHICS_100X16
-static constexpr auto native_plot = mk61_plot::OLED;
 #elif defined(MK61_DISPLAY_LCD1602)
-static constexpr auto native_plot = mk61_plot::CGRAM;
+static constexpr auto native_plot = mk61_plot::LCD1602;
 #else
 static constexpr auto native_plot = mk61_plot::CLASSIC;
 #endif

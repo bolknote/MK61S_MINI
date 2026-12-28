@@ -2302,7 +2302,7 @@ static void test_indicator_plot() {
     for(unsigned i=0; i<12000 && core_61::is_RUN(); ++i) core_61::step();
     return !core_61::is_RUN() && !core_61::extended_program_error();
   };
-  for(auto size : {CLASSIC, OLED, CGRAM}) {
+  for(auto size : {CLASSIC, LCD1602}) {
     start(size);
     check_true("GW, GH report indicator samples",
         execute({0x2F,0x14,0x44,0x2F,0x15,0x50}) &&
@@ -2321,25 +2321,16 @@ static void test_indicator_plot() {
     for(unsigned i=0; ok && i<size.width; ++i) {
       const double arg=-2.+4.*i/(size.width-1);
       unsigned row=(unsigned)std::round((1.-arg*arg/4.)*(size.height-1));
-      ok=frame.pixel(i,row);
+      for(unsigned y=0;y<size.height;++y)
+        ok &= frame.pixel(i,y)==(y==row);
     }
     check_true("parabola covers every column and preserves X/Y and RF",ok);
-    if(size.width==40 && frame.pixels) {
-      bool match=true;
-      for(unsigned cell=0;cell<8;++cell) {
-        u8 rows[8];
-        frame.glyph(cell,rows);
-        for(unsigned y=0;y<8;++y) for(unsigned x=0;x<5;++x)
-          match &= bool(rows[y]&(16U>>x))==frame.pixel(cell*5+x,y);
-      }
-      check_true("eight CGRAM glyphs preserve all 320 pixels",match);
-    }
     MK61Emu_SetKeyPress(3,1);
     check_true("next calculator key dismisses plot",!core_61::plot_frame().pixels);
   }
   start(CLASSIC);
   check_true("unsupported geometry rejected", !core_61::set_plot_size({80,1}) &&
-      !core_61::set_plot_size({40,16}) && core_61::plot_frame().size==CLASSIC);
+      !core_61::set_plot_size({40,8}) && core_61::plot_frame().size==CLASSIC);
   check_true("GARG alone keeps the numeric indicator",
       execute({1,0x2F,0x16,0x50}) && read_live_x()==191 && !core_61::plot_frame().pixels);
   start(CLASSIC);
@@ -2348,7 +2339,7 @@ static void test_indicator_plot() {
       core_61::plot_frame().pixel(5,25) && read_live_reg(Y)==5 && read_live_x()==25);
   core_61::ContextBuffer saved;
   check_true("changing the surface discards the old stride across restore",
-      core_61::save_context(saved) && core_61::set_plot_size(CGRAM) &&
+      core_61::save_context(saved) && core_61::set_plot_size(LCD1602) &&
       core_61::restore_context(saved) && !core_61::plot_frame().pixels);
   start(CLASSIC);
   check_true("fractional Y and X rounded once",

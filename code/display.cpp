@@ -1386,10 +1386,23 @@ bool MK61Display::hasHardwareCursor(void) const {
 }
 
 void MK61Display::createChar(u8 nChar, uint8_t* glyph) {
+  loadCustomChar(nChar, glyph, false);
+}
+
+void MK61Display::createPlotChar(u8 slot, const u8 rows[8]) {
+  loadCustomChar(slot, rows, true);
+}
+
+void MK61Display::loadCustomChar(u8 nChar, const u8* glyph, bool plot) {
   if(nChar >= 8 || glyph == NULL) return;
+#if defined(MK61_OLED1602_WS0010)
+  const bool full = plot && !(display_control & (LCD_CURSORON | LCD_BLINKON));
+#else
+  (void)plot;
+#endif
   for(u8 row = 0; row < 8; row++) {
 #if defined(MK61_OLED1602_WS0010)
-    custom_glyphs[nChar][row] = ws0010::normalizeCgramRow(row, glyph[row]);
+    custom_glyphs[nChar][row] = ws0010::normalizeCgramRow(row, glyph[row], full);
 #else
     custom_glyphs[nChar][row] = (u8) (glyph[row] & 0x1Fu);
 #endif

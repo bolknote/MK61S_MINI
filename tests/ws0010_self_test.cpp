@@ -388,6 +388,7 @@ void test_cgram_cursor_row_policy(void) {
     for(u8 row = 0; row < ws0010::CGRAM_ROWS_5X8; row++) {
       const u8 expected = row == ws0010::CGRAM_CURSOR_ROW ? 0 : value;
       assert(ws0010::normalizeCgramRow(row, value) == expected);
+      assert(ws0010::normalizeCgramRow(row, value | 0xE0, true) == value);
     }
   }
   assert(ws0010_charset::INVERSE_MARKER_FALLBACK == '-');

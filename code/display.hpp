@@ -303,6 +303,8 @@ class MK61Display : public MK61DisplayOutput {
     void clearCustomChars(void);
     void clearCustomChar(u8 nChar);
 #if defined(MK61_DISPLAY_LCD1602)
+    // For the calculator plot only, with the cursor and blink disabled.
+    void createPlotChar(u8 slot, const u8 rows[8]);
     bool readCell(u8 x, u8 y, u8& value) const;
     bool copyCustomChar(u8 nChar, u8 glyph[8]) const;
     void renderShiftedViewport(
@@ -513,6 +515,7 @@ class MK61Display : public MK61DisplayOutput {
 #endif
     bool writeCellAnimationFrame(const u8* cells, usize count);
 #if defined(MK61_DISPLAY_LCD1602)
+    void loadCustomChar(u8 slot, const u8 rows[8], bool plot);
     u8 ddram_shadow[lcd_display::ROWS][lcd_display::DDRAM_SHADOW_COLS];
 #if defined(MK61_OLED1602_WS0010)
     u8 ddram_home_shadow[lcd_display::ROWS][lcd_display::COLS];

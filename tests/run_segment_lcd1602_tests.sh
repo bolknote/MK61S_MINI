@@ -13,9 +13,11 @@ for profile in a00 a02 ws0010; do
   flags=(-DMK61_LCD1602_A00)
   if [[ "$profile" == a02 ]]; then flags=(-DMK61_LCD1602_A02); fi
   if [[ "$profile" == ws0010 ]]; then flags=(-DMK61_OLED1602_WS0010); fi
-  clang++ -std=c++17 -Wall -Wextra -Werror -pedantic \
-    "${sanitizer_flags[@]}" -DARDUINO=100 "${flags[@]}" \
-    -I"$root/code" -I"$root/tests/mk_math_shim" \
-    "$root/tests/segment_lcd1602_self_test.cpp" -o "$test_dir/$profile"
-  "$test_dir/$profile"
+  for view in segment plot; do
+    clang++ -std=c++17 -Wall -Wextra -Werror -pedantic \
+      "${sanitizer_flags[@]}" -DARDUINO=100 "${flags[@]}" \
+      -I"$root/code" -I"$root/tests/mk_math_shim" \
+      "$root/tests/${view}_lcd1602_self_test.cpp" -o "$test_dir/$profile"
+    "$test_dir/$profile"
+  done
 done

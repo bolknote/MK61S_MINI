@@ -4581,7 +4581,7 @@ bool set_plot_size(mk61_plot::Size size) {
   using namespace mk61_plot;
   if(size == plot_size) return true;
   if(size.bytes() > plot_bytes ||
-     !(size == CLASSIC || size == PICO || size == OLED || size == CGRAM)) return false;
+     !(size == CLASSIC || size == PICO || size == LCD1602)) return false;
   plot.reset();
   // A suspended calculator may still have the old flags in a context.
   // The pen and page stride belong to the previous surface.

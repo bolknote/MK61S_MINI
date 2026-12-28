@@ -210,11 +210,11 @@ inline void applyCharacterDataWrite(CharacterState& state) {
   }
 }
 
-// In 5x8 mode the eighth CGRAM row is ORed with the hardware cursor.  The
-// controller specification requires it to stay blank.  Normalising at the
-// hardware boundary also makes the retained CGRAM shadow exactly reproducible.
-constexpr u8 normalizeCgramRow(u8 row, u8 value) {
-  return row == CGRAM_CURSOR_ROW ? 0 : (u8) (value & 0x1Fu);
+// WS0010-TX, 5x8 CGRAM note 5: row 7 is ORed with the cursor. Keep it
+// blank for text. For an indicator plot with cursor and blink disabled,
+// set bits deliberately light those pixels independently of the cursor.
+constexpr u8 normalizeCgramRow(u8 row, u8 value, bool cursorless_plot = false) {
+  return row == CGRAM_CURSOR_ROW && !cursorless_plot ? 0 : (u8) (value & 0x1Fu);
 }
 
 static constexpr u8 GRAPHICS_WIDTH = 100;

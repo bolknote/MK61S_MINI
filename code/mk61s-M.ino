@@ -23,6 +23,8 @@ using namespace kbd;
 #endif
 #if defined(MK61_OLED1602_WS0010) && MK61_WS0010_GRAPHICS_100X16
 #include "segment_ws0010.hpp"
+#elif defined(MK61_DISPLAY_LCD1602)
+#include "plot_lcd1602.hpp"
 #endif
 #include "manual_lifetime.hpp"
 #include "lcd_gui.hpp"
@@ -96,19 +98,39 @@ static  bool        calculator_display_dirty;
 static  t_time_ms   maximum_next_lcd_update;
 #if defined(MK61_LCD1602_A00) || defined(MK61_LCD1602_A02) || \
     defined(MK61_OLED1602_WS0010)
-static bool        segment_lcd_active;
-static u32          segment_lcd_revision = ~0UL;
+// Only one output owns the calculator indicator. Even an unchanged frame
+// must be sent again when switching between characters, USB and GDRAM.
+enum class IndicatorTarget : u8 { NONE, CHARACTERS, USB_PLOT, GDRAM };
+static IndicatorTarget indicator_target;
+static u32 indicator_revision;
 #endif
 #if defined(MK61_OLED1602_WS0010) && MK61_WS0010_GRAPHICS_100X16
-static bool        segment_ws_graphics_active;
-static u32          segment_ws_revision = ~0UL;
-
 void release_segment_ws_graphics(void) {
-  if(!segment_ws_graphics_active) return;
+  if(indicator_target != IndicatorTarget::GDRAM) return;
   if(main_lcd().ws0010GraphicsOwner() == ws0010::GraphicsOwner::API)
     (void) main_lcd().endWs0010Graphics();
-  segment_ws_graphics_active = false;
-  segment_ws_revision = ~0UL;
+  indicator_target = IndicatorTarget::NONE;
+}
+
+static bool ws_indicator_available(void) {
+  const auto owner = main_lcd().ws0010GraphicsOwner();
+  if(indicator_target == IndicatorTarget::GDRAM && owner != ws0010::GraphicsOwner::API)
+    indicator_target = IndicatorTarget::NONE;
+  // A diagnostic or another API session may own the panel.
+  return owner == ws0010::GraphicsOwner::NONE || indicator_target == IndicatorTarget::GDRAM;
+}
+
+static bool show_ws_indicator(const u8* bitmap, u32 revision) {
+  if(!main_lcd().showWs0010GraphicsFrame(bitmap, segment_ws0010::FRAME_BYTES)) {
+    // A partial transaction can leave the controller in graphics mode.
+    if(main_lcd().ws0010GraphicsOwner() == ws0010::GraphicsOwner::API)
+      (void)main_lcd().endWs0010Graphics();
+    indicator_target = IndicatorTarget::NONE;
+    return false;
+  }
+  indicator_target = IndicatorTarget::GDRAM;
+  indicator_revision = revision;
+  return true;
 }
 #else
 static void release_segment_ws_graphics(void) {}
@@ -326,11 +348,11 @@ void lcd_std_display_redraw(void) { // Принудительная отрисо
       // Keep normal calculator labels out of the segment view. Character
       // panels borrow CGRAM; a qualified WS0010 uses GDRAM instead.
       main_lcd().clear();
-      segment_lcd_revision = ~0UL;
+      indicator_revision = ~0UL;
       mk61_display_refresh();
       return;
     }
-    segment_lcd_active = false;
+    indicator_target = IndicatorTarget::NONE;
 #endif
     lcd_ru::restore_default_font();
     main_lcd().clear();
@@ -343,8 +365,7 @@ void lcd_std_display_redraw(void) { // Принудительная отрисо
 }
 
 #if defined(MK61_DISPLAY_LCD1602)
-// Eight slots are just enough for a continuous 40x8 logical strip. Use
-// ROM letters for the angle while CGRAM contains the graph instead of Cyrillic.
+// Keep the angle in ROM letters while the graph owns the custom characters.
 static void draw_calculator_plot(mk61_plot::Frame frame) {
   auto& lcd = main_lcd();
   const u32 revision = core_61::extended_display_revision();
@@ -354,21 +375,19 @@ static void draw_calculator_plot(mk61_plot::Frame frame) {
   was_running = running;
 #if MK61_ENABLE_USB_SCREEN
   if(lcd.usbScreenActive()) {
-    if(!segment_lcd_active || segment_lcd_revision != revision)
+    if(indicator_target != IndicatorTarget::USB_PLOT || indicator_revision != revision)
       lcd.setUsbCalculatorPlot(frame.pixels);
-    segment_lcd_revision = revision;
-    segment_lcd_active = true;
+    indicator_revision = revision;
+    indicator_target = IndicatorTarget::USB_PLOT;
     return;
   }
 #endif
 #if defined(MK61_OLED1602_WS0010) && MK61_WS0010_GRAPHICS_100X16
-  if(lcd.ws0010GraphicsOwner() != ws0010::GraphicsOwner::NONE &&
-     !segment_ws_graphics_active) return;
-  if(segment_ws_graphics_active && !changed && segment_ws_revision == revision &&
-     lcd.ws0010GraphicsOwner() == ws0010::GraphicsOwner::API) return;
+  if(!ws_indicator_available()) return;
+  if(indicator_target == IndicatorTarget::GDRAM && !changed && indicator_revision == revision) return;
   if(changed) release_segment_ws_graphics();
 #else
-  if(segment_lcd_active && !changed && segment_lcd_revision == revision) return;
+  if(indicator_target == IndicatorTarget::CHARACTERS && !changed && indicator_revision == revision) return;
 #endif
   lcd.setCursor(0, 0);
   lcd.print(running ? "RUN  " : "     ");
@@ -379,25 +398,11 @@ static void draw_calculator_plot(mk61_plot::Frame frame) {
   u8 bitmap[segment_ws0010::FRAME_BYTES] = {};
   if(!lcd.copyTextBitmap(bitmap, sizeof(bitmap), 0, 1)) return;
   memcpy(bitmap + segment_ws0010::WIDTH, frame.pixels, segment_ws0010::WIDTH);
-  if(lcd.showWs0010GraphicsFrame(bitmap, sizeof(bitmap))) {
-    segment_ws_graphics_active = true;
-    segment_ws_revision = revision;
-  } else if(lcd.ws0010GraphicsOwner() == ws0010::GraphicsOwner::API) {
-    (void)lcd.endWs0010Graphics();
-    segment_ws_graphics_active = false;
-  }
+  show_ws_indicator(bitmap, revision);
 #else
-  for(u8 slot = 0; slot < 8; ++slot) {
-    u8 rows[8];
-    frame.glyph(slot, rows);
-    lcd.createChar(slot, rows);
-  }
-  lcd.setCursor(0, 1);
-  lcd.print("    ");
-  for(u8 slot = 0; slot < 8; ++slot) lcd.write(slot);
-  lcd.print("    ");
-  segment_lcd_active = true;
-  segment_lcd_revision = revision;
+  plot_lcd1602::draw(lcd, frame);
+  indicator_target = IndicatorTarget::CHARACTERS;
+  indicator_revision = revision;
 #endif
 }
 #endif
@@ -418,45 +423,21 @@ void mk61_display_refresh(void) {
     const u8* masks = core_61::segment_display_frame();
     const u32 revision = core_61::extended_display_revision();
 #if defined(MK61_OLED1602_WS0010) && MK61_WS0010_GRAPHICS_100X16
-    if(segment_ws_graphics_active &&
-       main_lcd().ws0010GraphicsOwner() != ws0010::GraphicsOwner::API) {
-      segment_ws_graphics_active = false;
-      segment_ws_revision = ~0UL;
-    }
-    if(!segment_ws_graphics_active &&
-       main_lcd().ws0010GraphicsOwner() != ws0010::GraphicsOwner::NONE)
-      return; // A diagnostic or another API session owns the panel.
+    if(!ws_indicator_available()) return;
     if(masks != nullptr && main_lcd().supportsWs0010Graphics() &&
-       !main_lcd().usbScreenActive() &&
-       (segment_ws_graphics_active ||
-        main_lcd().ws0010GraphicsOwner() == ws0010::GraphicsOwner::NONE)) {
-      if(!segment_ws_graphics_active || revision != segment_ws_revision) {
-        if(segment_lcd_active) {
-          // A prior USB/unqualified character fallback may have replaced
-          // CGRAM. Restore calculator glyphs before handing GDRAM ownership
-          // to the segment renderer and later returning to ordinary UI.
-          lcd_ru::restore_default_font();
-          segment_lcd_active = false;
-        }
-        u8 bitmap[segment_ws0010::FRAME_BYTES];
-        segment_ws0010::render(masks, bitmap);
-        if(main_lcd().showWs0010GraphicsFrame(bitmap, sizeof(bitmap))) {
-          segment_ws_graphics_active = true;
-          segment_ws_revision = revision;
-          segment_lcd_active = false;
-        } else if(main_lcd().ws0010GraphicsOwner() ==
-                  ws0010::GraphicsOwner::API) {
-          // A partial graphics transaction may have left G/C selected.
-          (void) main_lcd().endWs0010Graphics();
-        }
-      }
-      if(segment_ws_graphics_active) return;
+       !main_lcd().usbScreenActive()) {
+      if(indicator_target == IndicatorTarget::GDRAM && revision == indicator_revision) return;
+      // Character fallback may have replaced the calculator font.
+      if(indicator_target == IndicatorTarget::CHARACTERS) lcd_ru::restore_default_font();
+      u8 bitmap[segment_ws0010::FRAME_BYTES];
+      segment_ws0010::render(masks, bitmap);
+      if(show_ws_indicator(bitmap, revision)) return;
     }
     release_segment_ws_graphics();
 #endif
     if(masks != nullptr &&
-       (!segment_lcd_active || revision != segment_lcd_revision)) {
-      if(!segment_lcd_active) main_lcd().clear();
+       (indicator_target != IndicatorTarget::CHARACTERS || revision != indicator_revision)) {
+      if(indicator_target != IndicatorTarget::CHARACTERS) main_lcd().clear();
       const segment_lcd1602::Plan frame = segment_lcd1602::plan(masks);
       for(u8 slot = 0; slot < frame.custom_count; ++slot) {
         u8 rows[8];
@@ -470,22 +451,14 @@ void mk61_display_refresh(void) {
         main_lcd().write(frame.characters[cell]);
       for(u8 cell = segment_lcd1602::CELLS; cell < main_lcd().cols(); ++cell)
         main_lcd().write((u8) ' ');
-      segment_lcd_active = true;
-      segment_lcd_revision = revision;
+      indicator_target = IndicatorTarget::CHARACTERS;
+      indicator_revision = revision;
     }
     return;
   }
-#if defined(MK61_OLED1602_WS0010) && MK61_WS0010_GRAPHICS_100X16
-  if(segment_ws_graphics_active) {
+  if(indicator_target != IndicatorTarget::NONE) {
     release_segment_ws_graphics();
-    lcd_ru::restore_default_font();
-    main_lcd().clear();
-    GRDLabel.print(MK61Emu_GetAngleUnit());
-    display_text[0] = (char) -1;
-  }
-#endif
-  if(segment_lcd_active) {
-    segment_lcd_active = false;
+    indicator_target = IndicatorTarget::NONE;
     lcd_ru::restore_default_font();
     main_lcd().clear();
     GRDLabel.print(MK61Emu_GetAngleUnit());
@@ -1316,7 +1289,7 @@ void  loop() {
     top_level_display_mode_revision = next_display_mode_revision;
 #if defined(MK61_DISPLAY_LCD1602) && MK61_ENABLE_USB_SCREEN
     core_61::set_plot_size(main_lcd().usbScreenActive() ? mk61_plot::CLASSIC :
-        (MK61_WS0010_GRAPHICS_100X16 ? mk61_plot::OLED : mk61_plot::CGRAM));
+                                                        mk61_plot::LCD1602);
 #endif
     // Главное меню работает неблокирующим hook-обработчиком и потому не
     // проходит через class_menu::wait_key(), где модальные меню замечают смену

@@ -3,7 +3,7 @@
 
 #include "rust_types.h"
 
-// Only the twelve-place indicator is a drawing surface. A logical coordinate
+// Only the calculator indicator is a drawing surface. A logical coordinate
 // is a real number. Physical pixels are addressed only by the rasterizer.
 namespace mk61_plot {
 struct Size {
@@ -17,8 +17,9 @@ struct Size {
 constexpr Size LOGICAL = {192, 32};
 constexpr Size CLASSIC = {192, 32};
 constexpr Size PICO = {312, 35};
-constexpr Size OLED = {80, 8};
-constexpr Size CGRAM = {40, 8};
+// Both 1602 backends use the whole lower row. The character backend
+// quantizes the published raster only, never the calculator's coordinates.
+constexpr Size LCD1602 = {80, 8};
 
 struct Frame {
   const u8* pixels;
@@ -26,16 +27,6 @@ struct Frame {
 
   bool pixel(unsigned x, unsigned y) const {
     return (pixels[(y / 8) * size.width + x] & (1U << (y % 8))) != 0;
-  }
-
-  // Eight 5x8 characters, one private glyph per cell, MSB on the left.
-  void glyph(unsigned slot, u8 rows[8]) const {
-    for(unsigned y = 0; y < 8; ++y) {
-      unsigned bits = 0;
-      for(unsigned x = 0; x < 5; ++x)
-        bits = bits * 2 + pixel(slot * 5 + x, y);
-      rows[y] = (u8)bits;
-    }
   }
 };
 } // namespace mk61_plot
